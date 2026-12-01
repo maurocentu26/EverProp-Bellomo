@@ -695,12 +695,11 @@ html[data-panel-text-size="grande"] .mi-day { --day-text: 20.4px; }
   .advisor-mobile-shell [data-admin-scroll-container] { padding-bottom: calc(112px + env(safe-area-inset-bottom)); background: #f1f5f9; }
   .advisor-mobile-shell { --toast-offset-bottom: calc(100px + env(safe-area-inset-bottom)); }
   .dark .advisor-mobile-shell [data-admin-scroll-container] { background: var(--background); }
-  .advisor-dock { position: fixed; z-index: 40; bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; right: 12px; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); padding: 6px; border-radius: 28px; background: #0f172a; color: #cbd5e1; box-shadow: 0 8px 24px #0f172a26; }
+  .advisor-dock { position: fixed; z-index: 40; bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; right: 12px; display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); align-items: center; padding: 6px; border-radius: 28px; background: #0f172a; color: #cbd5e1; box-shadow: 0 8px 24px #0f172a26; }
   .advisor-dock :is(a,button) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 64px; border-radius: 22px; font-size: 15px; font-weight: 650; }
   .advisor-dock svg { width: 23px; height: 23px; }
   .advisor-dock [aria-current="page"], .advisor-dock [aria-expanded="true"] { background: #334155; color: #fff; }
   .advisor-back { display: inline-flex; align-items: center; min-height: 52px; padding: 10px 16px; border-radius: 999px; background: var(--card); font-size: 17px; font-weight: 700; }
-  .advisor-top-menu { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mi-day, .mi-day *, .mi-day *::before, .mi-day *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -1617,3 +1616,96 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
 .lead-selected-asset > div { min-width: 12rem; }
 .lead-selected-asset [aria-label="Quitar activo seleccionado"] { width: auto !important; height: auto; min-height: 44px; padding-inline: 14px; white-space: nowrap; }
 @media (width < 768px) { .lead-categories button { flex-basis: 100%; flex-direction: row !important; align-items: center !important; min-height: 52px; } }
+
+/* EVP-216 · Mi Día en teléfonos: el semáforo es una fila de pestañas y cada luz tiene su tarjeta en un carrusel.
+   Crear y registrar viven en el "+" (dock del asesor, encabezado para otros roles). Escritorio no cambia. */
+.day-focus-track, .day-mobile-only, .day-quick-trigger, .day-traffic-card > small, .topbar-greeting { display: none; }
+.quick-actions-sheet { padding: 12px 16px max(20px, env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0; }
+.quick-actions-sheet .quick-actions-title { font-size: 19px; font-weight: 800; padding-right: 44px; }
+.quick-actions-list { display: flex; flex-direction: column; gap: 4px; }
+.quick-actions-list a { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 8px 12px; border-radius: 16px; color: var(--foreground); }
+.quick-actions-list a:hover, .quick-actions-list a:focus-visible { background: var(--muted); }
+.quick-actions-list a strong { display: block; font-size: 16px; }
+.quick-actions-list a small { display: block; font-size: 13px; color: var(--muted-foreground); }
+.quick-actions-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--muted); color: var(--foreground); }
+.quick-actions-icon svg { width: 20px; height: 20px; }
+.quick-actions-secondary { display: flex; align-items: center; gap: 14px; min-height: 52px; margin-top: 6px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 15px; font-weight: 600; text-align: left; }
+.quick-actions-secondary svg { width: 20px; height: 20px; color: var(--muted-foreground); }
+.account-menu-segment { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: var(--muted); }
+.account-menu-segment button { min-height: 40px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--muted-foreground); }
+.account-menu-segment button[aria-pressed="true"] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 2px #0000001f; }
+.account-menu-row { display: flex; width: 100%; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; font-weight: 600; }
+.account-menu-row svg { width: 18px; height: 18px; }
+@media (width < 768px) {
+  .mi-day.day-board .day-desktop-only { display: none; }
+  .mi-day.day-board .day-mobile-only { display: block; }
+  /* El saludo y la fecha viven en la barra superior; el contenido arranca en el semáforo. */
+  .topbar-greeting { display: block; flex: 1 1 auto; min-width: 0; }
+  .topbar-greeting p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .admin-workspace .topbar-greeting-name { font-size: 17px; font-weight: 800; line-height: 1.2; }
+  .admin-workspace .topbar-greeting-date { font-size: 13px; color: var(--muted-foreground); }
+  .topbar-greeting-date::first-letter { text-transform: uppercase; }
+  .topbar-search-compact { flex: 0 0 44px; }
+  /* With the greeting, the left group must shrink (the base phone rule pins it to its content) and gets room to breathe. */
+  /* Icons are bare 20px glyphs in 44px targets, so a 4px gap already reads as ~24px of air. */
+  .admin-workspace .admin-topbar > div > div:first-child:has(.topbar-greeting) { flex: 1 1 0; gap: 4px; }
+  .admin-workspace .admin-topbar > div:has(.topbar-greeting) > div:last-child { gap: 4px; }
+  .admin-workspace .admin-topbar > div:has(.topbar-greeting) [aria-label^="Cuenta"] { margin-left: 0; }
+  .admin-workspace .admin-topbar [aria-label="Abrir menú principal"] { margin-left: -8px; }
+  /* Search and notifications as bare icons: no box competing with the greeting.
+     !important only because the dark theme forces bg-white/border-slate with !important (.dark .theme-root …). */
+  html .theme-root .admin-workspace .admin-topbar :is([aria-label="Abrir búsqueda global"], [aria-label^="Notificaciones"]) { border-color: transparent !important; background: transparent !important; box-shadow: none; color: var(--muted-foreground); }
+  html .theme-root .admin-workspace .admin-topbar :is([aria-label="Abrir búsqueda global"], [aria-label^="Notificaciones"]):is(:hover, [aria-expanded="true"]) { background: var(--muted) !important; color: var(--foreground); }
+  .admin-workspace .admin-topbar [aria-label^="Notificaciones"] > span[aria-hidden] { top: 4px; right: 4px; }
+  .mi-day.day-board .day-heading > div:first-child, .mi-day.day-board .day-heading:not(:has(label, .day-quick-trigger)) { display: none; }
+  .mi-day.day-board .day-heading { flex-direction: column; align-items: stretch; gap: 10px; margin-bottom: 12px; }
+  .mi-day.day-board .day-heading-actions { flex-wrap: nowrap; align-items: center; }
+  .mi-day.day-board .day-heading-actions:not(:has(label, .day-quick-trigger)) { display: none; }
+  .mi-day.day-board .day-heading-actions label { flex: 1 1 auto; font-size: 14px; }
+  .mi-day.day-board .day-heading-actions label select { min-height: 40px; border-radius: 999px; padding-inline: 12px; }
+  .mi-day.day-board .day-quick-trigger { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; margin-left: auto; border-radius: 999px; background: #2563eb; color: #fff; }
+  .mi-day.day-board .day-quick-trigger svg { width: 22px; height: 22px; }
+
+  /* Pestañas: mini fichas de 58px, los ceros en gris, el color solo en la luz elegida. */
+  .mi-day.day-board .day-traffic { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+  html .mi-day.day-board .day-traffic-card { min-height: 58px; padding: 4px 2px; gap: 2px; align-items: center; justify-content: center; border-radius: 14px; text-align: center; }
+  html .mi-day.day-board .day-traffic-card:not([aria-pressed="true"]) { background: var(--card); border: 1px solid var(--border); }
+  .mi-day.day-board .day-traffic-card > :is(svg, span) { display: none; }
+  .mi-day.day-board .day-traffic-card > small { display: block; font-size: 12px; font-weight: 650; line-height: 1.2; color: var(--muted-foreground); }
+  .mi-day.day-board .day-traffic-card[aria-pressed="true"] > small { color: inherit; }
+  .mi-day.day-board .day-traffic-card strong { font-size: 19px; line-height: 1; }
+  .mi-day.day-board .day-traffic-card.day-traffic-zero strong { color: var(--muted-foreground); }
+  .mi-day.day-board .day-traffic-card[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+
+  /* Carrusel: una tarjeta por luz, se asoma la siguiente para invitar a deslizar. */
+  .mi-day.day-board .day-focus-track { display: flex; gap: 10px; margin: 0 -16px 16px; padding: 0 16px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .mi-day.day-board .day-focus-track::-webkit-scrollbar { display: none; }
+  /* Tarjeta en una fila (~84px): iniciales, nombre y motivo, y un solo botón de llamar.
+     El nombre estira su enlace a toda la tarjeta: tocarla abre el cliente (WhatsApp, registrar). */
+  .mi-day.day-board .day-focus-card { position: relative; flex: 0 0 calc(100% - 36px); min-width: 0; min-height: 84px; scroll-snap-align: start; display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 18px; }
+  .mi-day.day-board .day-focus-avatar { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 999px; background: color-mix(in srgb, currentColor 16%, transparent); font-size: 14px; font-weight: 800; }
+  .mi-day.day-board .day-focus-body { flex: 1 1 auto; min-width: 0; }
+  .mi-day.day-board .day-focus-body > * { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mi-day.day-board .day-focus-kicker { font-size: 12px; font-weight: 700; }
+  .mi-day.day-board .day-focus-card h3 { font-size: 16px; line-height: 1.3; font-weight: 800; }
+  .mi-day.day-board .day-focus-card h3 a { color: inherit; }
+  .mi-day.day-board .day-focus-card h3 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+  .mi-day.day-board .day-focus-body p:not(.day-focus-kicker) { font-size: 13px; opacity: .85; }
+  .mi-day.day-board .day-focus-actions { position: relative; z-index: 1; flex: none; }
+  .mi-day.day-board .day-focus-call { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 999px; background: #2563eb; color: #fff; }
+  .mi-day.day-board .day-focus-call svg { width: 20px; height: 20px; }
+
+  /* La lista sigue después de la persona de la tarjeta; el chip de filtros ya está arriba. */
+  .mi-day.day-board .day-next .day-filters { display: none; }
+  .mi-day.day-board .day-skip-first > article.day-next-row:first-of-type { display: none; }
+  /* Luz vacía: su tarjeta ya lo dice; la lista vacía no se repite. */
+  .mi-day.day-board .day-next-covered { display: none; }
+
+  /* Dock: el "+" central abre crear y registrar. */
+  .advisor-dock .advisor-dock-plus { justify-self: center; width: 56px; min-height: 56px; height: 56px; border-radius: 999px; background: #2563eb; color: #fff; }
+  .advisor-dock .advisor-dock-plus svg { width: 26px; height: 26px; }
+  .advisor-dock :is(a, button) { font-size: 13px; }
+}
+@media (width < 768px) and (prefers-reduced-motion: reduce) {
+  .mi-day.day-board .day-focus-track { scroll-behavior: auto; }
+}
