@@ -1,4 +1,4 @@
-﻿# EVP-216 — Mi Día mobile: semáforo en carrusel, botón + de acciones y menú de cuenta
+# EVP-216 — Mi Día mobile: semáforo en carrusel, botón + de acciones y menú de cuenta
 
 Rama `ticket/EVP-216-mi-dia-mobile-carrusel` (desde `develop` en `ced12db`) · un commit `feat(EVP-216)` (SHA en el PR) · fecha 2026-11-26, segunda ronda 2026-12-01 · autor: Claude (Opus 5.5), a pedido de Mauro Centurión
 
