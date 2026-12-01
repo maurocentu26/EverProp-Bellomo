@@ -1,4 +1,4 @@
-# EVP-216 — Mi Día mobile: semáforo en carrusel, botón + de acciones y menú de cuenta
+﻿# EVP-216 — Mi Día mobile: semáforo en carrusel, botón + de acciones y menú de cuenta
 
 Rama `ticket/EVP-216-mi-dia-mobile-carrusel` (desde `develop` en `ced12db`) · un commit `feat(EVP-216)` (SHA en el PR) · fecha 2026-11-26, segunda ronda 2026-12-01 · autor: Claude (Opus 5.5), a pedido de Mauro Centurión
 
@@ -62,7 +62,7 @@ Decisiones del usuario sobre las preguntas abiertas del ticket:
 
 Sin cambios de API, esquema, variables ni dependencias.
 
-**Versión para `main` (rama `hotfix/EVP-216-mi-dia-mobile`, 2026-12-01).** El usuario pidió llevar la vista mobile a producción. Es el mismo commit de develop traído con cherry-pick sobre `origin/main` (`c348f53`), con tres ajustes:
+**Versión para `main` (rama `hotfix/evp-216-mi-dia-mobile`, 2026-12-01).** El usuario pidió llevar la vista mobile a producción. Es el mismo commit de develop traído con cherry-pick sobre `origin/main` (`c348f53`), con tres ajustes:
 
 - **Barra del asesor: Mi Día · Leads · + · Agenda · Activos.** En develop, "Mensajes" lleva a `/admin/conversaciones`, que es del módulo de IA y no va a `main`. El usuario eligió Activos (`/admin/properties`) para reemplazarlo. Agenda pasa al cuarto lugar.
 - **`contactFor()` usa los helpers que ya tiene main:** `interestParts` / `InterestText` para el inmueble y `cleanPhoneNumber` para el número de WhatsApp. Las filas conservan el comportamiento de producción.
