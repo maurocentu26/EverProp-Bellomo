@@ -21,11 +21,12 @@ Filtrar Estadísticas por proyecto junto con asesor y período, y mostrar los le
 
 ## 4. Cómo se verificó
 
-- Pruebas del cliente de Estadísticas y agrupación de series: 3/3 en verde.
+- Pruebas del cliente, la vista de Estadísticas y agrupación de series: 10/10 en verde.
 - TypeScript (`npx tsc --noEmit`) y ESLint de los archivos modificados: sin errores.
 - PHP 8.4 en Docker: análisis sintáctico de controlador y prueba de feature sin errores.
 - Compilación de producción del frontend (`npm run build`): exitosa, incluida `/admin/estadisticas`.
-- La prueba de feature MySQL se ejecuta en un contenedor aislado y se registra su resultado antes de aprobar el PR.
+- Feature test `CommercialStatisticsTest.php` en MySQL 8.4 aislado: 5 tests y 66 aserciones, sin fallos (PHPUnit emitió advertencias preexistentes de lectura de archivos).
+- CI Web quality de GitHub: aprobado. API quality: pendiente al momento de registrar esta evidencia.
 
 ## 5. Pendientes y riesgos
 
