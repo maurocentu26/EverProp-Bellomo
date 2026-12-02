@@ -5,9 +5,13 @@ const advisorOptions = [
   { id: "stats-marcos", name: "Marcos Villalba" },
   { id: "stats-lucia", name: "Lucía Fernández" },
 ];
+const projectOptions = [
+  { id: "stats-colinas-2", name: "Las Colinas 2" },
+  { id: "stats-huasi", name: "Edificios Huasi" },
+];
 
 // A fixed 90-day window relative to today keeps previews useful as the calendar changes.
-export function loadSampleCommercialStatistics(filters: { from: string; to: string; advisor: string }): { data: CommercialStatistics } {
+export function loadSampleCommercialStatistics(filters: { from: string; to: string; advisor: string; projectId: string }): { data: CommercialStatistics } {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const days = Array.from({ length: 90 }, (_, index) => {
     const date = new Date(`${today}T12:00:00Z`);
@@ -19,7 +23,7 @@ export function loadSampleCommercialStatistics(filters: { from: string; to: stri
     let leads = 0, won = 0, lost = 0, attended = 0, conversations = 0, answered = 0, resolved = 0;
     let responseTotal = 0, resolutionTotal = 0;
     for (const index of indexes) for (const day of dayIndexes) {
-      const dailyLeads = 2 + (day + index) % 4;
+      const dailyLeads = filters.projectId ? 2 + (day + index) % 2 : 2 + (day + index) % 4;
       const dailyWon = (day + index) % 5 === 0 ? 1 : 0;
       const dailyLost = (day + index) % 3 === 0 ? 1 : 0;
       const dailyAnswered = index === 2 ? 0 : dailyLeads - 1;
@@ -31,7 +35,7 @@ export function loadSampleCommercialStatistics(filters: { from: string; to: stri
       resolutionTotal += dailyResolved * (240 + index * 120 + day % 60);
     }
     return {
-      simulated_leads: leads, leads, active: leads - won - lost, won, lost, attended,
+      simulated_leads: leads, leads, active: leads - won - lost, won, lost, in_portfolio: Math.floor(leads / 4), attended,
       period_won: won, undated_won: 0, conversations, answered, resolved,
       conversion: leads ? 100 * won / leads : null,
       close_rate: won + lost ? 100 * won / (won + lost) : null,
@@ -49,6 +53,7 @@ export function loadSampleCommercialStatistics(filters: { from: string; to: stri
     }),
     advisors: selected.map(advisor => ({ ...advisor, ...metrics([advisorOptions.indexOf(advisor)], days.map(day => day.index)) })),
     advisor_options: advisorOptions,
+    project_options: projectOptions,
     from: filters.from, to: filters.to, timezone: "America/Argentina/Buenos_Aires",
   } };
 }
