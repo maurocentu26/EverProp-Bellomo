@@ -18,6 +18,7 @@ import {
   Image as ImageIcon
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import LandingV11Fields from "@/components/admin/LandingV11Fields";
 import { apiFetch, EverpropApiError } from "@/lib/everprop-api";
 import {
   landingPayload,
@@ -127,6 +128,9 @@ export default function ProjectWebEditor({
     !project.category && "Categoría",
     !project.location.city?.trim() && "Ciudad",
     !project.location.province?.trim() && "Provincia",
+    !project.commercial_status && "Estado comercial",
+    project.category === "LAND_DEVELOPMENT" && project.commercial_status !== "FUTURE" && !project.lot_size?.from_m2 && "Medidas del loteo",
+    project.category === "LAND_DEVELOPMENT" && project.commercial_status !== "FUTURE" && !project.services?.length && "Servicios del loteo",
     project.is_featured && !project.cover && "Portada para destacar en el inicio",
   ].filter((item): item is string => !!item) : [];
 
@@ -773,8 +777,9 @@ export default function ProjectWebEditor({
                         {textField("Ciudad", "location.city", project.location.city, (city) => change({ location: { ...project.location, city } }), 160)}
                         {textField("Provincia", "location.province", project.location.province, (province) => change({ location: { ...project.location, province } }), 160)}
                         {textField("Dirección pública", "location.address", project.location.address, (address) => change({ location: { ...project.location, address: address || null } }), 300)}
-                        {textField("Etiqueta de estado", "status_label", project.status_label, (status_label) => change({ status_label: status_label || null }), 100)}
                       </div>
+
+                      <LandingV11Fields project={project} change={change} errors={errors} />
 
                       <section className="space-y-4">
                         <h3 className="text-lg font-semibold">Galería</h3>

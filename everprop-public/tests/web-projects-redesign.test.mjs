@@ -39,6 +39,14 @@ test('EVP-90: landingPayload cleans metadata and prepares clean landing payload'
     description: 'Extensa descripción con detalles del desarrollo.',
     category: 'LAND_DEVELOPMENT',
     status_label: 'En pozo',
+    commercial_status: 'OFF_PLAN',
+    status_detail: null,
+    slogan: 'Tierra de sueños',
+    lot_size: { from_m2: 300, to_m2: null },
+    services: ['ELECTRICITY', 'DRINKING_WATER'],
+    key_fact: null,
+    maps_url: 'https://maps.app.goo.gl/example',
+    coordinates: { lat: -24.25, lng: -65.28 },
     is_featured: false,
     location: {
       city: 'San Lorenzo',
@@ -72,6 +80,9 @@ test('EVP-90: landingPayload cleans metadata and prepares clean landing payload'
   assert.equal(payload.is_visible, true);
   assert.equal(payload.category, 'LAND_DEVELOPMENT');
   assert.equal(payload.status_label, 'En pozo');
+  assert.equal(payload.commercial_status, 'OFF_PLAN');
+  assert.deepEqual(payload.services, ['ELECTRICITY', 'DRINKING_WATER']);
+  assert.deepEqual(payload.coordinates, { lat: -24.25, lng: -65.28 });
   assert.equal(payload.summary, 'Barrio abierto en San Lorenzo Chico');
   assert.equal(payload.cover.url, 'https://example.com/cover.jpg');
   assert.equal(payload.logo.url, 'https://example.com/logo.png');
@@ -154,6 +165,7 @@ test('EVP-90: ProjectWebEditor renders descriptive catalog, search bar, filters 
             React.createElement('button', { className, ...props }, children),
         };
       }
+      if (name === '@/components/admin/LandingV11Fields') return { default: () => null };
       if (name === '@/lib/everprop-api') {
         return {
           apiFetch: async () => ({ data: sampleProjects }),
@@ -182,4 +194,26 @@ test('EVP-90: ProjectWebEditor renders descriptive catalog, search bar, filters 
 
   // Adherence to Corporate Design System: no bg-gradient allowed
   assert.ok(!html.includes('bg-gradient'), 'Must not contain gradients (corporate design system)');
+});
+
+test('EVP-223: commercial fields and inline validation are visible in the editor', () => {
+  const context = {
+    exports: {},
+    require: (name) => name === 'react/jsx-runtime' ? jsx : landingExports.exports,
+  };
+  vm.runInNewContext(compile('../src/components/admin/LandingV11Fields.tsx'), context);
+  const html = renderToStaticMarkup(React.createElement(context.exports.default, {
+    project: {
+      slogan: 'Tierra de Sueños', commercial_status: 'IN_WORKS', status_detail: 'Obras casi finalizadas',
+      lot_size: { from_m2: 300, to_m2: null }, services: ['ELECTRICITY'], key_fact: null,
+      maps_url: null, coordinates: null,
+    },
+    change: () => {},
+    errors: { maps_url: ['Usá un enlace HTTPS de Google Maps.'] },
+  }));
+  for (const label of ['Eslogan', 'Estado comercial', 'En obra · Obras casi finalizadas', 'Medidas de lotes', 'Servicios del loteo', 'Coordenadas del mapa']) {
+    assert.ok(html.includes(label), `Missing ${label}`);
+  }
+  assert.ok(html.includes('maps_url-error'));
+  assert.ok(html.includes('aria-invalid="true"'));
 });

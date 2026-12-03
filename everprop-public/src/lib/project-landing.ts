@@ -2,6 +2,17 @@ import { apiFetch } from "@/lib/everprop-api";
 
 export type LandingImage = { url: string; alt: string; kind: "PHOTO" | "RENDER" };
 export type LandingAsset = { url: string; title: string; mime_type: string };
+export const commercialStatuses = {
+  IN_WORKS: "En obra", ON_SALE: "En venta", OFF_PLAN: "Venta en pozo",
+  FOR_RENT: "En alquiler", FUTURE: "Proyecto futuro", SOLD_OUT: "Vendido completamente"
+} as const;
+export type CommercialStatus = keyof typeof commercialStatuses;
+export const landingServices = {
+  ELECTRICITY: "Energía eléctrica", DRINKING_WATER: "Agua potable", SEWER: "Cloaca",
+  NATURAL_GAS: "Gas natural", STREET_OPENING: "Apertura de calles", CURB: "Cordón cuneta",
+  GRAVEL_STREETS: "Enripiado de calles"
+} as const;
+export type LandingService = keyof typeof landingServices;
 export type ProjectOption = {
   public_id: string;
   name: string;
@@ -14,6 +25,9 @@ export type ProjectOption = {
   description?: string;
   category?: "HUASI" | "LAND_DEVELOPMENT" | "COMMERCIAL";
   status_label?: string | null;
+  commercial_status?: CommercialStatus | null;
+  status_detail?: string | null;
+  slogan?: string | null;
   is_featured?: boolean;
   featured_order?: number;
   location?: { city: string; province: string; address: string | null };
@@ -28,6 +42,10 @@ export type LandingProject = {
   category: "HUASI" | "LAND_DEVELOPMENT" | "COMMERCIAL";
   location: { city: string; province: string; address: string | null };
   status_label: string | null; is_visible: boolean; is_featured: boolean;
+  slogan: string | null; commercial_status: CommercialStatus | null; status_detail: string | null;
+  lot_size: { from_m2: number | null; to_m2: number | null } | null;
+  services: LandingService[]; key_fact: string | null; maps_url: string | null;
+  coordinates: { lat: number | null; lng: number | null } | null;
   sort_order: number; featured_order: number; cover: LandingImage | null;
   logo: { url: string; alt: string } | null; gallery: LandingImage[];
   features: string[]; documents: { title: string; url: string }[]; updated_at: string | null;
