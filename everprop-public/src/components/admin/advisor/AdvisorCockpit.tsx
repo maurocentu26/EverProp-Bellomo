@@ -45,7 +45,7 @@ import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
 import { AdminMonthBalanceWidget } from "@/components/admin/advisor/AdminMonthBalanceWidget";
 import { AdvisorDayGuide } from "@/components/admin/advisor/AdvisorDayGuide";
-import { MONTH_BALANCE_EVENT, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
+import { MONTH_BALANCE_EVENT, QuickActionsMenu, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
 import { leadInitials } from "@/lib/advisor-day-guide";
 import { Button } from "@/components/ui/button";
 import { inventoryPriceLabel } from "@/lib/inventory-labels";
@@ -463,12 +463,11 @@ export default function AdvisorCockpit() {
   return (
     <div className="advisor-workspace mi-day day-board">
       <header className="day-heading">
-        <div><p className="day-muted">{todayFormatted}</p><h1>Bienvenido, {user?.name || "Asesor"}</h1></div>
+        {/* EVP-220: one row on desktop — greeting left, advisor filter and a single "+ Crear" right. */}
+        <div className="day-heading-title"><p className="day-muted">{todayFormatted}</p><h1>Hola, {user?.name?.split(" ")[0] || "de nuevo"}</h1></div>
         <div className="day-heading-actions">
           {user?.role === "ADMIN" && <label>Asesor <select value={globalSelectedAgentId} onChange={e => setGlobalSelectedAgentId(e.target.value)}><option value="all">Todo el equipo</option>{advisors.map(advisor => <option key={advisor.id} value={advisor.id}>{advisor.name}</option>)}</select></label>}
-          <Link className="mi-day-secondary day-desktop-only" href="/admin/leads/new"><Plus aria-hidden />Nuevo lead</Link>
-          <Link className="mi-day-secondary day-desktop-only" href="/admin/agenda"><CalendarDays aria-hidden />Mi agenda</Link>
-          <Button variant="outline" className="day-desktop-only" onClick={() => setShowMonthBalance(!showMonthBalance)}>Balance del mes</Button>
+          <span className="day-desktop-only"><QuickActionsMenu showStats={user?.role === "ADMIN"} /></span>
           {/* Advisors reach these from the dock "+"; other roles have no dock, so the same menu sits here on phones. */}
           {user?.role !== "ADVISOR" && <QuickActionsSheet onBalance={() => setShowMonthBalance(true)} trigger={<button type="button" className="day-quick-trigger" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />}
         </div>

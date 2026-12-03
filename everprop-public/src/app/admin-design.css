@@ -1304,8 +1304,6 @@ html[data-panel-text-size="grande"] :is(.inventory-view,.inventory-cards) { font
 .mi-day.day-board .day-parts > span:not(:last-child)::after { content: "\00a0·"; }
 .mi-day.day-board .day-property-pills button { max-width: 100%; }
 .mi-day.day-board .day-section-head .day-meta { flex-basis: 100%; margin-top: -8px; }
-.mi-day.day-board .day-heading-actions .mi-day-secondary:first-of-type { background: #2563eb; color: #fff; }
-.mi-day.day-board .day-heading-actions [data-slot="button"] { border: 0; background: transparent; color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
 .mi-day.day-board .day-traffic-card { min-height: 128px; justify-content: space-between; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
 .mi-day.day-board .day-traffic-card > svg { opacity: .9; }
 .mi-day.day-board .day-traffic-card span { font-weight: 650; line-height: 1.3; }
@@ -1709,3 +1707,21 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
 @media (width < 768px) and (prefers-reduced-motion: reduce) {
   .mi-day.day-board .day-focus-track { scroll-behavior: auto; }
 }
+
+/* EVP-220 · Encabezado de Mi Día en escritorio: una fila con saludo a la izquierda y filtro + "Crear" a la derecha. */
+@media (width >= 768px) {
+  html .mi-day.day-board .day-heading { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 12px 16px; }
+  .mi-day.day-board .day-heading-title { flex: 1 1 16rem; min-width: 0; }
+  .mi-day.day-board .day-heading h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-wrap: nowrap; }
+  html .mi-day.day-board .day-heading-actions { flex-wrap: nowrap; align-items: center; justify-content: flex-end; }
+  .mi-day.day-board .day-heading-actions > .day-desktop-only { display: contents; }
+  .mi-day.day-board .day-heading-actions label { color: var(--muted-foreground); }
+  .mi-day.day-board .day-heading-actions label select { min-height: 44px; min-width: 11rem; border-radius: 999px; padding-inline: 14px; color: var(--foreground); }
+}
+.quick-actions-menu-trigger svg { width: 18px; height: 18px; }
+.quick-actions-menu-trigger svg:last-child { width: 16px; height: 16px; margin-left: -2px; }
+.quick-actions-menu { width: 20rem; padding: 8px; border-radius: 18px; }
+.quick-actions-menu [data-slot="dropdown-menu-item"] { gap: 12px; min-height: 44px; padding: 8px 10px; border-radius: 12px; font-size: 15px; font-weight: 600; }
+.quick-actions-menu [data-slot="dropdown-menu-item"] strong { display: block; font-size: 15px; }
+.quick-actions-menu [data-slot="dropdown-menu-item"] small { display: block; font-size: 13px; font-weight: 400; color: var(--muted-foreground); }
+.quick-actions-menu [data-slot="dropdown-menu-item"] > svg { width: 18px; height: 18px; margin-inline: 9px; color: var(--muted-foreground); }

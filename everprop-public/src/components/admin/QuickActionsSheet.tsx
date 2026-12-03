@@ -2,8 +2,9 @@
 
 import { useState, type ReactElement } from "react";
 import Link from "next/link";
-import { BarChart3, CalendarPlus, ClipboardCheck, UserPlus } from "lucide-react";
+import { BarChart3, CalendarPlus, ChevronDown, ClipboardCheck, Plus, UserPlus } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 /** Opens the month balance on Mi Día from anywhere (EVP-216): an event when already there, the hash otherwise. */
 export const MONTH_BALANCE_EVENT = "everprop:month-balance";
@@ -37,5 +38,26 @@ export function QuickActionsSheet({ trigger, onBalance }: { trigger: ReactElemen
         </nav>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** Desktop "+ Crear" (EVP-220): the same shortcuts as the phone sheet, as a dropdown under the button. */
+export function QuickActionsMenu({ showStats }: { showStats: boolean }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className="mi-day-primary quick-actions-menu-trigger"><Plus aria-hidden />Crear<ChevronDown aria-hidden /></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} className="quick-actions-menu">
+        {ACTIONS.map(({ href, label, hint, Icon }) => (
+          <DropdownMenuItem key={href} render={<Link href={href} />}>
+            <span className="quick-actions-icon" aria-hidden><Icon /></span>
+            <span><strong>{label}</strong><small>{hint}</small></span>
+          </DropdownMenuItem>
+        ))}
+        {showStats && <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem render={<Link href="/admin/estadisticas" />}><BarChart3 aria-hidden />Ver estadísticas</DropdownMenuItem>
+        </>}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
