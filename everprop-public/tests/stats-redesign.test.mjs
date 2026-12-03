@@ -75,14 +75,14 @@ test('EVP-76 page renders four period-aware KPIs and preserves loading, retry an
  vm.runInNewContext(compile('../src/app/admin/estadisticas/page.tsx'),context);
  const render=()=>{cursor=0;return context.exports.default();};
  assert.match(text(render()),/Consultando métricas/);
- state[4]=data;state[7]=false;let tree=render();
+ state[4]=data;state[8]=false;let tree=render();
  assert.equal(nodes(tree).filter(n=>n.props?.className?.startsWith('stats-kpi ')).length,4);
  assert.match(text(tree),/1 lead nuevo del 1\/10\/2026 al 25\/10\/2026/);
  assert.match(text(tree),/1 cierre ganado con fecha registrada/);
  assert.doesNotMatch(text(tree),/simulados|prueba|Datos de muestra/);
  nodes(tree).find(n=>n.type==='button'&&text(n)==='Personalizado').props.onClick();
  tree=render();assert.equal(nodes(tree).filter(n=>n.type==='input'&&n.props.type==='date').length,2);
- state[6]='Falló la carga';tree=render();assert.match(text(tree),/Reintentar/);
+ state[7]='Falló la carga';tree=render();assert.match(text(tree),/Reintentar/);
  assert.equal(nodes(tree).filter(n=>n.props?.className?.startsWith('stats-kpi ')).length,0);
 });
 
