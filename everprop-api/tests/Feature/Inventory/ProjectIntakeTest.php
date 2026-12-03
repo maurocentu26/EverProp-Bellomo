@@ -95,6 +95,7 @@ final class ProjectIntakeTest extends TestCase
         $this->assertNull(app(PublicInventory::class)->find($tenant->id, $propertyUuid));
 
         $landing['is_visible'] = true;
+        $landing['commercial_status'] = 'ON_SALE';
         $this->putJson('/api/v1/admin/projects/'.$uuid.'/landing', $landing)->assertOk()
             ->assertJsonPath('data.is_visible', true);
         $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.public_id', $uuid)

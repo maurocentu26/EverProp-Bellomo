@@ -14,6 +14,22 @@ use Illuminate\Validation\ValidationException;
 
 final class ProjectLanding
 {
+    public const COMMERCIAL_STATUSES = [
+        'IN_WORKS' => 'En obra', 'ON_SALE' => 'En venta', 'OFF_PLAN' => 'Venta en pozo',
+        'FOR_RENT' => 'En alquiler', 'FUTURE' => 'Proyecto futuro', 'SOLD_OUT' => 'Vendido completamente',
+    ];
+
+    public const SERVICES = [
+        'ELECTRICITY', 'DRINKING_WATER', 'SEWER', 'NATURAL_GAS',
+        'STREET_OPENING', 'CURB', 'GRAVEL_STREETS',
+    ];
+
+    public const NEW_FIELDS = [
+        'slogan' => null, 'commercial_status' => null, 'status_detail' => null,
+        'lot_size' => null, 'services' => [], 'key_fact' => null,
+        'maps_url' => null, 'coordinates' => null,
+    ];
+
     public const ASSET_PREFIX = 'https://pub-6e84e10f99f7480da92cffa0fbe4b8b3.r2.dev/assets/';
 
     public const ALLOWED_MIME_TYPES = [
@@ -54,7 +70,7 @@ final class ProjectLanding
             'cover' => null, 'logo' => null, 'gallery' => [], 'features' => [], 'documents' => [],
         ];
 
-        return array_merge($data, [
+        return array_merge(self::NEW_FIELDS, $data, [
             'public_id' => $project->public_id, 'slug' => $row->slug ?? '',
             'is_visible' => (bool) ($row->is_visible ?? false), 'sort_order' => (int) ($row->sort_order ?? 0),
             'updated_at' => $row ? CarbonImmutable::parse($row->updated_at, 'UTC')->toISOString() : $project->updated_at?->toISOString(),
@@ -112,6 +128,30 @@ final class ProjectLanding
             'location.province' => [$text, 'nullable', 'string', 'max:160', $plain],
             'location.address' => ['present', 'nullable', 'string', 'max:300', $plain],
             'status_label' => ['present', 'nullable', 'string', 'max:100', $plain],
+            'slogan' => ['sometimes', 'nullable', 'string', 'min:1', 'max:120', $plain],
+            'commercial_status' => [$published ? 'required' : 'sometimes', 'nullable', Rule::in(array_keys(self::COMMERCIAL_STATUSES))],
+            'status_detail' => ['sometimes', 'nullable', 'string', 'min:1', 'max:100', $plain],
+            'lot_size' => ['sometimes', 'nullable', 'array:from_m2,to_m2', 'required_array_keys:from_m2,to_m2'],
+            'lot_size.from_m2' => ['required_with:lot_size', 'integer', 'min:1'],
+            'lot_size.to_m2' => ['nullable', 'integer', 'min:1'],
+            'services' => ['sometimes', 'array', 'list'],
+            'services.*' => ['required', Rule::in(self::SERVICES)],
+            'key_fact' => ['sometimes', 'nullable', 'string', 'min:1', 'max:120', $plain],
+            'maps_url' => ['sometimes', 'nullable', 'url', 'max:2048', static function (string $attribute, mixed $value, \Closure $fail): void {
+                if ($value === null || ! is_string($value)) {
+                    return;
+                }
+                $host = strtolower((string) parse_url($value, PHP_URL_HOST));
+                $path = (string) parse_url($value, PHP_URL_PATH);
+                if (parse_url($value, PHP_URL_SCHEME) !== 'https' || ! in_array($host, ['maps.app.goo.gl', 'goo.gl', 'google.com'], true)
+                    || ($host === 'goo.gl' && $path !== '/maps' && ! str_starts_with($path, '/maps/'))
+                    || ($host === 'google.com' && $path !== '/maps' && ! str_starts_with($path, '/maps/'))) {
+                    $fail('Usá un enlace HTTPS de Google Maps.');
+                }
+            }],
+            'coordinates' => ['sometimes', 'nullable', 'array:lat,lng', 'required_array_keys:lat,lng'],
+            'coordinates.lat' => ['required_with:coordinates', 'numeric', 'between:-90,90'],
+            'coordinates.lng' => ['required_with:coordinates', 'numeric', 'between:-180,180'],
             'sort_order' => ['required', 'integer', 'min:0', 'max:4294967295'],
             'featured_order' => ['required', 'integer', 'min:0', 'max:4294967295'],
             'cover' => ['present', 'nullable', 'array:url,alt,kind', 'required_array_keys:url,alt,kind'], 'logo' => ['present', 'nullable', 'array:url,alt', 'required_array_keys:url,alt'],
@@ -129,15 +169,48 @@ final class ProjectLanding
             }
         }
         $validator = Validator::make($input, $rules);
-        $validator->after(static function ($validator) use ($input, $existing): void {
+        $validator->after(static function ($validator) use ($input, $existing, $published): void {
             if (($input['is_visible'] ?? false) && ($input['is_featured'] ?? false) && empty($input['cover'])) {
                 $validator->errors()->add('cover', 'Un destacado necesita portada.');
             }
             if ($existing?->first_published_at !== null && ($input['slug'] ?? null) !== $existing->slug) {
                 $validator->errors()->add('slug', 'La URL no cambia después de la primera publicación.');
             }
+            if ($published && ($input['category'] ?? null) === 'LAND_DEVELOPMENT' && ($input['commercial_status'] ?? null) !== 'FUTURE') {
+                if (empty($input['lot_size'])) {
+                    $validator->errors()->add('lot_size', 'Indicá las medidas del loteo.');
+                }
+                if (empty($input['services'])) {
+                    $validator->errors()->add('services', 'Indicá al menos un servicio del loteo.');
+                }
+            }
+            if (isset($input['services']) && is_array($input['services']) && count($input['services']) !== count(array_unique($input['services'], SORT_REGULAR))) {
+                $validator->errors()->add('services', 'No repitas servicios.');
+            }
+            if (isset($input['lot_size']['from_m2'], $input['lot_size']['to_m2'])
+                && is_numeric($input['lot_size']['from_m2']) && is_numeric($input['lot_size']['to_m2'])
+                && $input['lot_size']['to_m2'] < $input['lot_size']['from_m2']) {
+                $validator->errors()->add('lot_size.to_m2', 'El máximo debe ser igual o mayor al mínimo.');
+            }
+            if (isset(self::COMMERCIAL_STATUSES[$input['commercial_status'] ?? ''])
+                && strlen(self::COMMERCIAL_STATUSES[$input['commercial_status']].(! empty($input['status_detail']) ? ' · '.$input['status_detail'] : '')) > 100) {
+                $validator->errors()->add('status_detail', 'El estado completo no puede superar 100 caracteres.');
+            }
         });
         $data = $validator->validate();
+        $data = array_merge(self::NEW_FIELDS, $data);
+        if ($data['lot_size'] !== null) {
+            $data['lot_size']['from_m2'] = (int) $data['lot_size']['from_m2'];
+            $data['lot_size']['to_m2'] = isset($data['lot_size']['to_m2']) ? (int) $data['lot_size']['to_m2'] : null;
+        }
+        if ($data['coordinates'] !== null) {
+            $data['coordinates']['lat'] = (float) $data['coordinates']['lat'];
+            $data['coordinates']['lng'] = (float) $data['coordinates']['lng'];
+        }
+        if ($data['commercial_status'] !== null) {
+            $data['status_label'] = self::COMMERCIAL_STATUSES[$data['commercial_status']]
+                .($data['status_detail'] !== null ? ' · '.$data['status_detail'] : '');
+        }
         $data['description'] ??= '';
         $data['is_visible'] = (bool) $data['is_visible'];
         $data['is_featured'] = $data['is_visible'] && (bool) $data['is_featured'];
