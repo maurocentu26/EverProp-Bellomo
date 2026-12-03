@@ -21,7 +21,7 @@ export function EvolutionChart({ series, onRange }: {
   const unit = metric === "leads" ? "leads" : "cierres";
   return <section className={`${panelClass} stats-evolution`}>
     <div className="stats-panel-head">
-      <div><h2>Evolución del período</h2><p className="stats-muted">{step === 7 ? "Por semana" : "Por día"} · tocá una columna para ver ese intervalo</p></div>
+      <div><h2>Evolución del período</h2><p className="stats-muted">{step === 30 ? "Por mes (30 días)" : step === 7 ? "Por semana" : "Por día"} · tocá una columna para ver ese intervalo</p></div>
       <label className="stats-inline-select">Mostrar<select value={metric} onChange={e => setMetric(e.target.value as typeof metric)}><option value="leads">Leads ingresados</option><option value="period_won">Cierres ganados</option></select></label>
     </div>
     <p className="stats-evolution-total"><strong>{formatNumber(bins.reduce((sum, bin) => sum + bin.value, 0))}</strong> {metric === "leads" ? "leads ingresados" : "cierres con fecha registrada"}</p>
