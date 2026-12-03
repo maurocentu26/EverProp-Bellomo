@@ -54,7 +54,12 @@ final class ProjectLandingController extends InventoryController
                     'LAND_DEVELOPMENT' => 'LAND_DEVELOPMENT',
                     default => 'COMMERCIAL',
                 },
-                'status_label' => $content['status_label'] ?? null,
+                'status_label' => isset(ProjectLanding::COMMERCIAL_STATUSES[$content['commercial_status'] ?? ''])
+                    ? ProjectLanding::COMMERCIAL_STATUSES[$content['commercial_status']].(! empty($content['status_detail']) ? ' · '.$content['status_detail'] : '')
+                    : (is_string($content['status_label'] ?? null) ? preg_replace('/^Pre-venta\b/u', 'En obra', $content['status_label']) : null),
+                'commercial_status' => $content['commercial_status'] ?? null,
+                'status_detail' => $content['status_detail'] ?? null,
+                'slogan' => $content['slogan'] ?? null,
                 'is_featured' => (bool) ($content['is_featured'] ?? false),
                 'featured_order' => (int) ($content['featured_order'] ?? 0),
                 'location' => $content['location'] ?? [
@@ -121,13 +126,18 @@ final class ProjectLandingController extends InventoryController
             ->get(['l.*', 'p.public_id']);
         abort_if($rows->count() > 1000, 503, 'El catálogo supera el límite del contrato 1.0.');
         $data = $rows->map(static function ($row): array {
-            return array_merge(json_decode($row->content, true, flags: JSON_THROW_ON_ERROR), [
+            $content = array_merge(ProjectLanding::NEW_FIELDS, json_decode($row->content, true, flags: JSON_THROW_ON_ERROR));
+            if ($content['commercial_status'] === null && is_string($content['status_label'] ?? null)) {
+                $content['status_label'] = preg_replace('/^Pre-venta\b/u', 'En obra', $content['status_label']);
+            }
+
+            return array_merge($content, [
                 'public_id' => $row->public_id, 'slug' => $row->slug, 'sort_order' => (int) $row->sort_order,
                 'updated_at' => CarbonImmutable::parse($row->updated_at, 'UTC')->toISOString(),
             ]);
         });
 
-        return response()->json(['schema_version' => '1.0', 'data' => $data])->header('Cache-Control', 'no-store');
+        return response()->json(['schema_version' => '1.1', 'data' => $data])->header('Cache-Control', 'no-store');
     }
 
     public function assets(Request $request, string $project): JsonResponse
