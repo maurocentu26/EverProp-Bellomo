@@ -52,3 +52,10 @@ Docker local con MySQL 8.4 y PHP 8.4:
 
 - Después del merge, actualizar el PR #188 (EVP-212) con `develop` para que su CI pase.
 - No requiere deploy específico: el próximo despliegue de staging toma el lock nuevo.
+
+## 6. Port a `main` (`hotfix/evp-213-symfony-cves`)
+
+- Fecha: 2026-12-03. Cherry-pick limpio del commit `7c0687c` sobre `origin/main` (`ade2108`).
+- `composer validate --strict`: PASS.
+- `composer audit --locked --no-interaction`: los 5 advisories de Symfony quedaron resueltos (0 advisories de Symfony). Reportó 1 advisory nuevo publicado el 2026-12-03T00:16:13+00:00 sobre `laravel/framework` (`v13.40.0`, `PKSA-nbbk-znnv-3y2b` / `CVE-2026-142611`, afecta `<12.73.0|>=13.0.0,<13.43.0`), pendiente de ticket separado para no mezclar alcance fuera de EVP-213.
+- Política de rama hacia `main` (`check-pr-policy.mjs`): pendiente de verificar tras el commit.
