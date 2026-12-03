@@ -71,12 +71,12 @@ test('EVP-104 (UI-05, CODE-04, CODE-05, CODE-06): LeadTable semantic links, asse
   assert.match(editPropertyModal, /Hay cambios sin guardar en este activo/);
 });
 
-test('EVP-104: la ficha del cliente tiene gestion visible, tres pestanas y moneda sin asumir', () => {
+test('EVP-104: la ficha del cliente tiene gestion visible, cuatro pestanas y moneda sin asumir', () => {
   const leadDetail = read('../src/components/admin/LeadDetailView.tsx');
   const css = read('../src/app/admin-design.css');
 
-  // Tres pestanas operables con flechas; Resumen y Ficha ya no son pestanas.
-  assert.match(leadDetail, /type LeadDetailSection = "activity" \| "interests" \| "financing"/);
+  // Pestanas operables con flechas; Resumen y Ficha ya no son pestanas. EVP-180 (en main) suma "Datos del cliente".
+  assert.match(leadDetail, /type LeadDetailSection = "activity" \| "client" \| "interests" \| "financing"/);
   assert.match(leadDetail, /role="tablist"/);
   assert.match(leadDetail, /ArrowRight:[\s\S]*ArrowLeft:[\s\S]*Home:[\s\S]*End:/);
   assert.match(leadDetail, /tabIndex=\{isActive \? 0 : -1\}/);
