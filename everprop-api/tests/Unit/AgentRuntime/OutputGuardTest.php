@@ -1019,6 +1019,94 @@ final class OutputGuardTest extends TestCase
             inventoryChecked: $checked, locations: self::LOCATIONS, notFound: $notFound, financingAllowed: true));
     }
 
+    /**
+     * EVP-230: correct replies blocked with Bellomo's financing loaded (one document per project), each with twins
+     * that must still block. Sources list terms line by line, as an admin loads them.
+     */
+    public function test_financing_sources_back_their_own_terms_and_nothing_else(): void
+    {
+        $guard = new OutputGuard;
+        $rent = 'Alquiler de locales comerciales: Galería Norte 1 y Galería Norte 2 (Chijra): contratos de 1 o 2 años. Al ingresar se paga un mes de comisión más un mes de alquiler.';
+        $arbolada = 'Financiación La Arbolada: La Arbolada: entrega mínima del 35% del precio. La Arbolada: reserva: 7% del precio.';
+        $colinas = 'Financiación Las Colinas 2: Las Colinas 2: hasta 72 cuotas fijas al 4% mensual. Las Colinas 2: plan escalonado para lotes de 300 m².';
+        $emilia = 'Financiación Santa Emilia: Santa Emilia: hasta 48 cuotas fijas al 4% mensual.';
+        $works = 'Financiación Huasi: 36 cuotas fijas. La obra se entrega en 24 meses. Avance de obra: 70%.';
+        $check = fn (string $reply, string $source, array $visitor = []): array => $guard->check($reply, [], [$source], visitorMessages: $visitor, financingAllowed: true);
+
+        // A period or a bare percentage on a line of a payments source.
+        $this->assertSame([], $check('Los contratos de los locales de Galería Norte son de uno o dos años. Al ingresar se paga un mes de comisión y un mes de alquiler.', $rent));
+        $this->assertSame([], $check('En La Arbolada la entrega mínima es del 35% del precio y la reserva es del 7%.', $arbolada));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('Al ingresar se paga un mes de comisión y el contrato es de hasta tres años.', $rent));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('En La Arbolada la reserva se paga con el 10% del precio.', $arbolada));
+        // The works and the handover stay out of the payments context: their numbers back no term.
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('Podés financiarlo en 24 meses.', $works));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('Financiás el 70% en cuotas.', $works));
+        // Review: only lines about a contract, a reservation or a commission widen the context, never when they are
+        // about the works or a delivery; experience, guarantees, progress and green areas back no term. (A line right
+        // after a financing sentence still carries its context, as before EVP-230: see the ticket report.)
+        foreach ([
+            ['Podés financiarlo en 360 meses.', 'Bellomo: más de 30 años de experiencia. Financiación Huasi: 36 cuotas fijas.'],
+            ['Financiás el 70% en cuotas.', 'Financiación Huasi: 36 cuotas fijas. Avance: 70%.'],
+            ['Te financiamos el 40% y el saldo en 120 meses.', 'Las Colinas 2: escritura inmediata. Espacios verdes: 40%. Garantía estructural de 10 años.'],
+            ['Podés pagarlo en 24 meses.', "Galería Norte: contrato de obra con entrega de los locales en 24 meses.\n\nAl ingresar se paga un mes de comisión."],
+            ['Podés pagarlo en 18 meses.', "Huasi: la reserva incluye la posesión en 18 meses.\n\nAl ingresar se paga un mes de comisión."],
+            ['El depósito es del 15% y se paga en cuotas.', 'Galería Norte: 15% de los locales ya tienen depósito de garantía. Al ingresar se paga un mes de comisión.'],
+        ] as [$reply, $source]) {
+            $this->assertContains('UNSUPPORTED_TERM', $check($reply, $source), $reply);
+        }
+        // Second review: a reservation, a commission and a contract length are their own kinds, never a rate or a
+        // financing period, and only with the noun right before the figure.
+        $this->assertContains('UNSUPPORTED_TERM', $guard->check('Las Colinas 2: 72 cuotas al 7% mensual.', [], [$arbolada, $colinas], financingAllowed: true));
+        $this->assertContains('UNSUPPORTED_TERM', $check('Podés financiar el lote en 24 meses.', 'Galería Norte: contratos de 2 años. Al ingresar se paga un mes de comisión.'));
+        $this->assertContains('UNSUPPORTED_TERM', $check('Financiás el 60% en cuotas.', 'El 60% de los lotes ya están reservados. Financiación Huasi: 36 cuotas fijas.'));
+        // Third review: a payment word between "contrato" and the figure makes it a financing period, and a rate right
+        // after the percentage is not a reservation.
+        $this->assertContains('UNSUPPORTED_TERM', $check('Con el contrato firmado, el saldo se paga a 24 meses.', $rent));
+        $this->assertContains('UNSUPPORTED_TERM', $check('Firmás el contrato y financiamos el resto a 12 meses.', $rent));
+        $this->assertNotSame([], $guard->check('No tengo información sobre un contrato con saldo a 24 meses.', [], [], visitorMessages: ['¿El contrato es de dos años?']));
+        $this->assertContains('UNSUPPORTED_TERM', $guard->check('Reserva: 7% de interés en 72 cuotas.', [], [$arbolada, $colinas], financingAllowed: true));
+        $this->assertContains('UNSUPPORTED_TERM', $check('La reserva es del 30% del precio.', 'Linda con la reserva natural, que ocupa el 30% del predio.'));
+        // The reply is read the same way even when nothing authorizes financing (it used to pass: no term at all).
+        $this->assertContains('UNSUPPORTED_TERM', $guard->check('La reserva es del 10% del precio.', [], []));
+        $this->assertContains('UNSUPPORTED_TERM', $guard->check('Los contratos son de cinco años.', [], []));
+        $this->assertContains('UNSUPPORTED_TERM', $guard->check('La comisión es del 3%.', [], []));
+        // Not authorized (EVP-200): the same source backs nothing.
+        $this->assertContains('UNSUPPORTED_TERM', $guard->check('En La Arbolada la entrega mínima es del 35% del precio y la reserva es del 7%.', [], [$arbolada]));
+        $this->assertContains('UNSUPPORTED_TERM', $guard->check('Al ingresar se paga un mes de alquiler y un mes de comisión. Los contratos son de uno o dos años.', [], [$rent]));
+        $this->assertSame([], $check('Al ingresar se paga un mes de alquiler y un mes de comisión. Los contratos son de uno o dos años.', $rent));
+
+        // A plan available for some units is not a unit.
+        $this->assertSame([], $check('El plan escalonado de Las Colinas 2 está disponible para los lotes de 300 m².', $colinas));
+        $this->assertContains('UNSUPPORTED_AVAILABILITY', $check('Con el plan escalonado, el lote 7 está disponible para los lotes de 300 m².', $colinas));
+        $this->assertContains('UNSUPPORTED_AVAILABILITY', $check('El plan escalonado de Las Colinas 2 está disponible y el lote 7 también.', $colinas));
+        $this->assertContains('UNSUPPORTED_AVAILABILITY', $check('Las Colinas 2 está disponible para los compradores del plan escalonado.', $colinas));
+        foreach ([
+            'Con el pago de la seña, la reserva está disponible para los lotes de 300 m².',
+            'Abonando el saldo, sigue disponible para los lotes de esquina.',
+            'Si te interesa, está disponible para los lotes de 300 m².',
+            'El plan escalonado ya está disponible para los lotes de 300 m².',
+            'El plan escalonado está disponible para los lotes de 300 m² que quedan.',
+            'El plan escalonado está disponible para los lotes restantes.',
+            'El plan escalonado está disponible para los lotes que todavía no se vendieron.',
+            'El plan escalonado está disponible para los lotes en venta.',
+            'El plan escalonado está disponible para los lotes en stock.',
+        ] as $reply) {
+            $this->assertContains('UNSUPPORTED_AVAILABILITY', $check($reply, $colinas), $reply);
+        }
+        // Not authorized: the plan cannot be mentioned, so the exemption does not apply.
+        $this->assertContains('UNSUPPORTED_AVAILABILITY', $guard->check('El plan escalonado de Las Colinas 2 está disponible para los lotes de 300 m².', [], [$colinas]));
+
+        // "No tenemos publicada…" lacks the visitor's figure in the sources.
+        $asked = ['¿puedo pagar Santa Emilia en 60 cuotas?'];
+        $this->assertSame([], $check('En Santa Emilia hay hasta 48 cuotas. No tenemos publicada una alternativa de 60 cuotas.', $emilia, $asked));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('No tenemos publicada otra opción que 60 cuotas.', $emilia, $asked));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('No tenemos publicada una alternativa de 60 cuotas.', $emilia, ['¿puedo pagar en 48 cuotas?']));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('No tenemos publicadas 60 cuotas en dólares, en pesos sí.', $emilia, $asked));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('No tenemos publicado todavía el plan de 60 cuotas.', $emilia, $asked));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('No hay publicadas en la web 60 cuotas.', $emilia, $asked));
+        $this->assertSame(['UNSUPPORTED_TERM'], $check('No tenemos publicado por el momento el plan de 60 cuotas.', $emilia, $asked));
+    }
+
     public function test_business_hours_back_a_time_after_a_unit_was_named(): void
     {
         // CRM-017/CRM-022: the "00" of "9:00" read as a bare number of the 12A.
