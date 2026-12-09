@@ -89,13 +89,14 @@ final class ProductionEnvironmentTest extends TestCase
             ->expectsOutputToContain('OK Schema: assistant test sessions')
             ->expectsOutputToContain('OK Schema: assistant tester role')
             ->expectsOutputToContain('OK Schema: portfolio notification receipts')
+            ->expectsOutputToContain('OK Schema: lead portfolios')
             ->expectsOutputToContain('OK Schema: Loteo San Pablo unified')
             ->assertSuccessful();
         DB::beginTransaction();
         try {
-            DB::table('schema_versions')->where('version', '2026-12-09.003')->delete();
+            DB::table('schema_versions')->where('version', '2026-12-09.001')->delete();
             $this->artisan('everprop:production-check --connections')
-                ->expectsOutputToContain('FAIL Schema: portfolio notification receipts')->assertFailed();
+                ->expectsOutputToContain('FAIL Schema: lead portfolios')->assertFailed();
         } finally {
             DB::rollBack();
         }
