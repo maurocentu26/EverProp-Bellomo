@@ -229,7 +229,7 @@ export default function AdvisorCockpit() {
   const newLeads = queueGroups.new;
   const localVisitsToday = useMemo(() => myLeads.flatMap(lead => (lead.visits ?? [])
     .filter(visit => commercialDay(visit.scheduledAt) === todayStr && visit.status === "scheduled")
-    .map(visit => ({ lead, scheduledAt: visit.scheduledAt, notes: visit.notes }))), [myLeads, todayStr]);
+    .map(visit => ({ lead, scheduledAt: visit.scheduledAt, notes: visit.notes, propertyTitle: visit.propertyTitle || (!visit.propertyId ? "Oficina" : undefined) }))), [myLeads, todayStr]);
   const [visibleLeadCount, setVisibleLeadCount] = useState(4);
   const selectQueueFilter = (filter: typeof activeQueueFilter) => {
     setActiveQueueFilter(filter);
@@ -551,7 +551,7 @@ export default function AdvisorCockpit() {
         </section>
         <section className="day-card day-agenda" aria-labelledby="day-agenda-title">
           <div className="day-section-head"><h2 id="day-agenda-title">Hoy en tu agenda</h2><span className="day-chip day-purple">{visitsTotal ?? "—"}</span></div>
-          {scheduledVisitsToday.map((visit, index) => <div className="day-agenda-row" key={`${visit.lead.id}-${index}`}><span className="day-chip day-purple">{visit.scheduledAt ? new Date(visit.scheduledAt).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" }) : "Hoy"}</span><div><h3>Visita agendada</h3><Link href={visit.lead.id ? `/admin/leads/${visit.lead.id}` : "/admin/agenda"}>{visit.lead.name}</Link>{visit.notes && <p className="day-muted">{visit.notes}</p>}</div></div>)}
+          {scheduledVisitsToday.map((visit, index) => <div className="day-agenda-row" key={`${visit.lead.id}-${index}`}><span className="day-chip day-purple">{visit.scheduledAt ? new Date(visit.scheduledAt).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" }) : "Hoy"}</span><div><h3>Visita agendada</h3><Link href={visit.lead.id ? `/admin/leads/${visit.lead.id}` : "/admin/agenda"}>{visit.lead.name}</Link>{visit.propertyTitle && <p className="day-muted">{visit.propertyTitle}</p>}{visit.notes && <p className="day-muted">{visit.notes}</p>}</div></div>)}
           {scheduledVisitsToday.length === 0 && <div className="day-empty"><CalendarDays aria-hidden /><h3>{visitsError ? "No pudimos cargar tus citas" : "Hoy tenés espacio en tu agenda"}</h3><p>{visitsError ? "Reintentaremos automáticamente. Podés consultar tu agenda." : "Tus visitas agendadas para hoy van a aparecer acá."}</p></div>}
           <Link className="mi-day-secondary" href="/admin/agenda">Abrir agenda <ArrowRight aria-hidden /></Link>
         </section>

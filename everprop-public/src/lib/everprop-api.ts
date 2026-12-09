@@ -1190,7 +1190,7 @@ export async function updateEverpropLeadPropertyStatus(
 
 
 export type TodayVisits = {
-  data: { id: string; lead: { id: string | null; name: string }; scheduledAt: string; notes?: string }[];
+  data: { id: string; lead: { id: string | null; name: string }; scheduledAt: string; notes?: string; propertyTitle?: string | null }[];
   meta: { total: number; date: string; timezone: string };
 };
 
