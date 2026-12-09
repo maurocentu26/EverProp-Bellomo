@@ -16,6 +16,11 @@ export default function LandingV11Fields({ project, change, errors }: Props) {
     return errors[name] ? <span id={`${name}-error`} className="mt-1 block text-sm text-red-700">{errors[name].join(" ")}</span> : null;
   }
 
+  function validation(name: string, group: string) {
+    const describedBy = [name, group].filter(key => errors[key]).map(key => `${key}-error`).join(" ");
+    return { "aria-invalid": !!describedBy, "aria-describedby": describedBy || undefined };
+  }
+
   function text(name: keyof Pick<LandingProject, "slogan" | "status_detail" | "key_fact" | "maps_url">, label: string, max: number, type = "text") {
     return <label className="block text-sm font-medium" htmlFor={name}>{label}
       <input id={name} type={type} className={inputClass} maxLength={max} value={project[name] ?? ""}
@@ -62,13 +67,13 @@ export default function LandingV11Fields({ project, change, errors }: Props) {
         <div className="grid grid-cols-2 gap-3">
           <label className="block text-sm" htmlFor="lot_size.from_m2">Desde, m²
             <input id="lot_size.from_m2" type="number" min="1" step="1" inputMode="numeric" className={inputClass}
-              value={size?.from_m2 ?? ""} aria-invalid={!!errors.lot_size || !!errors["lot_size.from_m2"]}
+              value={size?.from_m2 ?? ""} {...validation("lot_size.from_m2", "lot_size")}
               onChange={(event) => change({ lot_size: event.target.value === "" && !size?.to_m2 ? null : { from_m2: event.target.value === "" ? null : Number(event.target.value), to_m2: size?.to_m2 ?? null } })} />
             {error("lot_size.from_m2")}
           </label>
           <label className="block text-sm" htmlFor="lot_size.to_m2">Hasta, m²
             <input id="lot_size.to_m2" type="number" min="1" step="1" inputMode="numeric" className={inputClass}
-              value={size?.to_m2 ?? ""} aria-invalid={!!errors["lot_size.to_m2"]}
+              value={size?.to_m2 ?? ""} {...validation("lot_size.to_m2", "lot_size")}
               onChange={(event) => change({ lot_size: event.target.value === "" && !size?.from_m2 ? null : { from_m2: size?.from_m2 ?? null, to_m2: event.target.value === "" ? null : Number(event.target.value) } })} />
             {error("lot_size.to_m2")}
           </label>
@@ -79,7 +84,7 @@ export default function LandingV11Fields({ project, change, errors }: Props) {
         <div className="grid grid-cols-2 gap-3">
           {(["lat", "lng"] as const).map((axis) => <label key={axis} className="block text-sm" htmlFor={`coordinates.${axis}`}>{axis === "lat" ? "Latitud" : "Longitud"}
             <input id={`coordinates.${axis}`} type="number" step="any" inputMode="decimal" className={inputClass}
-              value={coordinates?.[axis] ?? ""} aria-invalid={!!errors[`coordinates.${axis}`]}
+              value={coordinates?.[axis] ?? ""} {...validation(`coordinates.${axis}`, "coordinates")}
               onChange={(event) => {
                 const other = axis === "lat" ? "lng" : "lat";
                 change({ coordinates: event.target.value === "" && coordinates?.[other] == null ? null : {
