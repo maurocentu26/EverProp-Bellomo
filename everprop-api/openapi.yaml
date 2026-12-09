@@ -3426,7 +3426,7 @@
                                                         "$ref": "#/components/schemas/ProjectLandingV11Fields"
                                                     }
                                                 ],
-                                                "description": "Includes all existing v1.0 fields unchanged."
+                                                "description": "Includes all existing v1.0 fields unchanged; v1.1 fields are always present in responses."
                                             }
                                         }
                                     }
@@ -3500,7 +3500,7 @@
                                         "$ref": "#/components/schemas/ProjectLandingV11Fields"
                                     }
                                 ],
-                                "description": "Also requires the existing v1.0 project presentation fields."
+                                "description": "Also requires the existing v1.0 project presentation fields. v1.1 fields are optional on drafts (is_visible=false); published writes require commercial_status and, for non-FUTURE LAND_DEVELOPMENT projects, lot_size and at least one service."
                             }
                         }
                     }
@@ -5290,16 +5290,6 @@
             },
             "ProjectLandingV11Fields": {
                 "type": "object",
-                "required": [
-                    "slogan",
-                    "commercial_status",
-                    "status_detail",
-                    "lot_size",
-                    "services",
-                    "key_fact",
-                    "maps_url",
-                    "coordinates"
-                ],
                 "properties": {
                     "slogan": {
                         "type": [
@@ -5386,7 +5376,7 @@
                             "null"
                         ],
                         "format": "uri",
-                        "description": "HTTPS only: maps.app.goo.gl, goo.gl/maps or google.com/maps"
+                        "description": "HTTPS only: maps.app.goo.gl, maps.google.com, goo.gl/maps, (www.)google.com/maps or (www.)google.com.ar/maps"
                     },
                     "coordinates": {
                         "type": [

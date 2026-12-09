@@ -173,10 +173,54 @@ final class ProjectLandingTest extends TestCase
             'content' => json_encode($legacy, JSON_THROW_ON_ERROR), 'updated_at' => now(),
         ]);
 
-        $this->getJson($this->endpoint($project))->assertJsonPath('data.commercial_status', null);
+        $this->getJson($this->endpoint($project))
+            ->assertJsonPath('data.commercial_status', null)
+            ->assertJsonPath('data.status_label', 'En obra · Obras casi finalizadas');
         $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.commercial_status', null)
             ->assertJsonPath('data.0.status_label', 'En obra · Obras casi finalizadas')
             ->assertJsonPath('data.0.services', []);
+    }
+
+    public function test_v11_maps_urls_drafts_utf8_status_limit_and_coordinate_bounds(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $endpoint = $this->endpoint($project);
+
+        // Draft LAND_DEVELOPMENT allows null commercial_status, null lot_size and empty services.
+        $draft = array_replace($this->payload(), [
+            'is_visible' => false, 'category' => 'LAND_DEVELOPMENT',
+            'commercial_status' => null, 'lot_size' => null, 'services' => [],
+        ]);
+        $this->putJson($endpoint, $draft)->assertOk()->assertJsonPath('data.commercial_status', null);
+
+        // Real desktop/country Google Maps URLs, single-bound lot_size (to_m2: null), and 100 UTF-8 chars with accents pass.
+        $accented90 = str_repeat('ó', 90);
+        foreach ([
+            'https://www.google.com/maps/place/Jujuy',
+            'https://www.google.com.ar/maps/@-24.25,-65.28,15z',
+            'https://maps.google.com/?q=-24.25,-65.28',
+        ] as $mapsUrl) {
+            $this->putJson($endpoint, array_replace($this->payload(), [
+                'category' => 'LAND_DEVELOPMENT', 'commercial_status' => 'IN_WORKS',
+                'status_detail' => $accented90, 'lot_size' => ['from_m2' => 300, 'to_m2' => null],
+                'services' => ['ELECTRICITY'], 'maps_url' => $mapsUrl,
+            ]))->assertOk()
+                ->assertJsonPath('data.maps_url', $mapsUrl)
+                ->assertJsonPath('data.lot_size.to_m2', null);
+        }
+
+        // Non-maps Google paths, non-HTTPS Maps links, >100 UTF-8 status_label, and out-of-range coordinates fail 422.
+        $this->putJson($endpoint, array_replace($this->payload(), [
+            'commercial_status' => 'IN_WORKS', 'status_detail' => str_repeat('ó', 91),
+            'maps_url' => 'https://www.google.com/search?q=maps',
+            'coordinates' => ['lat' => 91, 'lng' => -181],
+        ]))->assertUnprocessable()->assertJsonValidationErrors([
+            'status_detail', 'maps_url', 'coordinates.lat', 'coordinates.lng',
+        ]);
+        $this->putJson($endpoint, array_replace($this->payload(), [
+            'maps_url' => 'http://www.google.com/maps/place/Jujuy',
+        ]))->assertUnprocessable()->assertJsonValidationErrors(['maps_url']);
     }
 
     public function test_assets_must_belong_to_the_project_and_output_preserves_types(): void

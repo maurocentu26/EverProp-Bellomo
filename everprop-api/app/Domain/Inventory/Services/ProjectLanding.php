@@ -56,6 +56,21 @@ final class ProjectLanding
             && implode('/', array_map('rawurlencode', explode('/', $decoded))) === $path;
     }
 
+    /** @param array<string, mixed>|null $content */
+    public static function resolveStatusLabel(?array $content): ?string
+    {
+        $status = $content['commercial_status'] ?? null;
+        if (is_string($status) && isset(self::COMMERCIAL_STATUSES[$status])) {
+            $detail = $content['status_detail'] ?? null;
+
+            return self::COMMERCIAL_STATUSES[$status]
+                .(is_string($detail) && $detail !== '' ? ' · '.$detail : '');
+        }
+        $legacy = $content['status_label'] ?? null;
+
+        return is_string($legacy) ? preg_replace('/^Pre-venta\b/u', 'En obra', $legacy) : null;
+    }
+
     /** @return array<string, mixed> */
     public function configuration(Project $project, ?object $row = null): array
     {
@@ -69,8 +84,10 @@ final class ProjectLanding
             'status_label' => null, 'is_featured' => false, 'featured_order' => 0,
             'cover' => null, 'logo' => null, 'gallery' => [], 'features' => [], 'documents' => [],
         ];
+        $merged = array_merge(self::NEW_FIELDS, $data);
+        $merged['status_label'] = self::resolveStatusLabel($merged);
 
-        return array_merge(self::NEW_FIELDS, $data, [
+        return array_merge($merged, [
             'public_id' => $project->public_id, 'slug' => $row->slug ?? '',
             'is_visible' => (bool) ($row->is_visible ?? false), 'sort_order' => (int) ($row->sort_order ?? 0),
             'updated_at' => $row ? CarbonImmutable::parse($row->updated_at, 'UTC')->toISOString() : $project->updated_at?->toISOString(),
@@ -143,9 +160,10 @@ final class ProjectLanding
                 }
                 $host = strtolower((string) parse_url($value, PHP_URL_HOST));
                 $path = (string) parse_url($value, PHP_URL_PATH);
-                if (parse_url($value, PHP_URL_SCHEME) !== 'https' || ! in_array($host, ['maps.app.goo.gl', 'goo.gl', 'google.com'], true)
-                    || ($host === 'goo.gl' && $path !== '/maps' && ! str_starts_with($path, '/maps/'))
-                    || ($host === 'google.com' && $path !== '/maps' && ! str_starts_with($path, '/maps/'))) {
+                $isMapsPath = $path === '/maps' || str_starts_with($path, '/maps/');
+                $validHost = in_array($host, ['maps.app.goo.gl', 'maps.google.com'], true)
+                    || (in_array($host, ['goo.gl', 'google.com', 'www.google.com', 'google.com.ar', 'www.google.com.ar'], true) && $isMapsPath);
+                if (parse_url($value, PHP_URL_SCHEME) !== 'https' || ! $validHost) {
                     $fail('Usá un enlace HTTPS de Google Maps.');
                 }
             }],
@@ -192,8 +210,10 @@ final class ProjectLanding
                 && $input['lot_size']['to_m2'] < $input['lot_size']['from_m2']) {
                 $validator->errors()->add('lot_size.to_m2', 'El máximo debe ser igual o mayor al mínimo.');
             }
-            if (isset(self::COMMERCIAL_STATUSES[$input['commercial_status'] ?? ''])
-                && strlen(self::COMMERCIAL_STATUSES[$input['commercial_status']].(! empty($input['status_detail']) ? ' · '.$input['status_detail'] : '')) > 100) {
+            $composed = self::resolveStatusLabel($input);
+            if (is_string($input['commercial_status'] ?? null)
+                && isset(self::COMMERCIAL_STATUSES[$input['commercial_status']])
+                && $composed !== null && mb_strlen($composed, 'UTF-8') > 100) {
                 $validator->errors()->add('status_detail', 'El estado completo no puede superar 100 caracteres.');
             }
         });
@@ -208,8 +228,7 @@ final class ProjectLanding
             $data['coordinates']['lng'] = (float) $data['coordinates']['lng'];
         }
         if ($data['commercial_status'] !== null) {
-            $data['status_label'] = self::COMMERCIAL_STATUSES[$data['commercial_status']]
-                .($data['status_detail'] !== null ? ' · '.$data['status_detail'] : '');
+            $data['status_label'] = self::resolveStatusLabel($data);
         }
         $data['description'] ??= '';
         $data['is_visible'] = (bool) $data['is_visible'];
