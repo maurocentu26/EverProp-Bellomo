@@ -29,6 +29,11 @@ final class SendPortfolioAlerts extends Command
                             if (! $lead || ! $lead->is_open) {
                                 return 0;
                             }
+                            // Custom closing stages may retain an old is_open flag; their category is authoritative.
+                            if (! DB::table('pipeline_stages')->where('tenant_id', $tenant->id)->where('id', $lead->stage_id)
+                                ->where('category', 'OPEN')->exists()) {
+                                return 0;
+                            }
                             $current = DB::table('lead_portfolios')->where('tenant_id', $tenant->id)->where('lead_id', $entry->lead_id)
                                 ->whereNull('removed_at')->lockForUpdate()->first();
                             if (! $current || ! $current->owner_user_id) {

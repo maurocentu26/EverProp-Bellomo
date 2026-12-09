@@ -173,6 +173,21 @@ final class PortfolioAlertsTest extends TestCase
         self::assertSame(0, DB::table('lead_portfolio_alerts')->where('tenant_id', $tenant->id)->count());
     }
 
+    public function test_custom_won_or_lost_stage_does_not_notify_even_if_open_flag_is_stale(): void
+    {
+        $this->travelTo(now('UTC')->setDate(2026, 12, 9)->setTime(15, 0));
+        foreach (['WON', 'LOST'] as $category) {
+            [$tenant, $owner, $lead] = $this->fixture(now()->addDay()->format('Y-m-d H:i:s.v'));
+            $stage = DB::table('pipeline_stages')->insertGetId(['tenant_id' => $tenant->id, 'code' => 'CUSTOM_'.$category, 'name' => 'Custom closed', 'category' => $category, 'position' => 2]);
+            DB::table('leads')->where('tenant_id', $tenant->id)->where('id', $lead)->update(['stage_id' => $stage, 'is_open' => true]);
+            $before = DB::table('lead_portfolios')->where('tenant_id', $tenant->id)->where('lead_id', $lead)->first();
+            $this->artisan('everprop:portfolio:alerts')->assertSuccessful();
+            self::assertSame(0, $owner->notifications()->count());
+            self::assertSame(0, DB::table('lead_portfolio_alerts')->where('tenant_id', $tenant->id)->count());
+            self::assertEquals($before, DB::table('lead_portfolios')->where('tenant_id', $tenant->id)->where('lead_id', $lead)->first());
+        }
+    }
+
     public function test_closed_won_or_lost_leads_do_not_get_expiration_reminders_or_change_evidence(): void
     {
         $this->travelTo(now('UTC')->setDate(2026, 12, 9)->setTime(15, 0));

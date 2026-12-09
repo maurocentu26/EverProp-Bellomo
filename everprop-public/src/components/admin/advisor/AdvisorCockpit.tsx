@@ -397,6 +397,7 @@ export default function AdvisorCockpit() {
       result: followUp.result, nextAction: followUp.nextAction,
       nextContactAt: followUp.nextContactAt, agentId: followUp.agentId,
     });
+    if (!isMockDataMode) setExpiringPortfolio(await loadExpiringPortfolio().catch(() => null));
     setFollowUps(isMockDataMode
       ? appendLeadFollowUpToStorage(recorded, followUps, target.companyId)
       : [recorded, ...followUps]);
