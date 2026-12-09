@@ -45,3 +45,13 @@ Local, Docker `everprop-api-php:local` (PHP 8.4) con MySQL 8.4, sobre `origin/de
 - `main` usa el mismo lock: hace falta portar este cambio con una rama `hotfix/evp-238-jwt-pki-cves` para destrabar `API quality` en `main`.
 - Los PR abiertos contra `develop` (#202, #198) necesitan traer `develop` después de integrar este ticket para que `composer audit` pase.
 - No requiere migraciones ni cambios de variables de entorno.
+
+## 6. Port a `main` (`hotfix/evp-238-jwt-pki-cves`)
+
+- Fecha: 2026-12-09. Cherry-pick limpio de `cabd8eb` (integrado en `develop` por #203, merge `53fb7af`) sobre `origin/main` (`9c81f4b`). `main` tenía las mismas versiones (`jwt-library` `4.2.8`, `pki-framework` `1.6.3`) y las líneas cambiadas del lock son idénticas a las de `develop`.
+- Local, Docker PHP 8.4 y MySQL 8.4, con `bellomo_crm_test` reconstruida con los 19 forwards de `main` (`everprop:schema:verify --env=testing` PASS):
+  - `composer validate --strict`: PASS.
+  - `composer audit --locked`: **No security vulnerability advisories found.**
+  - `pint --test`: PASS (210 archivos) · `phpstan analyse`: sin errores.
+  - `php artisan test`: 213 PASS, 0 FAIL (1506 aserciones).
+- `check-pr-policy.mjs` hacia `main` (nombre de rama y árbol sin IA/conversaciones): OK.
