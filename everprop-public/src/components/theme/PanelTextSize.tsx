@@ -45,10 +45,14 @@ export function usePanelTextSize(): PanelTextSize {
   return useContext(TextSizeContext)?.size ?? "actual";
 }
 
-export function PanelTextSizeControl({ showLabel = false }: { showLabel?: boolean } = {}) {
+function useTextSizeContext() {
   const context = useContext(TextSizeContext);
   if (!context) throw new Error("PanelTextSizeControl requires PanelTextSizeProvider");
-  const { size, choose, saved } = context;
+  return context;
+}
+
+export function PanelTextSizeControl({ showLabel = false }: { showLabel?: boolean } = {}) {
+  const { size } = useTextSizeContext();
   return (
     <Popover>
       <PopoverTrigger
@@ -59,6 +63,17 @@ export function PanelTextSizeControl({ showLabel = false }: { showLabel?: boolea
         <ALargeSmall className="size-5" aria-hidden="true" />{showLabel && (size === "grande" ? "Grande" : "Chica")}
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={8} className={cn("w-72 max-w-[calc(100vw-2rem)] p-4", showLabel && "settings-view admin-workspace")}>
+        <PanelTextSizeOptions />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** The size choice itself, shared by the toolbar popover and the account menu (EVP-216). */
+export function PanelTextSizeOptions() {
+  const { size, choose, saved } = useTextSizeContext();
+  return (
+    <>
         <fieldset>
           <legend className="text-sm font-bold">Tamaño de texto</legend>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">Elegí cómo preferís leer el panel.</p>
@@ -74,7 +89,6 @@ export function PanelTextSizeControl({ showLabel = false }: { showLabel?: boolea
           </div>
         </fieldset>
         <p role="status" className="mt-3 text-xs leading-5 text-muted-foreground">{saved ? "Se guarda para tu usuario en este navegador." : "Aplicado. El navegador no permite guardarlo; se conserva durante esta sesión."}</p>
-      </PopoverContent>
-    </Popover>
+    </>
   );
 }

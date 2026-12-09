@@ -36,6 +36,7 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
     '@/lib/lead-follow-up': followUp, '@/lib/data-mode': { isMockDataMode: false }, '@/lib/everprop-api': {},
     '@/hooks/use-current-session': { useCurrentSession: () => ({ user: { id: 'u', name: 'Nombre Completo', role: 'ADVISOR' } }) },
     '@/lib/dashboard-context': { useDashboardMode: () => ({ globalSelectedAgentId: 'all' }) }, '@/hooks/use-lead-advisors': { useLeadAdvisors: () => ({ advisors: [] }) },
+    '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', QuickActionsMenu: 'QuickActionsMenu', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
     '@/components/admin/LeadFollowUpEditor': {}, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
     '@/lib/advisor-day-guide': { leadInitials: name => name[0] }, '@/components/ui/button': {}, '@/lib/utils': { cn: (...parts) => parts.join(' ') }, '@/lib/inventory-labels': load('src/lib/inventory-labels.ts'),
   });
@@ -44,7 +45,13 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
 test('rendered board includes all four follow-up states, exact date, full name and four traffic counts', () => {
   const rendered = renderCockpit();
   const content = text(rendered).replace(/\s+/g, ' ');
-  for (const label of ['Vencido', 'Vence hoy', 'Sin contacto previo', 'Al día', 'Bienvenido, Nombre Completo', '24/10', 'Mi agenda']) assert.ok(content.includes(label), label);
+  for (const label of ['Vencido', 'Vence hoy', 'Sin contacto previo', 'Al día', 'Hola, Nombre', '24/10']) assert.ok(content.includes(label), label);
+  // EVP-220: the heading keeps one primary action; agenda and balance shortcuts no longer crowd it.
+  const heading = nodes(rendered).find(node => node.type === 'header' && node.props?.className === 'day-heading');
+  const menus = nodes(heading).filter(node => node.type === 'QuickActionsMenu');
+  assert.equal(menus.length, 1);
+  assert.equal(menus[0].props.showStats, false, 'Estadísticas en "+ Crear" es solo para admins');
+  assert.equal(nodes(heading).some(node => /\/admin\/agenda|\/admin\/leads\/new/.test(String(node.props?.href ?? ''))), false);
   const traffic = nodes(rendered).find(node => node.props?.className === 'day-traffic');
   const cards = nodes(traffic).filter(node => node.type === 'button');
   assert.equal(cards.length, 4);
@@ -61,7 +68,7 @@ test('QA visual is absent and guide can open only by explicit action', () => {
 });
 
 
-test('traffic palette meets AA in both themes and mobile keeps a two by two grid', () => {
+test('traffic palette meets AA in both themes and phones turn the lights into one row of tabs (EVP-216)', () => {
   const css = read('src/app/admin-design.css');
   const luminance = hex => {
     const rgb = hex.match(/[a-f0-9]{2}/gi).map(value => parseInt(value, 16) / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
@@ -72,7 +79,26 @@ test('traffic palette meets AA in both themes and mobile keeps a two by two grid
     assert.ok((values[0] + .05) / (values[1] + .05) >= 4.5);
     assert.ok(css.includes(`#${background}`) && css.includes(`#${foreground}`));
   }
-  assert.match(css, /@media \(width < 768px\) \{\s*\.day-traffic \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.mi-day\.day-board \.day-traffic \{ grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.mi-day\.day-board \.day-focus-track \{[^}]*scroll-snap-type: x mandatory/);
+});
+
+test('phone focus carousel: one card per light in traffic order, first person and "1 de N" (EVP-216)', () => {
+  const rendered = renderCockpit();
+  const track = nodes(rendered).find(node => node.props?.id === 'day-focus-track');
+  const cards = nodes(track).filter(node => node.type === 'section');
+  assert.deepEqual(cards.map(card => text(nodes(card).find(node => node.props?.className === 'day-focus-kicker')).replace(/\s+/g, ' ')), ['Vencidos · 1 de 1', 'Para hoy · 1 de 1', 'Nuevos · 1 de 1', 'Citas · 1 de 1']);
+  assert.deepEqual(cards.slice(0, 3).map(card => nodes(card).find(node => node.type === 'Link')?.props.href), ['/admin/leads/late', '/admin/leads/today', '/admin/leads/new']);
+  // Compact row: one call button per card, WhatsApp lives behind the card tap.
+  for (const card of cards) {
+    const actions = nodes(nodes(card).find(node => node.props?.className === 'day-focus-actions'));
+    assert.equal(actions.filter(node => node.props?.className === 'day-focus-call').length, 1);
+    assert.equal(nodes(card).some(node => String(node.props?.href ?? '').startsWith('https://wa.me/')), false);
+  }
+  const empty = renderCockpit({ rows: [leads[0]], contacts: [records[0]] });
+  const overdue = nodes(nodes(empty).find(node => node.props?.id === 'day-focus-track')).find(node => node.type === 'section');
+  assert.match(text(overdue), /No tenés seguimientos vencidos/);
+  assert.equal(nodes(overdue).some(node => node.props?.className === 'day-focus-actions'), false);
 });
 
 test('property labels, pills and WhatsApp add prefixes only when missing', () => {

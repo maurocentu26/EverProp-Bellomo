@@ -3,7 +3,7 @@ import { leadWhatsAppMessage } from "@/lib/lead-whatsapp-message";
 import { FINAL_DELIVERY_ENABLED } from "@/lib/release-visibility";
 import { useCollections } from "@/hooks/use-collections";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, type UIEvent } from "react";
 import Link from "next/link";
 import { ArrowRight, AlertCircle, Clock, UserPlus, CalendarDays, ClipboardCheck, HelpCircle, MessageCircle, Phone, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -45,6 +45,7 @@ import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
 import { AdminMonthBalanceWidget } from "@/components/admin/advisor/AdminMonthBalanceWidget";
 import { AdvisorDayGuide } from "@/components/admin/advisor/AdvisorDayGuide";
+import { MONTH_BALANCE_EVENT, QuickActionsMenu, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
 import { leadInitials } from "@/lib/advisor-day-guide";
 import { Button } from "@/components/ui/button";
 import { inventoryPriceLabel } from "@/lib/inventory-labels";
@@ -59,6 +60,10 @@ const STAGE_OPTIONS: { id: Lead["stage"]; label: string; apiCode: string; color:
   { id: "closing", label: "Cerrado / Ganado", apiCode: "WON", color: "bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-200 dark:border-emerald-800" },
   { id: "discarded", label: "Descartado", apiCode: "LOST", color: "bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200" },
 ];
+
+// Phone carousel order (EVP-216): the most urgent light first.
+const FOCUS_ORDER = ["overdue", "today", "new", "visits"] as const;
+type FocusFilter = typeof FOCUS_ORDER[number];
 
 function interestParts(property?: Property, interest?: LeadInterest, project?: Project) {
   const unit = (property?.unitNumber || interest?.unitNumber)?.trim();
@@ -231,6 +236,30 @@ export default function AdvisorCockpit() {
     setSearchQuery("");
     setVisibleLeadCount(4);
   };
+  // Phones show one focus card per traffic light (EVP-216): the active light keeps its card in view.
+  useEffect(() => {
+    const track = document.getElementById("day-focus-track");
+    const card = track?.children[FOCUS_ORDER.indexOf(activeQueueFilter as FocusFilter)] as HTMLElement | undefined;
+    if (!track?.offsetParent || !card) return;
+    // While this scroll animates, intermediate cards must not be taken as the user's choice.
+    track.dataset.lockUntil = String(Date.now() + 700);
+    // The first placement is instant: a smooth scroll started while the board animates in gets dropped.
+    const instant = !track.dataset.placed || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    track.dataset.placed = "1";
+    track.scrollTo({ left: card.offsetLeft - (track.firstElementChild as HTMLElement).offsetLeft, behavior: instant ? "auto" : "smooth" });
+  }, [activeQueueFilter, isLoaded]);
+  // Swiping settles on a card, then that card's light becomes the active filter.
+  const onFocusScroll = (event: UIEvent<HTMLDivElement>) => {
+    const track = event.currentTarget;
+    window.clearTimeout(Number(track.dataset.settle));
+    track.dataset.settle = String(window.setTimeout(() => {
+      if (Date.now() < Number(track.dataset.lockUntil ?? 0)) return;
+      const cards = Array.from(track.children) as HTMLElement[];
+      const distance = (card: HTMLElement) => Math.abs(card.offsetLeft - cards[0].offsetLeft - track.scrollLeft);
+      const index = cards.reduce((best, card, i) => distance(card) < distance(cards[best]) ? i : best, 0);
+      if (FOCUS_ORDER[index] !== activeQueueFilter) selectQueueFilter(FOCUS_ORDER[index]);
+    }, 120));
+  };
 
   const scheduledVisitsToday = useMemo(() => isMockDataMode ? localVisitsToday : apiVisits?.data ?? [], [localVisitsToday, apiVisits]);
   const visitsTotal = isMockDataMode ? localVisitsToday.length : apiVisits?.meta.total;
@@ -253,6 +282,22 @@ export default function AdvisorCockpit() {
     // Ordenar por urgencia descendente
     return [...queue].sort((a, b) => b.priorityWeight - a.priorityWeight);
   }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday]);
+
+  const focusCount = (filter: FocusFilter) => filter === "visits" ? visitsTotal : queueGroups[filter].length;
+  // Phones have no "Todos" chip: they open on the first light with contacts.
+  useEffect(() => {
+    if (!isLoaded || activeQueueFilter !== "all" || !matchMedia("(max-width: 767.98px)").matches) return;
+    const first = FOCUS_ORDER.find(filter => (filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
+    if (first) setActiveQueueFilter(first);
+  }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal]);
+
+  // The "+" menu opens the balance from any screen: an event here, the hash after navigating.
+  useEffect(() => {
+    const open = () => setShowMonthBalance(true);
+    if (window.location.hash === "#balance") open();
+    window.addEventListener(MONTH_BALANCE_EVENT, open);
+    return () => window.removeEventListener(MONTH_BALANCE_EVENT, open);
+  }, []);
 
   // Manejo de cambio de etapa en 1 clic (por activo o general)
   async function handleStageChange(leadId: string, newStage: Lead["stage"], propertyId?: string) {
@@ -381,15 +426,50 @@ export default function AdvisorCockpit() {
     );
   }
 
+  // One place for the selected property, WhatsApp text and phone: rows and focus cards must agree.
+  function contactFor(lead: Lead) {
+    const propertyIds = [...new Set([...(lead.propertyIds ?? []), ...(lead.interests ?? []).map(interest => interest.propertyId || interest.unitId).filter((id): id is string => Boolean(id))])];
+    const propertyId = selectedProperties[lead.id] || propertyIds[0];
+    const interest = lead.interests?.find(entry => entry.propertyId === propertyId || entry.unitId === propertyId);
+    const property = properties.find(entry => entry.id === propertyId);
+    const project = projects.find(entry => entry.id === (property?.projectId || interest?.projectId || lead.projectId));
+    const propertyLabel = interestLabel(property, interest, project);
+    const message = leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propertyLabel });
+    return { propertyIds, propertyId, interest, property, project, propertyLabel, message, phone: lead.phone?.replace(/[^+0-9]/g, "") };
+  }
+  function contactActions(lead: Lead, phone: string | undefined, message: string) {
+    return phone ? <><a className="mi-day-secondary" href={`https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden />WhatsApp</a><a className="mi-day-primary" href={`tel:${phone}`} onClick={() => setFollowUpLead(lead)}><Phone aria-hidden />Llamar</a></> : <Link className="mi-day-primary" href={`/admin/leads/${lead.id}`}>Ver cliente</Link>;
+  }
+  const timeLabel = (value: string) => new Date(value).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" });
+  const focusCards = ([
+    { filter: "overdue", label: "Vencidos", short: "Vencidos", color: "day-rose", empty: "No tenés seguimientos vencidos", reason: "Su seguimiento está vencido" },
+    { filter: "today", label: "Para hoy", short: "Para hoy", color: "day-amber", empty: "Nada pendiente para hoy", reason: "Acordaste contactarlo hoy" },
+    { filter: "new", label: "Nuevos", short: "Nuevos", color: "day-blue", empty: "No hay leads nuevos sin contacto", reason: "Todavía no lo contactaste" },
+    { filter: "visits", label: "Citas", short: "Citas", color: "day-green", empty: "No tenés citas para hoy", reason: "" },
+  ] as const).map(card => {
+    const count = focusCount(card.filter);
+    if (card.filter === "visits") {
+      const visit = scheduledVisitsToday[0];
+      const lead = visit && (myLeads.find(entry => entry.id === visit.lead.id) ?? null);
+      return { ...card, count, name: visit?.lead.name, leadId: visit?.lead.id ?? undefined, lead, reason: visit ? `Visita ${visit.scheduledAt ? `a las ${timeLabel(visit.scheduledAt)}` : "hoy"}` : "" };
+    }
+    const top = [...queueGroups[card.filter]].sort((a, b) => b.priorityWeight - a.priorityWeight)[0];
+    return { ...card, count, name: top?.lead.name, leadId: top?.lead.id, lead: top?.lead ?? null };
+  });
+  const activeFocus = focusCards.find(card => card.filter === activeQueueFilter);
+  // The active card already shows the first person; the list below continues after it.
+  const skipFirst = Boolean(activeFocus && activeFocus.filter !== "visits" && !searchQuery);
+
   return (
     <div className="advisor-workspace mi-day day-board">
       <header className="day-heading">
-        <div><p className="day-muted">{todayFormatted}</p><h1>Bienvenido, {user?.name || "Asesor"}</h1></div>
+        {/* EVP-220: one row on desktop — greeting left, advisor filter and a single "+ Crear" right. */}
+        <div className="day-heading-title"><p className="day-muted">{todayFormatted}</p><h1>Hola, {user?.name?.split(" ")[0] || "de nuevo"}</h1></div>
         <div className="day-heading-actions">
           {user?.role === "ADMIN" && <label>Asesor <select value={globalSelectedAgentId} onChange={e => setGlobalSelectedAgentId(e.target.value)}><option value="all">Todo el equipo</option>{advisors.map(advisor => <option key={advisor.id} value={advisor.id}>{advisor.name}</option>)}</select></label>}
-          <Link className="mi-day-secondary" href="/admin/leads/new"><Plus aria-hidden />Nuevo lead</Link>
-          <Link className="mi-day-secondary" href="/admin/agenda"><CalendarDays aria-hidden />Mi agenda</Link>
-          <Button variant="outline" onClick={() => setShowMonthBalance(!showMonthBalance)}>Balance del mes</Button>
+          <span className="day-desktop-only"><QuickActionsMenu showStats={user?.role === "ADMIN"} /></span>
+          {/* Advisors reach these from the dock "+"; other roles have no dock, so the same menu sits here on phones. */}
+          {user?.role !== "ADVISOR" && <QuickActionsSheet onBalance={() => setShowMonthBalance(true)} trigger={<button type="button" className="day-quick-trigger" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />}
         </div>
       </header>
       {loadError && <p role="alert" className="day-alert">{loadError}</p>}
@@ -400,33 +480,46 @@ export default function AdvisorCockpit() {
           { filter: "today", count: todayLeads.length, one: "Lead por contactar hoy", many: "Leads por contactar hoy", color: "day-amber", Icon: Clock },
           { filter: "new", count: newLeads.length, one: "Lead nuevo sin contacto", many: "Leads nuevos sin contacto", color: "day-blue", Icon: UserPlus },
           { filter: "visits", count: visitsTotal, one: "Cita agendada para hoy", many: "Citas agendadas para hoy", color: "day-green", Icon: CalendarDays },
-        ] as const).map(({ filter, count, one, many, color, Icon }) => <button key={filter} type="button" className={cn("day-traffic-card", color)} aria-pressed={activeQueueFilter === filter} onClick={() => selectQueueFilter(filter)}><Icon aria-hidden /><strong>{loadError ? "—" : count ?? "—"}</strong><span>{count === 1 ? one : many}</span></button>)}
+        ] as const).map(({ filter, count, one, many, color, Icon }, index) => <button key={filter} type="button" className={cn("day-traffic-card", color, count === 0 && "day-traffic-zero")} aria-pressed={activeQueueFilter === filter} onClick={() => selectQueueFilter(filter)}><Icon aria-hidden /><strong>{loadError ? "—" : count ?? "—"}</strong><span>{count === 1 ? one : many}</span><small aria-hidden>{focusCards[index].short}</small></button>)}
       </section>
+      <div id="day-focus-track" className="day-focus-track" onScroll={onFocusScroll} aria-label="Próximo contacto por semáforo" role="group">
+        {focusCards.map(card => {
+          const contact = card.lead ? contactFor(card.lead) : null;
+          // Compact row: tapping the card opens the client (WhatsApp, result); only the call stays one tap away.
+          return <section key={card.filter} className={cn("day-focus-card", card.color)} aria-label={`${card.label}: ${card.name ?? card.empty}`}>
+            {card.name && !loadError && <span className="day-focus-avatar" aria-hidden>{leadInitials(card.name)}</span>}
+            <div className="day-focus-body">
+              <p className="day-focus-kicker">{card.label}{card.name && card.count ? ` · 1 de ${card.count}` : ""}</p>
+              {loadError ? <h3>No pudimos actualizar tus contactos</h3> : card.name ? <>
+                <h3>{card.leadId ? <Link href={`/admin/leads/${card.leadId}`}>{card.name}</Link> : card.name}</h3>
+                <p>{[contact?.propertyLabel ?? "Sin inmueble vinculado", card.reason].filter(Boolean).join(" · ")}</p>
+              </> : <><h3>{card.empty}</h3><p>Deslizá o tocá otra luz.</p></>}
+            </div>
+            {card.name && !loadError && <div className="day-focus-actions">{contact?.phone
+              ? <a className="day-focus-call" href={`tel:${contact.phone}`} onClick={() => card.lead && setFollowUpLead(card.lead)} aria-label={`Llamar a ${card.name}`}><Phone aria-hidden /></a>
+              : <Link className="day-focus-call" href={card.lead ? `/admin/leads/${card.lead.id}` : "/admin/agenda"} aria-label={card.lead ? `Ver a ${card.name}` : "Ver en la agenda"}>{card.lead ? <ArrowRight aria-hidden /> : <CalendarDays aria-hidden />}</Link>}</div>}
+          </section>;
+        })}
+      </div>
       <div className="day-grid">
 
-        <section className="day-card day-next" aria-labelledby="day-next-title">
-          <div className="day-section-head"><h2 id="day-next-title">A quién llamar</h2><p className="day-meta">Ordenados por urgencia</p></div>
+        <section className={cn("day-card day-next", activeFocus && !searchQuery && priorityQueue.length === 0 && "day-next-covered")} aria-labelledby="day-next-title">
+          <div className="day-section-head"><h2 id="day-next-title"><span className={cn(skipFirst && "day-desktop-only")}>A quién llamar</span>{skipFirst && <span className="day-mobile-only">Después en {activeFocus?.label.toLowerCase()}</span>}</h2><p className="day-meta">Ordenados por urgencia</p></div>
           <div className="day-filters">
             <label className="day-search"><Search aria-hidden /><span className="sr-only">Buscar por nombre, teléfono o email</span><input value={searchQuery} onChange={e => { setSearchQuery(e.target.value); setVisibleLeadCount(4); }} placeholder="Buscar cliente…" /></label>
             <div role="group" aria-label="Filtrar por seguimiento" className="day-filter-options">{(["all", "overdue", "today", "new"] as const).map(filter => <button key={filter} type="button" aria-pressed={activeQueueFilter === filter} onClick={() => selectQueueFilter(filter)}>{queueFilterLabels[filter]} · {queueGroups[filter].length}</button>)}</div>
           </div>
-          <div id="commercial-lead-results">
+          <div id="commercial-lead-results" className={cn(skipFirst && "day-skip-first")}>
+            {skipFirst && priorityQueue.length === 1 && <p className="day-mobile-only day-muted">No hay más en {activeFocus?.label.toLowerCase()}. Deslizá arriba para ver el siguiente semáforo.</p>}
             {priorityQueue.slice(0, visibleLeadCount).map(item => {
               const { lead } = item;
-              const propertyIds = [...new Set([...(lead.propertyIds ?? []), ...(lead.interests ?? []).map(interest => interest.propertyId || interest.unitId).filter((id): id is string => Boolean(id))])];
-              const propertyId = selectedProperties[lead.id] || propertyIds[0];
-              const interest = lead.interests?.find(entry => entry.propertyId === propertyId || entry.unitId === propertyId);
-              const property = properties.find(entry => entry.id === propertyId);
-              const project = projects.find(entry => entry.id === (property?.projectId || interest?.projectId || lead.projectId));
-              const propertyLabel = interestLabel(property, interest, project);
+              const { propertyIds, propertyId, interest, property, project, message, phone } = contactFor(lead);
               const status = item.isOverdue ? "Vencido" : item.isDueToday ? "Vence hoy" : item.isNew ? "Sin contacto previo" : "Al día";
               const color = item.isOverdue ? "day-rose" : item.isDueToday ? "day-amber" : item.isNew ? "day-blue" : "day-green";
               const lastInteractionAt = [item.state.lastContactAt, getLeadFollowUps(followUps, lead.id, lead.companyId)[0]?.occurredAt,
                 "lastContactAt" in lead && typeof lead.lastContactAt === "string" ? lead.lastContactAt : undefined,
                 lead.followUpUpdatedAt, lead.lastActivity,
               ].find(value => value && !Number.isNaN(parseArgentinaDate(value).getTime()));
-              const message = leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propertyLabel });
-              const phone = lead.phone?.replace(/[^+0-9]/g, "");
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
                 <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
@@ -438,7 +531,7 @@ export default function AdvisorCockpit() {
                   })}</div>}
                   <label className="day-stage">Etapa<select value={interest?.status || lead.stage} onChange={event => void handleStageChange(lead.id, event.target.value as Lead["stage"], propertyId)}>{STAGE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label></div>
                 <div className="day-row-actions">
-                  {phone ? <><a className="mi-day-secondary" href={`https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden />WhatsApp</a><a className="mi-day-primary" href={`tel:${phone}`} onClick={() => setFollowUpLead(lead)}><Phone aria-hidden />Llamar</a></> : <Link className="mi-day-primary" href={`/admin/leads/${lead.id}`}>Ver cliente</Link>}
+                  {contactActions(lead, phone, message)}
                   <Button variant="ghost" className="day-record" onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden />Registrar resultado</Button>
                 </div>
               </article>;

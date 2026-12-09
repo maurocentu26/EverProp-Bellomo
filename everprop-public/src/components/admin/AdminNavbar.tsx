@@ -4,12 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { motion, useAnimation } from "framer-motion";
-import { Bell, Home, Menu, MessagesSquare, Users, Plus } from "lucide-react";
+import { Bell, CalendarDays, Home, Menu, MessagesSquare, Users, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { nextTopbarState } from "@/lib/topbar-scroll";
 import { isForMe } from "@/lib/notification-tray";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { AdminAccountMenu } from "@/components/admin/AdminAccountMenu";
+import { MONTH_BALANCE_EVENT, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
 import { AdminFullscreenMenu } from "@/components/admin/AdminFullscreenMenu";
 import { NotificationTray } from "@/components/admin/NotificationTray";
 import { GlobalSearch } from "@/components/admin/navbar/GlobalSearch";
@@ -246,10 +247,9 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
     if (enabled) playCorporateNotificationChime();
   };
 
-  const userInfo = {
-    name: user?.name || "Cargando...",
-    role: user?.title || "",
-    initials: user?.avatar || "??",
+  const openMonthBalance = () => {
+    if (pathname === "/admin") window.dispatchEvent(new Event(MONTH_BALANCE_EVENT));
+    else router.push("/admin#balance");
   };
 
   return (
@@ -270,7 +270,7 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
                 setIsMenuOpen(false);
                 toggleSidebar();
               }}
-              className={cn("size-11 min-h-11 min-w-11 p-0 shrink-0 rounded-xl hover:bg-muted dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors", isAdvisor && "advisor-top-menu")}
+              className="size-11 min-h-11 min-w-11 p-0 shrink-0 rounded-xl hover:bg-muted dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
               aria-label={
                 isMobile
                   ? "Abrir menú principal"
@@ -282,7 +282,12 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </Button>
-            <div className="min-w-0 flex-1 max-w-xl"><GlobalSearch /></div>
+            {/* Mi Día on phones: the greeting lives here and search shrinks to an icon (EVP-216). */}
+            {pathname === "/admin" && <div className="topbar-greeting md:hidden">
+              <p className="topbar-greeting-name">Hola, {user?.name?.split(" ")[0] || "de nuevo"}</p>
+              <p className="topbar-greeting-date" suppressHydrationWarning>{new Date().toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long", timeZone: "America/Argentina/Buenos_Aires" })}</p>
+            </div>}
+            <div className={cn("min-w-0 flex-1 max-w-xl", pathname === "/admin" && "topbar-search-compact")}><GlobalSearch /></div>
           </div>
 
           <div className="flex items-center justify-end gap-2">
@@ -296,7 +301,8 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
                 <Plus className="h-4 w-4" /> Activo
               </Button>
             )}
-            {!isEngineer && (
+            {/* Mi Día already has "+ Crear" in its heading (EVP-220). */}
+            {!isEngineer && pathname !== "/admin" && (
               <Button
                 size="sm"
                 className="hidden min-h-11 items-center gap-2 bg-blue-600 text-white hover:bg-blue-700 xl:inline-flex"
@@ -306,9 +312,11 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
               </Button>
             )}
 
-            {/* Theme Toggle (Icon Only) */}
-            <ThemeToggle />
-            <PanelTextSizeControl />
+            {/* On phones these live in the account menu (EVP-216). */}
+            <div className="hidden md:contents">
+              <ThemeToggle />
+              <PanelTextSizeControl />
+            </div>
 
             <NotificationTray
               user={user}
@@ -342,16 +350,7 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
               </>}
             />
 
-            <div
-              role="img"
-              aria-label={`Usuario actual: ${userInfo.name}`}
-              title={`${userInfo.name}${userInfo.role ? ` · ${userInfo.role}` : ""}`}
-              className="relative ml-0.5 sm:ml-1 flex size-9 sm:size-10 cursor-default items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs"
-            >
-              <Avatar className="h-full w-full rounded-xl">
-                <AvatarFallback className="bg-blue-600 text-xs font-bold text-white rounded-xl">{userInfo.initials}</AvatarFallback>
-              </Avatar>
-            </div>
+            <AdminAccountMenu soundEnabled={soundEnabled} onToggleSound={toggleSound} />
           </div>
         </div>
 
@@ -359,9 +358,10 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
 
       {isAdvisor && <nav className="advisor-dock" aria-label="Navegación principal">
         <Link href="/admin" aria-current={pathname === "/admin" ? "page" : undefined}><Home aria-hidden />Mi Día</Link>
-        <Link href="/admin/conversaciones" aria-current={pathname.startsWith("/admin/conversaciones") ? "page" : undefined}><MessagesSquare aria-hidden />Mensajes</Link>
         <Link href="/admin/leads" aria-current={pathname.startsWith("/admin/leads") ? "page" : undefined}><Users aria-hidden />Leads</Link>
-        <button type="button" onClick={() => setIsMenuOpen(true)} aria-expanded={isMenuOpen}><Menu aria-hidden />Más</button>
+        <QuickActionsSheet onBalance={openMonthBalance} trigger={<button type="button" className="advisor-dock-plus" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />
+        <Link href="/admin/conversaciones" aria-current={pathname.startsWith("/admin/conversaciones") ? "page" : undefined}><MessagesSquare aria-hidden />Mensajes</Link>
+        <Link href="/admin/agenda" aria-current={pathname.startsWith("/admin/agenda") ? "page" : undefined}><CalendarDays aria-hidden />Agenda</Link>
       </nav>}
       {isMobile && <AdminFullscreenMenu open={isMenuOpen} onOpenChange={setIsMenuOpen} />}
     </>
