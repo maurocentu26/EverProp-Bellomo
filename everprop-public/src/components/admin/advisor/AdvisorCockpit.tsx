@@ -1,4 +1,5 @@
 "use client";
+import { loadExpiringPortfolio, type ExpiringPortfolio } from "@/lib/portfolio-alerts";
 import { leadWhatsAppMessage } from "@/lib/lead-whatsapp-message";
 import { FINAL_DELIVERY_ENABLED } from "@/lib/release-visibility";
 import { useCollections } from "@/hooks/use-collections";
@@ -62,7 +63,7 @@ const STAGE_OPTIONS: { id: Lead["stage"]; label: string; apiCode: string; color:
 ];
 
 // Phone carousel order (EVP-216): the most urgent light first.
-const FOCUS_ORDER = ["overdue", "today", "new", "visits"] as const;
+const FOCUS_ORDER = ["overdue", "today", "new", "visits", "portfolio"] as const;
 type FocusFilter = typeof FOCUS_ORDER[number];
 
 function interestParts(property?: Property, interest?: LeadInterest, project?: Project) {
@@ -92,13 +93,14 @@ export default function AdvisorCockpit() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [apiVisits, setApiVisits] = useState<TodayVisits | null>(null);
+  const [expiringPortfolio, setExpiringPortfolio] = useState<ExpiringPortfolio[] | null>(isMockDataMode ? [] : null);
   const [visitsError, setVisitsError] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [clock, setClock] = useState(() => new Date());
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadedUserId, setLoadedUserId] = useState<string>();
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeQueueFilter, setActiveQueueFilter] = useState<"all" | "overdue" | "today" | "new" | "visits">("all");
+  const [activeQueueFilter, setActiveQueueFilter] = useState<"all" | "overdue" | "today" | "new" | "visits" | "portfolio">("all");
   const [selectedProperties, setSelectedProperties] = useState<Record<string, string>>({});
   const [followUpLead, setFollowUpLead] = useState<Lead | null>(null);
   const [stageUpdateLead, setStageUpdateLead] = useState<Lead | null>(null);
@@ -122,14 +124,16 @@ export default function AdvisorCockpit() {
 
       if (!isMockDataMode) {
         try {
-          const [apiLeads, catalog, apiFollowUps, visits] = await Promise.all([
+          const [apiLeads, catalog, apiFollowUps, visits, portfolio] = await Promise.all([
             loadEverpropLeads(),
             loadEverpropCatalog(),
             loadEverpropAllFollowUps(),
             loadEverpropTodayVisits().catch(() => null),
+            loadExpiringPortfolio().catch(() => null),
           ]);
           if (active) {
             setApiVisits(visits);
+            setExpiringPortfolio(portfolio);
             setVisitsError(visits === null);
             loadedLeads = apiLeads;
             loadedProperties = catalog.properties;
@@ -218,6 +222,11 @@ export default function AdvisorCockpit() {
     return filtered;
   }, [leads, user, globalSelectedAgentId]);
 
+  const portfolioEntries = useMemo(() => (expiringPortfolio ?? [])
+    .filter(entry => user?.role !== "ADMIN" || globalSelectedAgentId === "all" || entry.holder.id === globalSelectedAgentId)
+    .filter(entry => !myLeads.some(lead => lead.id === entry.lead_id && (lead.stage === "closing" || lead.stage === "discarded"))), [expiringPortfolio, user, globalSelectedAgentId, myLeads]);
+  const portfolioLeads = useMemo(() => new Set(portfolioEntries.map(entry => entry.lead_id)), [portfolioEntries]);
+
   // Cards, tabs and visible rows share exactly the same classified snapshot.
   const queueGroups = useMemo(() => commercialQueueGroups(myLeads, followUps, clock), [myLeads, followUps, clock]);
   const waitingCount = queueGroups.all.filter(item => item.priorityWeight > 0).length;
@@ -266,7 +275,7 @@ export default function AdvisorCockpit() {
 
   // Cola prioritaria de acción
   const priorityQueue = useMemo(() => {
-    let queue = activeQueueFilter === "visits" ? queueGroups.all.filter(item => scheduledVisitsToday.some(visit => visit.lead.id === item.lead.id)) : queueGroups[activeQueueFilter];
+    let queue = activeQueueFilter === "portfolio" ? queueGroups.all.filter(item => portfolioLeads.has(item.lead.id)) : activeQueueFilter === "visits" ? queueGroups.all.filter(item => scheduledVisitsToday.some(visit => visit.lead.id === item.lead.id)) : queueGroups[activeQueueFilter];
 
     // Filtro de búsqueda por texto
     if (searchQuery.trim()) {
@@ -281,15 +290,15 @@ export default function AdvisorCockpit() {
 
     // Ordenar por urgencia descendente
     return [...queue].sort((a, b) => b.priorityWeight - a.priorityWeight);
-  }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday]);
+  }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday, portfolioLeads]);
 
-  const focusCount = (filter: FocusFilter) => filter === "visits" ? visitsTotal : queueGroups[filter].length;
+  const focusCount = (filter: FocusFilter) => filter === "portfolio" ? expiringPortfolio === null ? undefined : portfolioEntries.length : filter === "visits" ? visitsTotal : queueGroups[filter].length;
   // Phones have no "Todos" chip: they open on the first light with contacts.
   useEffect(() => {
     if (!isLoaded || activeQueueFilter !== "all" || !matchMedia("(max-width: 767.98px)").matches) return;
-    const first = FOCUS_ORDER.find(filter => (filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
+    const first = FOCUS_ORDER.find(filter => (filter === "portfolio" ? portfolioEntries.length : filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
     if (first) setActiveQueueFilter(first);
-  }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal]);
+  }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal, portfolioEntries, expiringPortfolio]);
 
   // The "+" menu opens the balance from any screen: an event here, the hash after navigating.
   useEffect(() => {
@@ -446,12 +455,18 @@ export default function AdvisorCockpit() {
     { filter: "today", label: "Para hoy", short: "Para hoy", color: "day-amber", empty: "Nada pendiente para hoy", reason: "Acordaste contactarlo hoy" },
     { filter: "new", label: "Nuevos", short: "Nuevos", color: "day-blue", empty: "No hay leads nuevos sin contacto", reason: "Todavía no lo contactaste" },
     { filter: "visits", label: "Citas", short: "Citas", color: "day-green", empty: "No tenés citas para hoy", reason: "" },
+    { filter: "portfolio", label: "Cartera por vencer", short: "Cartera", color: "day-amber", empty: expiringPortfolio === null ? "No pudimos cargar tu cartera" : "No tenés cartera por vencer", reason: "La protección está por vencer" },
   ] as const).map(card => {
     const count = focusCount(card.filter);
     if (card.filter === "visits") {
       const visit = scheduledVisitsToday[0];
       const lead = visit && (myLeads.find(entry => entry.id === visit.lead.id) ?? null);
       return { ...card, count, name: visit?.lead.name, leadId: visit?.lead.id ?? undefined, lead, reason: visit ? `Visita ${visit.scheduledAt ? `a las ${timeLabel(visit.scheduledAt)}` : "hoy"}` : "" };
+    }
+    if (card.filter === "portfolio") {
+      const entry = portfolioEntries[0];
+      const lead = myLeads.find(item => item.id === entry?.lead_id) ?? null;
+      return { ...card, count, name: entry?.lead_name, leadId: entry?.lead_id, lead };
     }
     const top = [...queueGroups[card.filter]].sort((a, b) => b.priorityWeight - a.priorityWeight)[0];
     return { ...card, count, name: top?.lead.name, leadId: top?.lead.id, lead: top?.lead ?? null };
@@ -473,6 +488,7 @@ export default function AdvisorCockpit() {
         </div>
       </header>
       {loadError && <p role="alert" className="day-alert">{loadError}</p>}
+      {!isMockDataMode && expiringPortfolio === null && isLoaded && <p role="status" className="day-alert">No pudimos cargar la cartera. Volveremos a intentar al actualizar.</p>}
       {showMonthBalance && <AdminMonthBalanceWidget leads={myLeads} followUps={followUps} properties={properties} projects={projects} />}
       <section className="day-traffic" aria-label="Semáforo de urgencia">
         {([
@@ -480,6 +496,7 @@ export default function AdvisorCockpit() {
           { filter: "today", count: todayLeads.length, one: "Lead por contactar hoy", many: "Leads por contactar hoy", color: "day-amber", Icon: Clock },
           { filter: "new", count: newLeads.length, one: "Lead nuevo sin contacto", many: "Leads nuevos sin contacto", color: "day-blue", Icon: UserPlus },
           { filter: "visits", count: visitsTotal, one: "Cita agendada para hoy", many: "Citas agendadas para hoy", color: "day-green", Icon: CalendarDays },
+          { filter: "portfolio", count: expiringPortfolio === null ? undefined : portfolioEntries.length, one: "Cartera por vencer", many: "Cartera por vencer", color: "day-amber", Icon: Clock },
         ] as const).map(({ filter, count, one, many, color, Icon }, index) => <button key={filter} type="button" className={cn("day-traffic-card", color, count === 0 && "day-traffic-zero")} aria-pressed={activeQueueFilter === filter} onClick={() => selectQueueFilter(filter)}><Icon aria-hidden /><strong>{loadError ? "—" : count ?? "—"}</strong><span>{count === 1 ? one : many}</span><small aria-hidden>{focusCards[index].short}</small></button>)}
       </section>
       <div id="day-focus-track" className="day-focus-track" onScroll={onFocusScroll} aria-label="Próximo contacto por semáforo" role="group">
@@ -497,7 +514,7 @@ export default function AdvisorCockpit() {
             </div>
             {card.name && !loadError && <div className="day-focus-actions">{contact?.phone
               ? <a className="day-focus-call" href={`tel:${contact.phone}`} onClick={() => card.lead && setFollowUpLead(card.lead)} aria-label={`Llamar a ${card.name}`}><Phone aria-hidden /></a>
-              : <Link className="day-focus-call" href={card.lead ? `/admin/leads/${card.lead.id}` : "/admin/agenda"} aria-label={card.lead ? `Ver a ${card.name}` : "Ver en la agenda"}>{card.lead ? <ArrowRight aria-hidden /> : <CalendarDays aria-hidden />}</Link>}</div>}
+              : <Link className="day-focus-call" href={card.leadId ? `/admin/leads/${card.leadId}` : "/admin/agenda"} aria-label={card.leadId ? `Ver a ${card.name}` : "Ver en la agenda"}>{card.leadId ? <ArrowRight aria-hidden /> : <CalendarDays aria-hidden />}</Link>}</div>}
           </section>;
         })}
       </div>
