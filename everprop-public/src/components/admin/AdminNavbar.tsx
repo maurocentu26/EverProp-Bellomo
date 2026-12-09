@@ -301,7 +301,8 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
                 <Plus className="h-4 w-4" /> Activo
               </Button>
             )}
-            {!isEngineer && (
+            {/* Mi Día already has "+ Crear" in its heading (EVP-220). */}
+            {!isEngineer && pathname !== "/admin" && (
               <Button
                 size="sm"
                 className="hidden min-h-11 items-center gap-2 bg-blue-600 text-white hover:bg-blue-700 xl:inline-flex"
