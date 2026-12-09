@@ -3395,6 +3395,125 @@
                     }
                 }
             }
+        },
+        "/api/v1/public/landing/projects": {
+            "get": {
+                "tags": [
+                    "Public inventory"
+                ],
+                "summary": "Complete tenant-scoped landing snapshot, schema 1.1",
+                "responses": {
+                    "200": {
+                        "description": "Published projects (maximum 1000), Cache-Control: no-store",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "schema_version",
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "schema_version": {
+                                            "const": "1.1"
+                                        },
+                                        "data": {
+                                            "type": "array",
+                                            "maxItems": 1000,
+                                            "items": {
+                                                "allOf": [
+                                                    {
+                                                        "$ref": "#/components/schemas/ProjectLandingV11Fields"
+                                                    }
+                                                ],
+                                                "description": "Includes all existing v1.0 fields unchanged; v1.1 fields are always present in responses."
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Catalog exceeds 1000 projects"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/projects/{project}/landing": {
+            "parameters": [
+                {
+                    "name": "project",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            ],
+            "get": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "summary": "Read landing configuration, including v1.1 fields",
+                "responses": {
+                    "200": {
+                        "description": "Project configuration; v1.1 fields always present",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/ProjectLandingV11Fields"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "summary": "Replace and validate landing configuration",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "allOf": [
+                                    {
+                                        "$ref": "#/components/schemas/ProjectLandingV11Fields"
+                                    }
+                                ],
+                                "description": "Also requires the existing v1.0 project presentation fields. v1.1 fields are optional on drafts (is_visible=false); published writes require commercial_status and, for non-FUTURE LAND_DEVELOPMENT projects, lot_size and at least one service."
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Updated configuration"
+                    },
+                    "422": {
+                        "description": "Field validation errors (including required published status and land-development details)"
+                    }
+                }
+            }
         }
     },
     "components": {
@@ -5168,6 +5287,122 @@
                     "province"
                 ],
                 "description": "Guided manual unit creation. Parent project comes only from path UUID; project_id is prohibited. Default status UNKNOWN. Same tenant request_key + same body returns the existing unit even after edits; changed body or parent returns 409."
+            },
+            "ProjectLandingV11Fields": {
+                "type": "object",
+                "properties": {
+                    "slogan": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 120
+                    },
+                    "commercial_status": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "IN_WORKS",
+                            "ON_SALE",
+                            "OFF_PLAN",
+                            "FOR_RENT",
+                            "FUTURE",
+                            "SOLD_OUT",
+                            null
+                        ]
+                    },
+                    "status_detail": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 100
+                    },
+                    "lot_size": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "required": [
+                            "from_m2",
+                            "to_m2"
+                        ],
+                        "properties": {
+                            "from_m2": {
+                                "type": "integer",
+                                "minimum": 1
+                            },
+                            "to_m2": {
+                                "type": [
+                                    "integer",
+                                    "null"
+                                ],
+                                "minimum": 1
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "services": {
+                        "type": "array",
+                        "uniqueItems": true,
+                        "items": {
+                            "type": "string",
+                            "enum": [
+                                "ELECTRICITY",
+                                "DRINKING_WATER",
+                                "SEWER",
+                                "NATURAL_GAS",
+                                "STREET_OPENING",
+                                "CURB",
+                                "GRAVEL_STREETS"
+                            ]
+                        }
+                    },
+                    "key_fact": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 120
+                    },
+                    "maps_url": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "uri",
+                        "description": "HTTPS only: maps.app.goo.gl, maps.google.com, goo.gl/maps, (www.)google.com/maps or (www.)google.com.ar/maps"
+                    },
+                    "coordinates": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "required": [
+                            "lat",
+                            "lng"
+                        ],
+                        "properties": {
+                            "lat": {
+                                "type": "number",
+                                "minimum": -90,
+                                "maximum": 90
+                            },
+                            "lng": {
+                                "type": "number",
+                                "minimum": -180,
+                                "maximum": 180
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "description": "Additive v1.1 fields. Published writes require commercial_status; published land developments except FUTURE also require lot_size and at least one service."
             }
         }
     }
