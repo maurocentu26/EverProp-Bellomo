@@ -30,3 +30,6 @@ Schedule::command('everprop:integrations:refresh-tokens')->dailyAt('09:00')->wit
 
 // EVP-50: follow-up alerts and advisor nudges; claims are atomic, onOneServer keeps replicas from racing.
 Schedule::command('everprop:leads:follow-up-alerts')->hourly()->withoutOverlapping()->onOneServer();
+
+// EVP-233: one scheduler instance; durable receipt and database notification commit together.
+Schedule::command('everprop:portfolio:alerts')->hourly()->withoutOverlapping()->onOneServer();

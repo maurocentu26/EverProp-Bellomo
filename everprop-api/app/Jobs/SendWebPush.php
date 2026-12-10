@@ -79,7 +79,7 @@ final class SendWebPush implements ShouldQueue
 
         // EVP-50: follow-up alerts and nudges carry their own name-free push text and a same-origin /admin link.
         if (is_string($data['push_body'] ?? null) && is_string($data['event_type'] ?? null)
-            && (str_starts_with($data['event_type'], 'FOLLOW_UP_') || $data['event_type'] === 'REENGAGE')) {
+            && (str_starts_with($data['event_type'], 'FOLLOW_UP_') || str_starts_with($data['event_type'], 'PORTFOLIO_') || $data['event_type'] === 'REENGAGE')) {
             $url = is_string($data['action_url'] ?? null) && preg_match('#^/admin/[A-Za-z0-9/_?=&-]*$#', $data['action_url']) === 1
                 ? $data['action_url'] : '/admin/notifications';
             $title = $data['event_type'] === 'REENGAGE' && is_string($data['title'] ?? null) ? $data['title'] : $title;
