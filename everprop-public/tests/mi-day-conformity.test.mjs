@@ -36,7 +36,7 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
     '@/lib/lead-follow-up': followUp, '@/lib/data-mode': { isMockDataMode: false }, '@/lib/everprop-api': {},
     '@/hooks/use-current-session': { useCurrentSession: () => ({ user: { id: 'u', name: 'Nombre Completo', role: 'ADVISOR' } }) },
     '@/lib/dashboard-context': { useDashboardMode: () => ({ globalSelectedAgentId: 'all' }) }, '@/hooks/use-lead-advisors': { useLeadAdvisors: () => ({ advisors: [] }) },
-    '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
+    '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', QuickActionsMenu: 'QuickActionsMenu', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
     '@/components/admin/LeadFollowUpEditor': {}, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
     '@/lib/advisor-day-guide': { leadInitials: name => name[0] }, '@/components/ui/button': {}, '@/lib/utils': { cn: (...parts) => parts.join(' ') }, '@/lib/inventory-labels': load('src/lib/inventory-labels.ts'),
   });
@@ -45,7 +45,13 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
 test('rendered board includes all four follow-up states, exact date, full name and four traffic counts', () => {
   const rendered = renderCockpit();
   const content = text(rendered).replace(/\s+/g, ' ');
-  for (const label of ['Vencido', 'Vence hoy', 'Sin contacto previo', 'Al día', 'Bienvenido, Nombre Completo', '24/10', 'Mi agenda']) assert.ok(content.includes(label), label);
+  for (const label of ['Vencido', 'Vence hoy', 'Sin contacto previo', 'Al día', 'Hola, Nombre', '24/10']) assert.ok(content.includes(label), label);
+  // EVP-220: the heading keeps one primary action; agenda and balance shortcuts no longer crowd it.
+  const heading = nodes(rendered).find(node => node.type === 'header' && node.props?.className === 'day-heading');
+  const menus = nodes(heading).filter(node => node.type === 'QuickActionsMenu');
+  assert.equal(menus.length, 1);
+  assert.equal(menus[0].props.showStats, false, 'Estadísticas en "+ Crear" es solo para admins');
+  assert.equal(nodes(heading).some(node => /\/admin\/agenda|\/admin\/leads\/new/.test(String(node.props?.href ?? ''))), false);
   const traffic = nodes(rendered).find(node => node.props?.className === 'day-traffic');
   const cards = nodes(traffic).filter(node => node.type === 'button');
   assert.equal(cards.length, 4);

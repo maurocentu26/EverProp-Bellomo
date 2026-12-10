@@ -218,7 +218,7 @@ final class OutputGuard
             $violations[] = 'VISIT_NOT_MARKED_PENDING';
         }
         array_push($violations, ...$this->unsupportedFacts($factsText === null ? $text : $this->canonical($factsText, strict: true), $facts,
-            $inventoryChecked, $notFound, $locations, [...$knowledge, ...$requested], $visitorMessages, [...array_column($prices, 'amount'), ...$serverTexts], $requested !== []));
+            $inventoryChecked, $notFound, $locations, [...$knowledge, ...$requested], $visitorMessages, [...array_column($prices, 'amount'), ...$serverTexts], $requested !== [], $financingAllowed));
         if ($this->broken) {
             $violations[] = 'GUARD_ERROR';
         }
@@ -471,7 +471,8 @@ final class OutputGuard
         $denied = [];
         $rest = $text; // the reply without the denied clauses
         // Only a lack of data ("no tengo información…", "no puedo confirmarte…"); "no ofrecemos 60 cuotas" is itself a claim.
-        foreach ($asked === [] ? [] : $this->matches('/\bno\s++(?:(?:tengo|tenemos|cuento\s++con|contamos\s++con|dispongo\s++de|disponemos\s++de)\s++(?:informaci[oó]n|info|datos?+|el\s++dato|confirmaci[oó]n)|(?:te\s++)?+puedo\s++confirmar(?:te|le)?+)(?:[^.!?\n,;:](?!\b(?:pero|aunque|sino|igual|mientras|salvo|excepto|menos|m[aá]s|hasta|solo|s[oó]lo|[uú]nicamente|y|e|porque|ya)\b))*+[^.!?\n,;:]?/iu', $text) as $m) {
+        // EVP-230: "no tenemos publicada una alternativa de 60 cuotas" lacks the data in the sources as well.
+        foreach ($asked === [] ? [] : $this->matches('/\bno\s++(?:(?:tengo|tenemos|cuento\s++con|contamos\s++con|dispongo\s++de|disponemos\s++de)\s++(?:informaci[oó]n|info|datos?+|el\s++dato|confirmaci[oó]n)|(?:tengo|tenemos|hay)\s++(?:publicad|registrad|confirmad)[oa]s?+|(?:te\s++)?+puedo\s++confirmar(?:te|le)?+)(?:[^.!?\n,;:](?!\b(?:pero|aunque|sino|igual|mientras|salvo|excepto|menos|m[aá]s|hasta|solo|s[oó]lo|[uú]nicamente|y|e|porque|ya)\b))*+[^.!?\n,;:]?/iu', $text) as $m) {
             $clause = (string) $m[0][0];
             $terms = $this->terms($clause);
             // Not a lack of data when it excludes ("no te puedo confirmar otra opción que las 60 cuotas") or the reply
@@ -481,6 +482,8 @@ final class OutputGuard
                 // The clause is the whole sentence ("…60 cuotas para el 12B, para el 14 está ok" is not).
                 && $this->ok(preg_match('/^\s*+(?:[.!?\n]|$)/u', $then)) === 1
                 && $this->ok(preg_match('/\bque\b|\bno\b.*\bno\b|\b(?:otr[oa]s?|salvo|excepto|aparte|fuera|distint\p{L}*|diferente\p{L}*|m[aá]s\s++all[aá])\b/isu', $clause)) !== 1
+                // EVP-230 review: "no tenemos publicado todavía / en la web el plan de 60 cuotas" implies it exists.
+                && $this->ok(preg_match('/\b(?:todav[ií]a|a[uú]n|por\s++ahora|(?:por\s++el|de|en\s++este)\s++momento|oficialmente|online|en\s++(?:la\s++|el\s++|las\s++)?+(?:web|p[aá]gina|sitio|folleto|redes))\b/iu', $clause)) !== 1
                 // Nothing after it grants the terms: "en pesos, sí", "en pesos se puede", "pero sí en 36", "solo en
                 // pesos". A conditional "si querés" or "pero un asesor te ayuda" grants nothing.
                 && $this->ok(preg_match('/\bs[íi](?=\s*+(?:[,.!;]|$))|\bsí\b|\bse\s++puede\b|\best[aá]\s++(?:ok|bien)\b|\b(?:en|para)\s++(?:pesos|d[oó]lares)\b|\b(?:pero|sino|solo|s[oó]lo|[uú]nicamente|en\s++cambio)\b(?=[^.!?\n]{0,30}?(?:\bs[íi]\b|\d|cuot|financ|plan|anticipo|pesos|d[oó]lares|usd|ars))/iu', $then)) !== 1) {
@@ -540,6 +543,29 @@ final class OutputGuard
                 $found[] = ((float) str_replace(',', '.', $digit) * ($unit !== null && stripos($unit, 'a') === 0 ? 12 : 1)).'|'.$kind;
             }
         };
+
+        // EVP-230: a reservation or commission percentage and a contract length are kinds of their own ("reserva: 7% del
+        // precio" is 7|reserva, "contratos de 1 o 2 años" 12|contrato and 24|contrato), read the same way in a source
+        // and in the reply, whatever the sentence is about. The noun must sit close before the figure ("la reserva
+        // natural ocupa el 30%", "el 60% de los lotes están reservados" are not), with no payment word in between
+        // ("con el contrato firmado, el saldo se paga a 24 meses" is a financing period), and a rate right after the
+        // percentage is not one of them ("reserva: 7% de interés"). They are blanked afterwards, so the rules below
+        // never read them again as a rate or a financing period.
+        if (! $raw) {
+            $blank = [];
+            foreach ($this->matches('/\b(reserva|comisi[oó]n)\b\s*+(?::\s*+|\b(?:es|ser[aá])\s++)?+(?:(?:del?|el|un|una)\s++)?+'.$n.'\s*+%(?!\s*+(?:de\s++)?+(?:'.self::RATE.'|mensual|anual|anticipo|entrega|descuento))/iu', $text) as $m) {
+                $add($m[2][0], stripos((string) $m[1][0], 'r') === 0 ? 'reserva' : 'comision', offset: $m[2][1]);
+                $blank[] = [(int) $m[2][1], (int) $m[0][1] + strlen((string) $m[0][0]) - (int) $m[2][1]];
+            }
+            // "de uno o dos años": "uno" stays a word (it is also an article), so the period is the last number.
+            foreach ($this->matches('/\bcontratos?+\b(?:(?!\b(?:saldo|resto|financ|pag|abon|cuot|plazo|cr[eé]dit|hipotec|anticipo|inter[eé]s|tasa))[^,.;:!?\n\d]){0,40}?\b(?:de|por|a)\s++(?:un[oa]?+\s++o\s++)?+'.$n.'\s*+(mes(?:es)?+|años?+)\b/iu', $text) as $m) {
+                $add($m[1][0], 'contrato', $m[2][0], $m[1][1]);
+                $blank[] = [(int) $m[1][1], (int) $m[0][1] + strlen((string) $m[0][0]) - (int) $m[1][1]];
+            }
+            foreach ($blank as [$offset, $length]) {
+                $text = substr_replace($text, str_repeat(' ', $length), $offset, $length);
+            }
+        }
 
         $cuotas = self::INSTALLMENTS;
         foreach ($this->matches('/'.$n.self::FILLER.'\s*+\p{Pd}?+\s*+'.$cuotas.'\b/iu', $text) as $m) {
@@ -733,7 +759,7 @@ final class OutputGuard
      * @param  list<string>  $allowed  numbers the server put in front of the model (prices, business hours)
      * @return list<string>
      */
-    private function unsupportedFacts(string $text, array $facts, bool $inventoryChecked, array $notFound, array $locations, array $evidence, array $visitorMessages, array $allowed, bool $requestedAmounts = false): array
+    private function unsupportedFacts(string $text, array $facts, bool $inventoryChecked, array $notFound, array $locations, array $evidence, array $visitorMessages, array $allowed, bool $requestedAmounts = false, bool $financingAllowed = false): array
     {
         $records = [];
         foreach ($facts as $f) {
@@ -996,7 +1022,7 @@ final class OutputGuard
 
             // Availability: never in a question; any statement, positive or negative, is blocked (EVP-200).
             $availabilities = $question ? [] : $this->availability($segment, $named !== [] || $this->ok(preg_match('/\b'.self::UNIT_NOUN.'/iu', $segment)) === 1,
-                $named !== [] || $current !== [] || $lastVisitorCodes !== []);
+                $named !== [] || $current !== [] || $lastVisitorCodes !== [], $financingAllowed);
             $checkAvailability($availabilities, $named !== [] ? $named : ($current !== [] ? $current : $lastVisitorCodes));
 
             $hasEllipsisWord = $this->ok(preg_match('/\b(?:tambi[eé]n|igual|lo\s++mismo|[ií]dem)\b/iu', $segment)) === 1;
@@ -1560,7 +1586,7 @@ final class OutputGuard
      * @param  bool  $specific  a unit code is named in the segment or in the visitor's last message
      * @return list<'POSITIVE'|'NEGATIVE'>
      */
-    private function availability(string $segment, bool $aboutUnit, bool $specific = false): array
+    private function availability(string $segment, bool $aboutUnit, bool $specific = false, bool $financingAllowed = false): array
     {
         // The visit tool's next step asks an advisor to check; it asserts no inventory state.
         if ($this->ok(preg_match('/^\s*Un\s+asesor\s+revisa\s+(?:la\s+)?disponibilidad\s+y\s+(?:te(?:\s+lo)?\s+)?confirma\s+por\s+este\s+medio[.!]?\s*$/iu', $segment)) === 1) {
@@ -1656,6 +1682,18 @@ final class OutputGuard
                 || $this->ok(preg_match('/^\s++(?:la\s++)?+financiaci[oó]n\b/iu', $after)) === 1
                 || ($this->ok(preg_match('/^disponibles?+$/iu', (string) $m[0][0])) === 1
                     && $this->ok(preg_match('/\bfinanciaci[oó]n\s++$/iu', $before)) === 1)
+                // EVP-230: "el plan escalonado de Las Colinas 2 está disponible para los lotes de 300 m²": a payment plan
+                // available for some units. Only when the project authorizes financing (otherwise the plan cannot be
+                // mentioned at all), with a plan noun as the subject right before the verb, no unit named before it and
+                // nothing about reserving, buying or a lasting state ("la reserva está disponible para los lotes…",
+                // "sigue disponible para…" are claims about units).
+                || ($financingAllowed && ! $specific && $this->ok(preg_match('/^disponibles?+$/iu', (string) $m[0][0])) === 1
+                    && $this->ok(preg_match('/^\s++para\s++(?:(?:todos\s++|todas\s++)?+(?:los|las)\s++)?+(?:lotes|unidades|departamentos|deptos|casas|terrenos|propiedades|locales)\b/iu', $after)) === 1
+                    // Nothing after it about those units' state ("…para los lotes que quedan", "…restantes").
+                    && $this->ok(preg_match('/^[^.;!?\n]*?(?:\bque\b|\brestantes?\b|\blibres?\b|\bdisponibles?\b|\bqued\p{L}*|\bsin\s++vender|\bvend\p{L}*|\bvent\p{L}*|\bstock\b|\bofrecid\p{L}*|\breserv\p{L}*|\btodav[ií]a\b|\ba[uú]n\b)/iu', $after)) !== 1
+                    && $this->ok(preg_match('/\b(?:plan(?:es)?+|financiaci[oó]n|cuotas|modalidad(?:es)?+|esquema)\b[^.;:!?\n]{0,80}?\b(?:est[aá]n?+|es|son)\s++$/iu', $before)) === 1
+                    && $this->ok(preg_match('/\b(?:reserv\p{L}*+|compr\p{L}*+|vent\p{L}*+|se[ñn]\p{L}*+|sigue|siguen|todav[ií]a|a[uú]n|ya|s[ií])\b/iu', $before)) !== 1
+                    && $this->ok(preg_match('/\b'.self::UNIT_NOUN.'/iu', $before)) !== 1)
                 || (! $aboutUnit && $this->ok(preg_match('/(?:estoy|estamos|quedo|quedamos|sigo|seguimos)\s++$/iu', $before)) === 1)
                 || (! $aboutUnit && $this->ok(preg_match('/^\s++para\s++(?:ayud|respond|lo\s+que|cualquier|charlar|hablar)/iu', $after)) === 1)) {
                 continue;
