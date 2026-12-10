@@ -152,3 +152,18 @@ test('EVP-71 creating a visit reviews all fields, supports editing and blocks du
   assert.equal(v.calls.length, 1);
   assert.equal(v.calls[0].guest_name, 'Cliente ejemplo');
 });
+
+test('EVP-237 office option reviews Oficina and sends no property', async () => {
+  const v = view('NewVisitModal');
+  v.render(); v.effects[0](); await new Promise(resolve => setImmediate(resolve));
+  const option = v.find(v.render(), n => n.type === 'option' && n.props.value === '' && v.text(n) === 'En oficina (sin proyecto)');
+  assert.ok(option, 'office must be an explicit destination');
+  v.find(v.render(), n => n.props?.id === 'visit-guest').props.onChange({target:{value:'Cliente oficina'}});
+  v.find(v.render(), n => n.type === 'DateTimeFields').props.onValueChange('2099-10-27T10:00');
+  const submit = () => v.find(v.render(), n => n.type === 'form').props.onSubmit({preventDefault(){}});
+  await submit();
+  assert.match(v.text(v.find(v.render(), n => n.type === 'dl')), /Oficina/);
+  await submit();
+  assert.equal(v.calls.length, 1);
+  assert.equal(v.calls[0].property_id, undefined);
+});

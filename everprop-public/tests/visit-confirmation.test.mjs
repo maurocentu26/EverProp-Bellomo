@@ -143,3 +143,22 @@ test('API board joins exact visit and conversation IDs and never substitutes ass
   assert.equal(view.state[0][0].confirmed_by, undefined);
   assert.equal(view.calls.length, 0);
 });
+
+test('EVP-237 manually scheduled office appointments appear once in confirmed visits', async () => {
+  const view = board({ mock: false, visits: [
+    { id: 'office-1', leadName: 'Cliente oficina', propertyId: null, propertyTitle: 'Oficina', scheduledAt: '2099-01-01T14:00:00Z', status: 'scheduled' },
+    { id: 'office-done', leadName: 'Cliente realizado', propertyId: null, propertyTitle: 'Oficina', scheduledAt: '2099-01-01T14:00:00Z', status: 'completed' },
+    { id: 'property-1', leadName: 'Cliente inmueble', propertyId: 'p1', propertyTitle: 'Lote 12', scheduledAt: '2099-01-01T14:00:00Z', status: 'scheduled' },
+  ] });
+  view.button('Actualizar').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  view.button('Confirmadas').props.onClick();
+  const copy = view.text(view.render());
+  assert.match(copy, /Cliente oficina/);
+  assert.doesNotMatch(copy, /Cliente realizado/);
+  assert.equal(view.state[0].some(row => row.visit_id === 'office-done'), false);
+  assert.match(copy, /Oficina/);
+  assert.equal(view.state[0].filter(row => row.visit_id === 'office-1').length, 1);
+  assert.doesNotMatch(copy, /Invalid Date/);
+  assert.equal(view.calls.length, 0);
+});
