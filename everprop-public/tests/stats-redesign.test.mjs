@@ -140,3 +140,14 @@ test('EVP-76 mock renders sample without API calls, filters dates/advisors and s
   assert.equal(groups.some(group=>group.items.some(item=>item.href==='/admin/estadisticas')),mock);
  }
 });
+
+test('EVP-159 Equipo table mobile data-labels match column headers including En cartera',async()=>{
+ const page=statisticsPage({mock:true,user:{role:'ADMIN',source:'mock'}});
+ page.render();await page.load();let tree=page.render();
+ nodes(tree).find(n=>n.type==='button'&&text(n)==='Equipo').props.onClick();
+ tree=page.render();
+ const headers=nodes(tree).filter(n=>n.type==='th'&&n.props?.scope==='col').map(n=>text(n));
+ const firstRowLabels=nodes(tree).filter(n=>n.type==='td').slice(0,headers.length-1).map(n=>n.props?.['data-label']);
+ assert.deepEqual(headers,['Asesor','Ingresados','Contactados','Activos','En cartera','Ganados','Descartados','Conversión']);
+ assert.deepEqual(firstRowLabels,headers.slice(1));
+});

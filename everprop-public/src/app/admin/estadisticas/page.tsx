@@ -64,6 +64,9 @@ export default function CommercialStatisticsPage() {
   const unanswered = total ? total.conversations - total.answered : 0;
   const projectName = data?.project_options?.find(p => p.id === appliedProject)?.name || "Todos los proyectos";
   const periods: [Period, string][] = [["today", "Hoy"], ["week", "7 días"], ["month", "Este mes"], ["quarter", "90 días"], ["custom", "Personalizado"]];
+  const detailColumns = view === "Equipo"
+    ? ["Ingresados", "Contactados", "Activos", "En cartera", "Ganados", "Descartados", "Conversión"]
+    : ["Consultas", "Respondidas", "Sin respuesta", "1.ª respuesta", "Resueltas", "Resolución"];
   return <div className="inventory-view stats-view mx-auto max-w-7xl pb-8">
     {!isAdvisor && <Link href="/admin" className="stats-mobile-back">‹ Atrás</Link>}
     <header className="stats-head">
@@ -124,7 +127,7 @@ export default function CommercialStatisticsPage() {
         <AdvisorChart key={view} advisors={data.advisors} attention={view === "Atención"} onAdvisor={id => apply({ ...filters, advisor: id })} />
         <section className={`${panelClass} stats-compare`}>
           <div className="stats-panel-head"><div><h2>{view === "Equipo" ? "Detalle de cartera" : "Atención por asesor"}</h2><p className="stats-muted">{view === "Equipo" ? "Estado de hoy de los leads ingresados en el período" : "Solo respuestas de personas; no cuenta la IA ni mensajes fallidos"}</p></div></div>
-          <div className="stats-table"><table><caption className="sr-only">{view}, {data.from} al {data.to}</caption><thead><tr>{(view === "Equipo" ? ["Asesor", "Ingresados", "Contactados", "Activos", "En cartera", "Ganados", "Descartados", "Conversión"] : ["Asesor", "Consultas", "Respondidas", "Sin respuesta", "1.ª respuesta", "Resueltas", "Resolución"]).map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.name}</th>{(view === "Equipo" ? [row.leads, row.attended, row.active, row.in_portfolio ?? "No disponible", row.won, row.lost, formatPercent(row.conversion)] : [row.conversations, row.answered, row.conversations - row.answered, formatDuration(row.response_minutes), row.resolved, formatDuration(row.resolution_minutes)]).map((value, index) => <td key={index} data-label={(view === "Equipo" ? ["Ingresados", "Contactados", "Activos", "Ganados", "Descartados", "Conversión"] : ["Consultas", "Respondidas", "Sin respuesta", "1.ª respuesta", "Resueltas", "Resolución"])[index]}>{typeof value === "number" ? formatNumber(value) : value}</td>)}</tr>)}</tbody></table></div>
+          <div className="stats-table"><table><caption className="sr-only">{view}, {data.from} al {data.to}</caption><thead><tr>{["Asesor", ...detailColumns].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.name}</th>{(view === "Equipo" ? [row.leads, row.attended, row.active, row.in_portfolio ?? "No disponible", row.won, row.lost, formatPercent(row.conversion)] : [row.conversations, row.answered, row.conversations - row.answered, formatDuration(row.response_minutes), row.resolved, formatDuration(row.resolution_minutes)]).map((value, index) => <td key={index} data-label={detailColumns[index]}>{typeof value === "number" ? formatNumber(value) : value}</td>)}</tr>)}</tbody></table></div>
           {!data.advisors.length && <p className="stats-muted"><BarChart3 aria-hidden="true" className="inline size-5" /> Sin actividad para estos filtros.</p>}
         </section>
       </>}

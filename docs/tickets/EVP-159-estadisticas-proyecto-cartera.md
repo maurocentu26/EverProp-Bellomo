@@ -27,6 +27,10 @@ Filtrar Estadísticas por proyecto junto con asesor y período, y mostrar los le
 - Compilación de producción del frontend (`npm run build`): exitosa, incluida `/admin/estadisticas`.
 - Feature test `CommercialStatisticsTest.php` en MySQL 8.4 aislado: 5 tests y 66 aserciones, sin fallos (PHPUnit emitió advertencias preexistentes de lectura de archivos).
 - CI Web quality de GitHub: aprobado. API quality: pendiente al momento de registrar esta evidencia.
+- Revisión y corrección (2026-12-10):
+  - Se unificaron los encabezados y `data-label` móviles de la tabla `Equipo` (`detailColumns`) en `everprop-public/src/app/admin/estadisticas/page.tsx` para corregir el desplazamiento causado por la falta de `"En cartera"` en mobile, y se agregó test de regresión en `everprop-public/tests/stats-redesign.test.mjs`.
+  - Se sincronizó la rama con `origin/develop` (incluye `EVP-231` y `EVP-238` para `composer audit`).
+  - Verificación en worktree aislado: tests Node de Estadísticas (`10/10 PASS`), `tsc --noEmit`, `eslint` y `npm run build` sin errores; en Docker local (`CommercialStatisticsTest` `5/5 PASS`, 66 aserciones; Pint PASS) y prueba en navegador (`/admin/estadisticas` en escritorio y mobile).
 
 ## 5. Pendientes y riesgos
 
