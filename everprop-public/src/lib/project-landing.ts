@@ -2,6 +2,53 @@ import { apiFetch } from "@/lib/everprop-api";
 
 export type LandingImage = { url: string; alt: string; kind: "PHOTO" | "RENDER" };
 export type LandingAsset = { url: string; title: string; mime_type: string };
+export const commercialStatuses = {
+  IN_WORKS: "En obra", ON_SALE: "En venta", OFF_PLAN: "Venta en pozo",
+  FOR_RENT: "En alquiler", FUTURE: "Proyecto futuro", SOLD_OUT: "Vendido completamente"
+} as const;
+export type CommercialStatus = keyof typeof commercialStatuses;
+export const landingServices = {
+  ELECTRICITY: "Energía eléctrica", DRINKING_WATER: "Agua potable", SEWER: "Cloaca",
+  NATURAL_GAS: "Gas natural", STREET_OPENING: "Apertura de calles", CURB: "Cordón cuneta",
+  GRAVEL_STREETS: "Enripiado de calles"
+} as const;
+export type LandingService = keyof typeof landingServices;
+// Grupo del catálogo de la landing por estado (contrato v1.1 §3.1).
+export const statusGroups: Record<CommercialStatus, string> = {
+  IN_WORKS: "Proyectos en obra", ON_SALE: "Proyectos en venta con escritura y posesión", OFF_PLAN: "Proyectos Huasi",
+  FOR_RENT: "Proyectos en alquiler", FUTURE: "Proyectos futuros", SOLD_OUT: "Proyectos vendidos completamente"
+};
+// Servicios básicos de todo loteo (contrato v1.1 §3.3).
+export const basicServices: LandingService[] = ["ELECTRICITY", "DRINKING_WATER", "STREET_OPENING", "CURB"];
+
+export function composeStatusLabel(status: CommercialStatus | null | undefined, detail: string | null | undefined) {
+  return status ? `${commercialStatuses[status]}${detail ? ` · ${detail}` : ""}` : null;
+}
+
+export function lotSizeLabel(size: { from_m2: number | null; to_m2: number | null } | null | undefined) {
+  if (!size?.from_m2) return null;
+  return size.to_m2 ? `Lotes de ${size.from_m2} a ${size.to_m2} m²` : `Lotes desde ${size.from_m2} m²`;
+}
+
+// Acepta "lat, lng" tal como lo copia Google Maps. undefined = texto incompleto o inválido.
+export function parseCoordinates(text: string): { lat: number; lng: number } | null | undefined {
+  if (!text.trim()) return null;
+  const match = text.trim().match(/^(-?\d+(?:[.,]\d+)?)\s*[,;\s]\s*(-?\d+(?:[.,]\d+)?)$/);
+  if (!match) return undefined;
+  const [lat, lng] = [match[1], match[2]].map((value) => Number(value.replace(",", ".")));
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : undefined;
+}
+
+// Mismos hosts que valida la API (ProjectLanding::validate); la API sigue siendo la autoridad.
+export function isGoogleMapsUrl(value: string) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const mapsPath = url.pathname === "/maps" || url.pathname.startsWith("/maps/");
+    return url.protocol === "https:" && (["maps.app.goo.gl", "maps.google.com"].includes(host)
+      || (["goo.gl", "google.com", "www.google.com", "google.com.ar", "www.google.com.ar"].includes(host) && mapsPath));
+  } catch { return false; }
+}
 export type ProjectOption = {
   public_id: string;
   name: string;
@@ -14,6 +61,13 @@ export type ProjectOption = {
   description?: string;
   category?: "HUASI" | "LAND_DEVELOPMENT" | "COMMERCIAL";
   status_label?: string | null;
+  commercial_status?: CommercialStatus | null;
+  status_detail?: string | null;
+  slogan?: string | null;
+  lot_size?: LandingProject["lot_size"];
+  services?: LandingService[];
+  key_fact?: string | null;
+  maps_url?: string | null;
   is_featured?: boolean;
   featured_order?: number;
   location?: { city: string; province: string; address: string | null };
@@ -28,6 +82,10 @@ export type LandingProject = {
   category: "HUASI" | "LAND_DEVELOPMENT" | "COMMERCIAL";
   location: { city: string; province: string; address: string | null };
   status_label: string | null; is_visible: boolean; is_featured: boolean;
+  slogan: string | null; commercial_status: CommercialStatus | null; status_detail: string | null;
+  lot_size: { from_m2: number | null; to_m2: number | null } | null;
+  services: LandingService[]; key_fact: string | null; maps_url: string | null;
+  coordinates: { lat: number | null; lng: number | null } | null;
   sort_order: number; featured_order: number; cover: LandingImage | null;
   logo: { url: string; alt: string } | null; gallery: LandingImage[];
   features: string[]; documents: { title: string; url: string }[]; updated_at: string | null;
