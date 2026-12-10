@@ -1,5 +1,6 @@
 import type { Project, Property, PropertyFeature, Visit, Lead, LeadFollowUp, LeadFollowUpType, LeadInterestCategory } from "@/data/admin-sample";
 import type { UserProfile, UserRole } from "@/data/auth-sample";
+import type { PortfolioBadge } from "@/lib/portfolio-api";
 
 const CONFIGURED_API_URL =
   process.env.NEXT_PUBLIC_EVERPROP_API_URL ||
@@ -535,6 +536,7 @@ export type ApiLead = {
   }>;
   created_at?: string;
   updated_at?: string;
+  portfolio?: PortfolioBadge | null;
 };
 
 export function mapLead(apiLead: ApiLead): Lead {
@@ -608,6 +610,7 @@ export function mapLead(apiLead: ApiLead): Lead {
     interests,
     agentId: apiLead.agent_id ? String(apiLead.agent_id) : undefined,
     agentName: apiLead.agent_name || undefined,
+    portfolio: apiLead.portfolio ?? null,
   };
 }
 

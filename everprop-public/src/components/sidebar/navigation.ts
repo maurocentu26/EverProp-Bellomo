@@ -15,7 +15,8 @@ import {
   BookOpenCheck,
   Bot,
   Globe,
-  type LucideIcon 
+  ShieldCheck,
+  type LucideIcon
 } from "lucide-react";
 
 export interface NavChild {
@@ -62,6 +63,7 @@ export const advisorNavigationGroups: NavGroup[] = [
         matchPath: "/admin/leads",
         children: [{ title: "Nuevo Lead", href: "/admin/leads/new", icon: Plus }]
       },
+      { title: "Mi Cartera", href: "/admin/cartera", icon: ShieldCheck, matchPath: "/admin/cartera" },
       { title: "Mi Agenda", href: "/admin/agenda", icon: CalendarDays, matchPath: "/admin/agenda" },
       { title: "Cobranzas & Cuotas", href: "/admin/cobranzas", icon: ReceiptText, matchPath: "/admin/cobranzas" },
     ]
@@ -111,6 +113,7 @@ export const navigationGroups: NavGroup[] = [
         matchPath: "/admin/leads",
         children: [{ title: "Nuevo Lead", href: "/admin/leads/new", icon: Plus }]
       },
+      { title: "Cartera", href: "/admin/cartera", icon: ShieldCheck, matchPath: "/admin/cartera" },
     ]
   },
   {

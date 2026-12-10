@@ -1725,3 +1725,14 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
 .quick-actions-menu [data-slot="dropdown-menu-item"] strong { display: block; font-size: 15px; }
 .quick-actions-menu [data-slot="dropdown-menu-item"] small { display: block; font-size: 13px; font-weight: 400; color: var(--muted-foreground); }
 .quick-actions-menu [data-slot="dropdown-menu-item"] > svg { width: 18px; height: 18px; margin-inline: 9px; color: var(--muted-foreground); }
+/* EVP-232: the portfolio shows three KPIs instead of four. */
+@media (width >= 1100px) { .stats-view .portfolio-kpis { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+@media (width >= 768px) {
+  .stats-view .portfolio-table table { table-layout: fixed; }
+  .stats-view .portfolio-table :is(th,td) { white-space: normal; overflow-wrap: anywhere; }
+  .stats-view .portfolio-table thead th { overflow-wrap: normal; hyphens: auto; }
+  .stats-view .portfolio-table :is(th,td):first-child { width: 22%; }
+  .stats-view .portfolio-table :is(th,td):last-child { width: 8.5rem; }
+}
+.stats-view .portfolio-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+.stats-view .portfolio-actions > * { flex: 1 1 auto; }

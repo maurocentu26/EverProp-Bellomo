@@ -51,6 +51,8 @@ import { Button } from "@/components/ui/button";
 import { inventoryPriceLabel } from "@/lib/inventory-labels";
 import { getLeadFollowUps, parseArgentinaDate } from "@/lib/lead-follow-up";
 import { cn } from "@/lib/utils";
+import { leadPortfolioBadge } from "@/lib/portfolio-api";
+import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
 
 const STAGE_OPTIONS: { id: Lead["stage"]; label: string; apiCode: string; color: string }[] = [
   { id: "new", label: "Nuevo", apiCode: "NEW", color: "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700" },
@@ -522,7 +524,7 @@ export default function AdvisorCockpit() {
               ].find(value => value && !Number.isNaN(parseArgentinaDate(value).getTime()));
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
-                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
+                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" /><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
                   {propertyIds.length > 1 && <div className="day-property-pills" role="group" aria-label={`Inmuebles de ${lead.name}`}>{propertyIds.map(id => {
                     const pillProperty = properties.find(entry => entry.id === id);
                     const pillInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
