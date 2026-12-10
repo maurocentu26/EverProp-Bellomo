@@ -30,7 +30,7 @@ final class AdminVisitController extends Controller
             ->where('v.scheduled_at', '<', $end->copy()->utc());
         $total = (clone $query)->count();
         $rows = $query->orderBy('v.scheduled_at')->orderBy('v.id')->limit(10)
-            ->get(['v.public_id', 'v.scheduled_at', 'v.notes', 'l.public_id as lead_id', 'c.display_name', 'v.guest_name']);
+            ->get(['v.public_id', 'v.scheduled_at', 'v.notes', 'v.property_id', 'p.title as property_title', 'l.public_id as lead_id', 'c.display_name', 'v.guest_name']);
 
         return response()->json([
             'data' => $rows->map(fn ($row) => [
@@ -38,6 +38,7 @@ final class AdminVisitController extends Controller
                 'lead' => ['id' => $row->lead_id, 'name' => $row->display_name ?: $row->guest_name ?: 'Cita sin cliente vinculado'],
                 'scheduledAt' => Carbon::parse($row->scheduled_at, 'UTC')->toISOString(),
                 'notes' => $row->notes,
+                'propertyTitle' => $row->property_id === null ? 'Oficina' : $row->property_title,
             ]),
             'meta' => ['total' => $total, 'date' => $start->toDateString(), 'timezone' => 'America/Argentina/Buenos_Aires'],
         ]);
@@ -53,6 +54,9 @@ final class AdminVisitController extends Controller
             })
             ->leftJoin('contacts as c', function ($join) {
                 $join->on('c.id', '=', 'l.contact_id')->on('c.tenant_id', '=', 'v.tenant_id');
+            })
+            ->leftJoin('properties as p', function ($join) {
+                $join->on('p.id', '=', 'v.property_id')->on('p.tenant_id', '=', 'v.tenant_id');
             })
             ->where('v.tenant_id', $context->id())->whereNull('l.deleted_at');
         if ($user->role() === RoleCode::SALES_ADVISOR) {
@@ -76,9 +80,6 @@ final class AdminVisitController extends Controller
     public function index(Request $request, TenantContext $context, VisitPolicy $policy): JsonResponse
     {
         $query = $this->query($request, $context, $policy)
-            ->leftJoin('properties as p', function ($join) {
-                $join->on('p.id', '=', 'v.property_id')->on('p.tenant_id', '=', 'v.tenant_id');
-            })
             ->leftJoin('users as u', function ($join) {
                 $join->on('u.id', '=', 'v.assigned_user_id')->on('u.tenant_id', '=', 'v.tenant_id');
             });
@@ -94,7 +95,7 @@ final class AdminVisitController extends Controller
                 'id' => $row->public_id, 'leadId' => $row->lead_public_id,
                 'leadName' => $row->display_name ?: $row->guest_name ?: 'Visitante',
                 'phone' => $row->phone_e164 ?: $row->guest_phone, 'email' => $row->email ?: $row->guest_email,
-                'propertyId' => $row->property_public_id, 'propertyTitle' => $row->property_title,
+                'propertyId' => $row->property_public_id, 'propertyTitle' => $row->property_id === null ? 'Oficina' : $row->property_title,
                 'agentId' => $row->agent_public_id, 'agentName' => $row->agent_name,
                 'scheduledAt' => Carbon::parse($row->scheduled_at, 'UTC')->toISOString(),
                 'status' => strtolower($row->status), 'notes' => $row->notes,

@@ -39,6 +39,14 @@ test('EVP-90: landingPayload cleans metadata and prepares clean landing payload'
     description: 'Extensa descripción con detalles del desarrollo.',
     category: 'LAND_DEVELOPMENT',
     status_label: 'En pozo',
+    commercial_status: 'OFF_PLAN',
+    status_detail: null,
+    slogan: 'Tierra de sueños',
+    lot_size: { from_m2: 300, to_m2: null },
+    services: ['ELECTRICITY', 'DRINKING_WATER'],
+    key_fact: null,
+    maps_url: 'https://maps.app.goo.gl/example',
+    coordinates: { lat: -24.25, lng: -65.28 },
     is_featured: false,
     location: {
       city: 'San Lorenzo',
@@ -72,6 +80,9 @@ test('EVP-90: landingPayload cleans metadata and prepares clean landing payload'
   assert.equal(payload.is_visible, true);
   assert.equal(payload.category, 'LAND_DEVELOPMENT');
   assert.equal(payload.status_label, 'En pozo');
+  assert.equal(payload.commercial_status, 'OFF_PLAN');
+  assert.deepEqual(payload.services, ['ELECTRICITY', 'DRINKING_WATER']);
+  assert.deepEqual(payload.coordinates, { lat: -24.25, lng: -65.28 });
   assert.equal(payload.summary, 'Barrio abierto en San Lorenzo Chico');
   assert.equal(payload.cover.url, 'https://example.com/cover.jpg');
   assert.equal(payload.logo.url, 'https://example.com/logo.png');
@@ -154,6 +165,7 @@ test('EVP-90: ProjectWebEditor renders descriptive catalog, search bar, filters 
             React.createElement('button', { className, ...props }, children),
         };
       }
+      if (name === '@/components/admin/LandingV11Fields') return {};
       if (name === '@/lib/everprop-api') {
         return {
           apiFetch: async () => ({ data: sampleProjects }),
