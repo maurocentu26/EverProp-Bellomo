@@ -8,6 +8,20 @@ use Tests\TestCase;
 
 final class ProductionEnvironmentTest extends TestCase
 {
+    public function test_portfolio_alert_receipts_forward_is_required_for_connections_check(): void
+    {
+        $this->artisan('everprop:production-check --connections')
+            ->expectsOutputToContain('OK Schema: portfolio notification receipts');
+        DB::beginTransaction();
+        try {
+            DB::table('schema_versions')->where('version', '2026-12-09.003')->delete();
+            $this->artisan('everprop:production-check --connections')
+                ->expectsOutputToContain('FAIL Schema: portfolio notification receipts')->assertFailed();
+        } finally {
+            DB::rollBack();
+        }
+    }
+
     public function test_simulation_routes_are_not_exposed(): void
     {
         foreach (['/setup-simulation-database', '/api/setup-simulation-database', '/api/v1/setup-simulation-database'] as $path) {
@@ -74,8 +88,18 @@ final class ProductionEnvironmentTest extends TestCase
             ->expectsOutputToContain('OK Schema: residential property details')
             ->expectsOutputToContain('OK Schema: assistant test sessions')
             ->expectsOutputToContain('OK Schema: assistant tester role')
+            ->expectsOutputToContain('OK Schema: portfolio notification receipts')
+            ->expectsOutputToContain('OK Schema: lead portfolios')
             ->expectsOutputToContain('OK Schema: Loteo San Pablo unified')
             ->assertSuccessful();
+        DB::beginTransaction();
+        try {
+            DB::table('schema_versions')->where('version', '2026-12-09.001')->delete();
+            $this->artisan('everprop:production-check --connections')
+                ->expectsOutputToContain('FAIL Schema: lead portfolios')->assertFailed();
+        } finally {
+            DB::rollBack();
+        }
         DB::beginTransaction();
         try {
             DB::table('schema_versions')->where('version', '2026-11-26.003')->delete();

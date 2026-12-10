@@ -3,6 +3,7 @@
 namespace App\Domain\CRM\Http\Controllers;
 
 use App\Domain\CRM\LeadAccessPolicy;
+use App\Domain\CRM\Services\LeadPortfolio;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\TenantContext;
 use App\Http\Controllers\Controller;
@@ -211,6 +212,8 @@ final class AdminLeadFollowUpController extends Controller
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
+
+            app(LeadPortfolio::class)->renew($tenantId, (int) $lead->id, (int) $userId);
 
             // Notes and backdated records must not move the last actual contact.
             if ($validated['type'] !== 'note') {

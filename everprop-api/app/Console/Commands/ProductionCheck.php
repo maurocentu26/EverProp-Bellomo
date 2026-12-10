@@ -132,6 +132,10 @@ final class ProductionCheck extends Command
                     && DB::table('schema_versions')->where('version', '2026-11-26.001')->exists();
                 $checks['Schema: assistant tester role'] = str_contains($constraint->clause_text ?? '', 'ASSISTANT_TESTER')
                     && DB::table('schema_versions')->where('version', '2026-11-26.002')->exists();
+                $checks['Schema: portfolio notification receipts'] = Schema::hasTable('lead_portfolio_alerts')
+                    && DB::table('schema_versions')->where('version', '2026-12-09.003')->exists();
+                $checks['Schema: lead portfolios'] = Schema::hasColumns('lead_portfolios', ['owner_user_id', 'cycle', 'expires_at', 'removed_at', 'expired_logged_at'])
+                    && DB::table('schema_versions')->where('version', '2026-12-09.001')->exists();
                 // EVP-214 (forward 2026-11-26.003) is data-only: its schema_versions row is the only trace that it ran.
                 $checks['Schema: Loteo San Pablo unified'] = DB::table('schema_versions')->where('version', '2026-11-26.003')->exists();
             } catch (Throwable) {

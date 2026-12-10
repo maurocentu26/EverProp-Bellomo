@@ -9,7 +9,7 @@ import { useCurrentSession } from "@/hooks/use-current-session";
 import { loadCommercialStatistics, type CommercialStatistics } from "@/lib/commercial-statistics-api";
 import { AdvisorChart, EvolutionChart, countLabel, durationTone, formatDuration, formatNumber, formatPercent, panelClass } from "@/components/admin/statistics/StatisticsCharts";
 
-type Filters = { from: string; to: string; advisor: string };
+type Filters = { from: string; to: string; advisor: string; projectId: string };
 type View = "Resumen" | "Equipo" | "Atención";
 type Period = "today" | "week" | "month" | "quarter" | "custom";
 function today() {
@@ -21,7 +21,7 @@ function dates(period: Exclude<Period, "custom">) {
   start.setUTCDate(start.getUTCDate() - (period === "week" ? 6 : period === "quarter" ? 89 : 0));
   return { from: period === "month" ? `${to.slice(0, 7)}-01` : start.toISOString().slice(0, 10), to };
 }
-function initialFilters(): Filters { return { ...dates("month"), advisor: "" }; }
+function initialFilters(): Filters { return { ...dates("month"), advisor: "", projectId: "" }; }
 
 export default function CommercialStatisticsPage() {
   const { user, isReady, isAdvisor } = useCurrentSession();
@@ -32,6 +32,7 @@ export default function CommercialStatisticsPage() {
   const [filters, setFilters] = useState(initialFilters);
   const [data, setData] = useState<CommercialStatistics | null>(null);
   const [appliedAdvisor, setAppliedAdvisor] = useState("");
+  const [appliedProject, setAppliedProject] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -42,7 +43,7 @@ export default function CommercialStatisticsPage() {
       : loadCommercialStatistics(filters, controller.signal);
     void request.then(result => {
       if (!controller.signal.aborted) {
-        setData(result.data); setAppliedAdvisor(filters.advisor); setError(""); setLoading(false);
+        setData(result.data); setAppliedAdvisor(filters.advisor); setAppliedProject(filters.projectId); setError(""); setLoading(false);
       }
     }).catch(reason => {
       if (!controller.signal.aborted) { setError(reason instanceof Error ? reason.message : "No se pudieron cargar las estadísticas."); setLoading(false); }
@@ -61,7 +62,11 @@ export default function CommercialStatisticsPage() {
   const periodText = data ? `del ${new Intl.DateTimeFormat("es-AR", { timeZone: "UTC" }).format(new Date(`${data.from}T12:00:00Z`))} al ${new Intl.DateTimeFormat("es-AR", { timeZone: "UTC" }).format(new Date(`${data.to}T12:00:00Z`))}` : "en el período seleccionado";
   const advisorName = data?.advisor_options.find(a => a.id === appliedAdvisor)?.name || "Todo el equipo";
   const unanswered = total ? total.conversations - total.answered : 0;
+  const projectName = data?.project_options?.find(p => p.id === appliedProject)?.name || "Todos los proyectos";
   const periods: [Period, string][] = [["today", "Hoy"], ["week", "7 días"], ["month", "Este mes"], ["quarter", "90 días"], ["custom", "Personalizado"]];
+  const detailColumns = view === "Equipo"
+    ? ["Ingresados", "Contactados", "Activos", "En cartera", "Ganados", "Descartados", "Conversión"]
+    : ["Consultas", "Respondidas", "Sin respuesta", "1.ª respuesta", "Resueltas", "Resolución"];
   return <div className="inventory-view stats-view mx-auto max-w-7xl pb-8">
     {!isAdvisor && <Link href="/admin" className="stats-mobile-back">‹ Atrás</Link>}
     <header className="stats-head">
@@ -69,6 +74,7 @@ export default function CommercialStatisticsPage() {
       <div className="stats-controls">
         <div className="stats-pills" role="group" aria-label="Período">{periods.map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} onClick={() => choosePeriod(value)}>{label}</button>)}</div>
         <label className="stats-advisor"><span>Asesor</span><select value={period === "custom" ? draft.advisor : filters.advisor} onChange={e => period === "custom" ? setDraft({ ...draft, advisor: e.target.value }) : apply({ ...filters, advisor: e.target.value })}><option value="">Todo el equipo</option>{data?.advisor_options.map(advisor => <option key={advisor.id} value={advisor.id}>{advisor.name}</option>)}</select></label>
+        <label className="stats-advisor"><span>Proyecto</span><select value={period === "custom" ? draft.projectId : filters.projectId} onChange={e => period === "custom" ? setDraft({ ...draft, projectId: e.target.value }) : apply({ ...filters, projectId: e.target.value })}><option value="">Todos los proyectos</option>{data?.project_options?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
       </div>
     </header>
     {period === "custom" && <form className="stats-panel stats-custom" onSubmit={e => { e.preventDefault(); apply({ ...draft }); }}>
@@ -78,8 +84,8 @@ export default function CommercialStatisticsPage() {
     </form>}
     <div className="stats-subbar">
       <nav aria-label="Vistas de estadísticas" className="stats-pills">{(["Resumen", "Equipo", "Atención"] as const).map(item => <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>)}</nav>
-      {data && <p aria-live="polite">{periodText[0].toUpperCase() + periodText.slice(1)} · {advisorName}</p>}
-      {(period === "custom" || filters.advisor) && <button type="button" className="stats-link" onClick={() => { setPeriod("month"); apply(initialFilters()); }}><X aria-hidden="true" size={18} />Volver a este mes y todo el equipo</button>}
+      {data && <p aria-live="polite">{periodText[0].toUpperCase() + periodText.slice(1)} · {advisorName} · {projectName}</p>}
+      {(period === "custom" || filters.advisor || filters.projectId) && <button type="button" className="stats-link" onClick={() => { setPeriod("month"); apply(initialFilters()); }}><X aria-hidden="true" size={18} />Restablecer filtros</button>}
     </div>
     {loading && <p role="status" className="stats-muted">Consultando métricas…</p>}
     {error && <div role="alert" className="stats-panel"><p>{error}</p><Button variant="outline" className="mt-3" onClick={() => apply({ ...filters })}>Reintentar</Button></div>}
@@ -108,11 +114,12 @@ export default function CommercialStatisticsPage() {
             <div className="stats-panel-head"><div><h2>Estado de la cartera</h2><p className="stats-muted">Leads del período, por estado de hoy</p></div></div>
             <div className="stats-bars">{([["Activos", total.active, "stats-tone-sky"], ["Ganados", total.won, "stats-tone-mint"], ["Descartados", total.lost, "stats-tone-gray"]] as const).map(([label, value, tone]) => <div key={label}><div className="stats-bar-label"><span>{label}</span><strong>{formatNumber(value)}</strong></div><div className="stats-track" aria-hidden="true"><div className={tone} style={{ width: `${total.leads ? 100 * value / total.leads : 0}%` }} /></div></div>)}</div>
             <p className="stats-muted">Suman {countLabel(total.leads, "lead", "leads")}.</p>
+            <p className="stats-muted">En Cartera de Protección: <strong>{total.in_portfolio == null ? "No disponible" : formatNumber(total.in_portfolio)}</strong>. Es un subconjunto de los estados anteriores.</p>
           </section>
         </div>
         <section className={`${panelClass} stats-compare`}>
           <div className="stats-panel-head"><div><h2>Comparar asesores</h2><p className="stats-muted">Tocá un nombre para ver solo sus números</p></div><Button variant="outline" onClick={() => setView("Equipo")}>Ver ranking<ArrowRight aria-hidden="true" className="size-4" /></Button></div>
-          <div className="stats-table"><table><thead><tr>{["Asesor", "Leads", "Responde en", "Sin respuesta", "Cierres"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.id ? <button type="button" className="stats-link" onClick={() => apply({ ...filters, advisor: row.id as string })}>{row.name}</button> : row.name}</th><td data-label="Leads">{formatNumber(row.leads)}</td><td data-label="Responde en"><span className={`stats-chip ${durationTone(row.response_minutes)}`}>{formatDuration(row.response_minutes)}</span></td><td data-label="Sin respuesta">{formatNumber(row.conversations - row.answered)}</td><td data-label="Cierres"><strong>{formatNumber(row.period_won)}</strong></td></tr>)}</tbody></table></div>
+          <div className="stats-table"><table><thead><tr>{["Asesor", "Leads", "En cartera", "Responde en", "Sin respuesta", "Cierres"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.id ? <button type="button" className="stats-link" onClick={() => apply({ ...filters, advisor: row.id as string })}>{row.name}</button> : row.name}</th><td data-label="Leads">{formatNumber(row.leads)}</td><td data-label="En cartera">{row.in_portfolio == null ? "No disponible" : formatNumber(row.in_portfolio)}</td><td data-label="Responde en"><span className={`stats-chip ${durationTone(row.response_minutes)}`}>{formatDuration(row.response_minutes)}</span></td><td data-label="Sin respuesta">{formatNumber(row.conversations - row.answered)}</td><td data-label="Cierres"><strong>{formatNumber(row.period_won)}</strong></td></tr>)}</tbody></table></div>
           {!data.advisors.length && <p className="stats-muted"><BarChart3 aria-hidden="true" className="inline size-5" /> Sin actividad para estos filtros.</p>}
         </section>
       </>}
@@ -120,7 +127,7 @@ export default function CommercialStatisticsPage() {
         <AdvisorChart key={view} advisors={data.advisors} attention={view === "Atención"} onAdvisor={id => apply({ ...filters, advisor: id })} />
         <section className={`${panelClass} stats-compare`}>
           <div className="stats-panel-head"><div><h2>{view === "Equipo" ? "Detalle de cartera" : "Atención por asesor"}</h2><p className="stats-muted">{view === "Equipo" ? "Estado de hoy de los leads ingresados en el período" : "Solo respuestas de personas; no cuenta la IA ni mensajes fallidos"}</p></div></div>
-          <div className="stats-table"><table><caption className="sr-only">{view}, {data.from} al {data.to}</caption><thead><tr>{(view === "Equipo" ? ["Asesor", "Ingresados", "Contactados", "Activos", "Ganados", "Descartados", "Conversión"] : ["Asesor", "Consultas", "Respondidas", "Sin respuesta", "1.ª respuesta", "Resueltas", "Resolución"]).map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.name}</th>{(view === "Equipo" ? [row.leads, row.attended, row.active, row.won, row.lost, formatPercent(row.conversion)] : [row.conversations, row.answered, row.conversations - row.answered, formatDuration(row.response_minutes), row.resolved, formatDuration(row.resolution_minutes)]).map((value, index) => <td key={index} data-label={(view === "Equipo" ? ["Ingresados", "Contactados", "Activos", "Ganados", "Descartados", "Conversión"] : ["Consultas", "Respondidas", "Sin respuesta", "1.ª respuesta", "Resueltas", "Resolución"])[index]}>{typeof value === "number" ? formatNumber(value) : value}</td>)}</tr>)}</tbody></table></div>
+          <div className="stats-table"><table><caption className="sr-only">{view}, {data.from} al {data.to}</caption><thead><tr>{["Asesor", ...detailColumns].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.name}</th>{(view === "Equipo" ? [row.leads, row.attended, row.active, row.in_portfolio ?? "No disponible", row.won, row.lost, formatPercent(row.conversion)] : [row.conversations, row.answered, row.conversations - row.answered, formatDuration(row.response_minutes), row.resolved, formatDuration(row.resolution_minutes)]).map((value, index) => <td key={index} data-label={detailColumns[index]}>{typeof value === "number" ? formatNumber(value) : value}</td>)}</tr>)}</tbody></table></div>
           {!data.advisors.length && <p className="stats-muted"><BarChart3 aria-hidden="true" className="inline size-5" /> Sin actividad para estos filtros.</p>}
         </section>
       </>}
