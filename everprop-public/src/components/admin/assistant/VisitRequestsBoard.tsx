@@ -52,6 +52,19 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
             if (visit?.status === "cancelled") item.status = "CANCELLED";
             item.channel = conversation?.channel === "WHATSAPP" ? "WhatsApp" : conversation?.channel === "WEB_CHAT" ? "Web" : undefined;
           }
+          if (visits.status === "fulfilled") {
+            for (const visit of visits.value) {
+              if (visit.propertyId || visit.propertyTitle !== "Oficina" || !["scheduled", "cancelled"].includes(visit.status) || rows.some(item => item.visit_id === visit.id)) continue;
+              rows.push({
+                id: `office:${visit.id}`, visit_id: visit.id, conversation_id: "",
+                status: visit.status === "cancelled" ? "CANCELLED" : "CONFIRMED",
+                created_at: "", scheduled_at: visit.scheduledAt, slots: [], note: visit.notes || null,
+                property: { id: "", code: null, title: "Oficina" },
+                contact: { name: visit.leadName, phone: visit.phone || null, email: visit.email || null, unverified: [] },
+                channel: "Manual",
+              });
+            }
+          }
           setMetadataWarning(visits.status === "rejected" || conversations.status === "rejected" ? "Algunos horarios o canales no se pudieron cargar. Usá Actualizar para reintentar." : "");
         }
         setItems(rows);
@@ -220,9 +233,9 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
             {selected.map(item => <div className="visit-table-row" role="row" key={item.id}>
               <div role="cell"><span className="visit-mobile-label">Día y hora</span><b>{scheduledLabel(item)}</b></div>
               <div role="cell"><span className="visit-mobile-label">Cliente</span>{item.contact.name || "Visitante"}</div>
-              <div role="cell"><span className="visit-mobile-label">Qué va a ver</span>{item.property.code ?? "Código sin informar"} · {item.property.title}</div>
+              <div role="cell"><span className="visit-mobile-label">Qué va a ver</span>{item.property.code ? `${item.property.code} · ` : item.conversation_id ? "Código sin informar · " : ""}{item.property.title}</div>
               <div role="cell"><span className={`visit-status ${item.status === "CONFIRMED" ? "visit-success" : ""}`}>{item.status === "CONFIRMED" ? (item.confirmed_by ? `Confirmada por ${item.confirmed_by}` : "Confirmada · autor no disponible") : item.status === "DECLINED" ? "Rechazada" : item.status === "REQUESTED" ? "Solicitada · horario vencido" : "Cancelada"}</span></div>
-              <div role="cell"><Link className="mi-day-secondary" href={`/admin/conversaciones?c=${item.conversation_id}`}>Ver conversación</Link></div>
+              <div role="cell">{item.conversation_id ? <Link className="mi-day-secondary" href={`/admin/conversaciones?c=${item.conversation_id}`}>Ver conversación</Link> : <Link className="mi-day-secondary" href="/admin/agenda">Ver en agenda</Link>}</div>
             </div>)}
           </div>
           {!selected.length && <p className="visit-empty">{tab === "past" ? "No hay solicitudes pasadas." : "Todavía no hay visitas confirmadas."}</p>}

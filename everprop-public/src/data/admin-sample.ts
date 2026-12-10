@@ -1,3 +1,4 @@
+import type { PortfolioBadge } from "@/lib/portfolio-api";
 export type Company = {
   id: string;
   name: string;
@@ -189,6 +190,8 @@ export type Lead = {
   visits?: Visit[];
   agentId?: string;
   agentName?: string;
+  /** EVP-232: portfolio badge from the leads API; null when not in portfolio nor fallen in the last 30 days. */
+  portfolio?: PortfolioBadge | null;
 };
 
 export type PaymentAgreementModality = "FIXED" | "CAC" | "STEPPED";

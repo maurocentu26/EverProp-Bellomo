@@ -23,26 +23,28 @@ test('Mi Día orders new, overdue, today and current (EVP-166); traffic counts s
 const jsx = (type, props) => ({ type, props });
 const text = node => node == null ? '' : typeof node !== 'object' ? String(node) : Array.isArray(node) ? node.map(text).join(' ') : typeof node.type === 'function' ? text(node.type(node.props)) : text(node.props?.children);
 const nodes = node => node == null || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(nodes) : typeof node.type === 'function' ? [node, ...nodes(node.type(node.props))] : [node, ...nodes(node.props?.children)];
-function renderCockpit({ rows = leads, contacts = records, properties = [], projects = [], selected = {} } = {}) {
+function renderCockpit({ rows = leads, contacts = records, properties = [], projects = [], selected = {}, portfolio = [], followUpTarget = null, portfolioLoad = async () => [], api = {}, capture = null } = {}) {
   let index = 0;
-  const state = [rows, contacts, properties, projects, { data: [{ lead: rows[0], scheduledAt: now.toISOString() }], meta: { total: 1 } }, false, '', now, true, 'u', '', 'all', selected, null, null, false, rows.length];
+  const state = [rows, contacts, properties, projects, { data: [{ lead: rows[0], scheduledAt: now.toISOString() }], meta: { total: 1 } }, portfolio, false, '', now, true, 'u', '', 'all', selected, followUpTarget, null, false, rows.length];
   const component = load('src/components/admin/advisor/AdvisorCockpit.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useState: () => [state[index++], () => {}], useMemo: fn => fn(), useEffect: () => {} },
-    'next/link': { default: 'Link' }, 'lucide-react': {}, sonner: {},
+    react: { useState: () => { const slot = index++; return [state[slot], value => { state[slot] = typeof value === "function" ? value(state[slot]) : value; }]; }, useMemo: fn => fn(), useEffect: () => {} },
+    'next/link': { default: 'Link' }, 'lucide-react': {}, sonner: { toast: { success() {}, error() {} } },
     '@/lib/release-visibility': {}, '@/hooks/use-collections': { useCollections: () => ({ installments: [] }) },
     '@/data/admin-sample': {}, '@/lib/admin-storage': {}, '@/lib/installment-notifications': { getTodayDateString: () => '2026-10-25' }, '@/lib/notifications': {}, '@/lib/lead-whatsapp-message': whatsapp,
     '@/lib/commercial-queue': { commercialDay: () => '2026-10-25', commercialQueueGroups: () => commercialQueueGroups(rows, contacts, now) },
-    '@/lib/lead-follow-up': followUp, '@/lib/data-mode': { isMockDataMode: false }, '@/lib/everprop-api': {},
+    '@/lib/portfolio-alerts': { loadExpiringPortfolio: portfolioLoad }, '@/lib/lead-follow-up': followUp, '@/lib/data-mode': { isMockDataMode: false }, '@/lib/everprop-api': api,
     '@/hooks/use-current-session': { useCurrentSession: () => ({ user: { id: 'u', name: 'Nombre Completo', role: 'ADVISOR' } }) },
     '@/lib/dashboard-context': { useDashboardMode: () => ({ globalSelectedAgentId: 'all' }) }, '@/hooks/use-lead-advisors': { useLeadAdvisors: () => ({ advisors: [] }) },
     '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', QuickActionsMenu: 'QuickActionsMenu', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
-    '@/components/admin/LeadFollowUpEditor': {}, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
+    '@/components/admin/LeadFollowUpEditor': { LeadFollowUpEditor: 'LeadFollowUpEditor' }, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
+    '@/lib/portfolio-api': { leadPortfolioBadge: () => null }, '@/components/admin/LeadPortfolioBadge': { LeadPortfolioBadge: () => null },
     '@/lib/advisor-day-guide': { leadInitials: name => name[0] }, '@/components/ui/button': {}, '@/lib/utils': { cn: (...parts) => parts.join(' ') }, '@/lib/inventory-labels': load('src/lib/inventory-labels.ts'),
   });
+  if (capture) { capture.state = state; capture.render = () => { index = 0; return component.default(); }; }
   return component.default();
 }
-test('rendered board includes all four follow-up states, exact date, full name and four traffic counts', () => {
+test('rendered board includes all four follow-up states, exact date, full name and five traffic lights', () => {
   const rendered = renderCockpit();
   const content = text(rendered).replace(/\s+/g, ' ');
   for (const label of ['Vencido', 'Vence hoy', 'Sin contacto previo', 'Al día', 'Hola, Nombre', '24/10']) assert.ok(content.includes(label), label);
@@ -54,8 +56,8 @@ test('rendered board includes all four follow-up states, exact date, full name a
   assert.equal(nodes(heading).some(node => /\/admin\/agenda|\/admin\/leads\/new/.test(String(node.props?.href ?? ''))), false);
   const traffic = nodes(rendered).find(node => node.props?.className === 'day-traffic');
   const cards = nodes(traffic).filter(node => node.type === 'button');
-  assert.equal(cards.length, 4);
-  for (const card of cards) assert.equal(text(nodes(card).find(node => node.type === 'strong')), '1');
+  assert.equal(cards.length, 5);
+  for (const card of cards.slice(0, 4)) assert.equal(text(nodes(card).find(node => node.type === 'strong')), '1');
   assert.match(text(cards[3]), /Cita agendada para hoy/);
 });
 test('QA visual is absent and guide can open only by explicit action', () => {
@@ -79,7 +81,7 @@ test('traffic palette meets AA in both themes and phones turn the lights into on
     assert.ok((values[0] + .05) / (values[1] + .05) >= 4.5);
     assert.ok(css.includes(`#${background}`) && css.includes(`#${foreground}`));
   }
-  assert.match(css, /\.mi-day\.day-board \.day-traffic \{ grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.mi-day\.day-board \.day-traffic \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
   assert.match(css, /\.mi-day\.day-board \.day-focus-track \{[^}]*scroll-snap-type: x mandatory/);
 });
 
@@ -87,10 +89,10 @@ test('phone focus carousel: one card per light in traffic order, first person an
   const rendered = renderCockpit();
   const track = nodes(rendered).find(node => node.props?.id === 'day-focus-track');
   const cards = nodes(track).filter(node => node.type === 'section');
-  assert.deepEqual(cards.map(card => text(nodes(card).find(node => node.props?.className === 'day-focus-kicker')).replace(/\s+/g, ' ')), ['Vencidos · 1 de 1', 'Para hoy · 1 de 1', 'Nuevos · 1 de 1', 'Citas · 1 de 1']);
+  assert.deepEqual(cards.map(card => text(nodes(card).find(node => node.props?.className === 'day-focus-kicker')).replace(/\s+/g, ' ').trim()), ['Vencidos · 1 de 1', 'Para hoy · 1 de 1', 'Nuevos · 1 de 1', 'Citas · 1 de 1', 'Cartera por vencer']);
   assert.deepEqual(cards.slice(0, 3).map(card => nodes(card).find(node => node.type === 'Link')?.props.href), ['/admin/leads/late', '/admin/leads/today', '/admin/leads/new']);
   // Compact row: one call button per card, WhatsApp lives behind the card tap.
-  for (const card of cards) {
+  for (const card of cards.slice(0, 4)) {
     const actions = nodes(nodes(card).find(node => node.props?.className === 'day-focus-actions'));
     assert.equal(actions.filter(node => node.props?.className === 'day-focus-call').length, 1);
     assert.equal(nodes(card).some(node => String(node.props?.href ?? '').startsWith('https://wa.me/')), false);
@@ -141,4 +143,39 @@ test('card states equal traffic counts even when contacted clients have no follo
   assert.doesNotMatch(text(cardFor('contacted-unknown')), /Último contacto|Todavía no hay contactos/);
   assert.match(text(cardFor('contacted-activity')), /Último contacto:.*23\/10/);
   assert.match(text(cardFor('contacted-date')), /Último contacto:.*22\/10/);
+});
+
+
+test('EVP-233 portfolio light shows the actual protected client and link', () => {
+  const view = renderCockpit({ portfolio: [{ lead_id: 'new', lead_name: 'new', holder: { id: 'u', name: 'Advisor' }, expires_at: '2026-10-27T23:59:59Z' }] });
+  const track = nodes(view).find(node => node.props?.id === 'day-focus-track');
+  const card = nodes(track).filter(node => node.type === 'section').at(-1);
+  assert.match(text(card), /Cartera por vencer/);
+  assert.match(text(card), /1 de 1/);
+  assert.equal(nodes(card).find(node => node.type === 'Link').props.href, '/admin/leads/new');
+});
+
+
+test('EVP-233 closed leads do not appear as portfolio follow-up alerts', () => {
+  const view = renderCockpit({ rows: [{ ...leads[0], stage: 'closing' }], portfolio: [{ lead_id: 'current', lead_name: 'Won customer', holder: { id: 'u', name: 'Advisor' }, expires_at: '2026-10-27T23:59:59Z' }] });
+  const track = nodes(view).find(node => node.props?.id === 'day-focus-track');
+  const card = nodes(track).filter(node => node.type === 'section').at(-1);
+  assert.doesNotMatch(text(card), /Won customer/);
+  assert.match(text(card), /No tenés cartera por vencer/);
+});
+
+
+test('EVP-233 a successful follow-up refreshes the portfolio light from the server', async () => {
+  const target = leads[1];
+  const recorded = { ...records[0], leadId: target.id, type: 'whatsapp', companyId: 'c1' };
+  let reads = 0;
+  const capture = {};
+  const view = renderCockpit({ followUpTarget: target, capture, portfolio: [{ lead_id: target.id, lead_name: target.name, holder: { id: 'u' } }],
+    api: { createEverpropLeadFollowUp: async () => recorded }, portfolioLoad: async () => { reads++; return []; } });
+  const form = nodes(view).find(node => node.type === 'LeadFollowUpEditor');
+  await form.props.onConfirm(recorded);
+  assert.equal(reads, 1);
+  assert.deepEqual(capture.state[5], []);
+  const card = nodes(nodes(capture.render()).find(node => node.props?.id === 'day-focus-track')).filter(node => node.type === 'section').at(-1);
+  assert.match(text(card), /No tenés cartera por vencer/);
 });

@@ -124,7 +124,7 @@ export function NewVisitModal({ open, onOpenChange, onVisitCreated }: NewVisitMo
         status: "scheduled",
         agentId: agentId || user?.id || "u2",
         propertyId: selectedPropertyId || undefined,
-        propertyTitle: chosenProp?.title,
+        propertyTitle: chosenProp?.title || (selectedPropertyId ? undefined : "Oficina"),
       };
 
       if (!isMockDataMode) {
@@ -211,7 +211,7 @@ export function NewVisitModal({ open, onOpenChange, onVisitCreated }: NewVisitMo
           {advisorsError && <p role="alert" className="text-sm text-red-600">{advisorsError}</p>}
           {loadError && <p role="alert" className="text-sm text-red-600">{loadError}</p>}
           {loading && <p role="status">Cargando clientes…</p>}
-          {reviewing && <dl className="agenda-review"><dt>Cliente</dt><dd>{guestName.trim() || leads.find(l => l.id === selectedLeadId)?.name}</dd><dt>Unidad</dt><dd>{properties.find(p => p.id === selectedPropertyId)?.title || "Sin unidad vinculada"}</dd><dt>Fecha y hora</dt><dd>{formatArgentinaDateTime(argentinaDateTimeInputToIso(scheduledAt)!)}</dd><dt>Asesor</dt><dd>{advisors.find(a => a.id === agentId)?.name || (agentId === user?.id ? user.name : "Asesor asignado")}</dd><dt>Teléfono</dt><dd>{phone || "Sin teléfono"}</dd><dt>Correo</dt><dd>{email || "Sin correo"}</dd><dt>Notas</dt><dd>{notes || "Sin notas"}</dd></dl>}
+          {reviewing && <dl className="agenda-review"><dt>Cliente</dt><dd>{guestName.trim() || leads.find(l => l.id === selectedLeadId)?.name}</dd><dt>Lugar</dt><dd>{properties.find(p => p.id === selectedPropertyId)?.title || (selectedPropertyId ? "Activo no disponible" : "Oficina")}</dd><dt>Fecha y hora</dt><dd>{formatArgentinaDateTime(argentinaDateTimeInputToIso(scheduledAt)!)}</dd><dt>Asesor</dt><dd>{advisors.find(a => a.id === agentId)?.name || (agentId === user?.id ? user.name : "Asesor asignado")}</dd><dt>Teléfono</dt><dd>{phone || "Sin teléfono"}</dd><dt>Correo</dt><dd>{email || "Sin correo"}</dd><dt>Notas</dt><dd>{notes || "Sin notas"}</dd></dl>}
           <fieldset hidden={reviewing} disabled={reviewing || isSubmitting} className="space-y-4">
           {/* Seleccionar Lead existente o escribir nombre */}
           <div className="space-y-1.5">
@@ -265,7 +265,7 @@ export function NewVisitModal({ open, onOpenChange, onVisitCreated }: NewVisitMo
 
           <div className="space-y-1.5">
             <label htmlFor="visit-property" className="text-sm font-semibold text-slate-600 dark:text-slate-400">
-              Activo o Lote de Interés
+              Lugar de la visita
             </label>
             <select
               id="visit-property"
@@ -273,7 +273,7 @@ export function NewVisitModal({ open, onOpenChange, onVisitCreated }: NewVisitMo
               onChange={(e) => setSelectedPropertyId(e.target.value)}
               className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200"
             >
-              <option value="">Seleccionar activo o lote...</option>
+              <option value="">En oficina (sin proyecto)</option>
               {properties.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title} - {p.currency} {p.price?.toLocaleString("es-AR")}

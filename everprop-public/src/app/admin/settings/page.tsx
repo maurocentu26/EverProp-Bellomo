@@ -8,6 +8,7 @@ import { WhatsAppConnect } from "@/components/admin/WhatsAppConnect";
 import { InstagramConnect } from "@/components/admin/InstagramConnect";
 import { AiSettings } from "@/components/admin/AiSettings";
 import { BusinessHoursSettings } from "@/components/admin/BusinessHoursSettings";
+import { PortfolioSettings } from "@/components/admin/PortfolioSettings";
 export default function SettingsPage() {
   const { user, isAdvisor } = useCurrentSession();
   return <div className="settings-view mx-auto w-full max-w-5xl space-y-6 pb-6">
@@ -27,6 +28,7 @@ export default function SettingsPage() {
     <InstagramConnect />
     <AiSettings />
     <BusinessHoursSettings />
+    <PortfolioSettings />
     <Link href="/admin/notifications" className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">Ver mis notificaciones</Link>
   </div>;
 }

@@ -1262,7 +1262,7 @@ html[data-panel-text-size="grande"] :is(.inventory-view,.inventory-cards) { font
 }
 /* Mi Día: daily urgency stays visible before the work queue. */
 .mi-day.day-board { --day-text: var(--panel-text); font-size: var(--day-text); overflow-wrap: break-word; }
-.day-traffic { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
+.day-traffic { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
 .mi-day .day-traffic-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 20px; border-radius: 16px; text-align: left; min-width: 0; }
 .day-traffic-card strong { font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums; }
 .day-traffic-card[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -1665,7 +1665,7 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
   .mi-day.day-board .day-quick-trigger svg { width: 22px; height: 22px; }
 
   /* Pestañas: mini fichas de 58px, los ceros en gris, el color solo en la luz elegida. */
-  .mi-day.day-board .day-traffic { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+  .mi-day.day-board .day-traffic { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
   html .mi-day.day-board .day-traffic-card { min-height: 58px; padding: 4px 2px; gap: 2px; align-items: center; justify-content: center; border-radius: 14px; text-align: center; }
   html .mi-day.day-board .day-traffic-card:not([aria-pressed="true"]) { background: var(--card); border: 1px solid var(--border); }
   .mi-day.day-board .day-traffic-card > :is(svg, span) { display: none; }
@@ -1725,3 +1725,14 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
 .quick-actions-menu [data-slot="dropdown-menu-item"] strong { display: block; font-size: 15px; }
 .quick-actions-menu [data-slot="dropdown-menu-item"] small { display: block; font-size: 13px; font-weight: 400; color: var(--muted-foreground); }
 .quick-actions-menu [data-slot="dropdown-menu-item"] > svg { width: 18px; height: 18px; margin-inline: 9px; color: var(--muted-foreground); }
+/* EVP-232: the portfolio shows three KPIs instead of four. */
+@media (width >= 1100px) { .stats-view .portfolio-kpis { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+@media (width >= 768px) {
+  .stats-view .portfolio-table table { table-layout: fixed; }
+  .stats-view .portfolio-table :is(th,td) { white-space: normal; overflow-wrap: anywhere; }
+  .stats-view .portfolio-table thead th { overflow-wrap: normal; hyphens: auto; }
+  .stats-view .portfolio-table :is(th,td):first-child { width: 22%; }
+  .stats-view .portfolio-table :is(th,td):last-child { width: 8.5rem; }
+}
+.stats-view .portfolio-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+.stats-view .portfolio-actions > * { flex: 1 1 auto; }

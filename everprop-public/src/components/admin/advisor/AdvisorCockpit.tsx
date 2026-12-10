@@ -1,4 +1,5 @@
 "use client";
+import { loadExpiringPortfolio, type ExpiringPortfolio } from "@/lib/portfolio-alerts";
 import { leadWhatsAppMessage } from "@/lib/lead-whatsapp-message";
 import { FINAL_DELIVERY_ENABLED } from "@/lib/release-visibility";
 import { useCollections } from "@/hooks/use-collections";
@@ -51,6 +52,8 @@ import { Button } from "@/components/ui/button";
 import { inventoryPriceLabel } from "@/lib/inventory-labels";
 import { getLeadFollowUps, parseArgentinaDate } from "@/lib/lead-follow-up";
 import { cn } from "@/lib/utils";
+import { leadPortfolioBadge } from "@/lib/portfolio-api";
+import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
 
 const STAGE_OPTIONS: { id: Lead["stage"]; label: string; apiCode: string; color: string }[] = [
   { id: "new", label: "Nuevo", apiCode: "NEW", color: "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700" },
@@ -62,7 +65,7 @@ const STAGE_OPTIONS: { id: Lead["stage"]; label: string; apiCode: string; color:
 ];
 
 // Phone carousel order (EVP-216): the most urgent light first.
-const FOCUS_ORDER = ["overdue", "today", "new", "visits"] as const;
+const FOCUS_ORDER = ["overdue", "today", "new", "visits", "portfolio"] as const;
 type FocusFilter = typeof FOCUS_ORDER[number];
 
 function interestParts(property?: Property, interest?: LeadInterest, project?: Project) {
@@ -92,13 +95,14 @@ export default function AdvisorCockpit() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [apiVisits, setApiVisits] = useState<TodayVisits | null>(null);
+  const [expiringPortfolio, setExpiringPortfolio] = useState<ExpiringPortfolio[] | null>(isMockDataMode ? [] : null);
   const [visitsError, setVisitsError] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [clock, setClock] = useState(() => new Date());
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadedUserId, setLoadedUserId] = useState<string>();
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeQueueFilter, setActiveQueueFilter] = useState<"all" | "overdue" | "today" | "new" | "visits">("all");
+  const [activeQueueFilter, setActiveQueueFilter] = useState<"all" | "overdue" | "today" | "new" | "visits" | "portfolio">("all");
   const [selectedProperties, setSelectedProperties] = useState<Record<string, string>>({});
   const [followUpLead, setFollowUpLead] = useState<Lead | null>(null);
   const [stageUpdateLead, setStageUpdateLead] = useState<Lead | null>(null);
@@ -122,14 +126,16 @@ export default function AdvisorCockpit() {
 
       if (!isMockDataMode) {
         try {
-          const [apiLeads, catalog, apiFollowUps, visits] = await Promise.all([
+          const [apiLeads, catalog, apiFollowUps, visits, portfolio] = await Promise.all([
             loadEverpropLeads(),
             loadEverpropCatalog(),
             loadEverpropAllFollowUps(),
             loadEverpropTodayVisits().catch(() => null),
+            loadExpiringPortfolio().catch(() => null),
           ]);
           if (active) {
             setApiVisits(visits);
+            setExpiringPortfolio(portfolio);
             setVisitsError(visits === null);
             loadedLeads = apiLeads;
             loadedProperties = catalog.properties;
@@ -218,6 +224,11 @@ export default function AdvisorCockpit() {
     return filtered;
   }, [leads, user, globalSelectedAgentId]);
 
+  const portfolioEntries = useMemo(() => (expiringPortfolio ?? [])
+    .filter(entry => user?.role !== "ADMIN" || globalSelectedAgentId === "all" || entry.holder.id === globalSelectedAgentId)
+    .filter(entry => !myLeads.some(lead => lead.id === entry.lead_id && (lead.stage === "closing" || lead.stage === "discarded"))), [expiringPortfolio, user, globalSelectedAgentId, myLeads]);
+  const portfolioLeads = useMemo(() => new Set(portfolioEntries.map(entry => entry.lead_id)), [portfolioEntries]);
+
   // Cards, tabs and visible rows share exactly the same classified snapshot.
   const queueGroups = useMemo(() => commercialQueueGroups(myLeads, followUps, clock), [myLeads, followUps, clock]);
   const waitingCount = queueGroups.all.filter(item => item.priorityWeight > 0).length;
@@ -229,7 +240,7 @@ export default function AdvisorCockpit() {
   const newLeads = queueGroups.new;
   const localVisitsToday = useMemo(() => myLeads.flatMap(lead => (lead.visits ?? [])
     .filter(visit => commercialDay(visit.scheduledAt) === todayStr && visit.status === "scheduled")
-    .map(visit => ({ lead, scheduledAt: visit.scheduledAt, notes: visit.notes }))), [myLeads, todayStr]);
+    .map(visit => ({ lead, scheduledAt: visit.scheduledAt, notes: visit.notes, propertyTitle: visit.propertyTitle || (!visit.propertyId ? "Oficina" : undefined) }))), [myLeads, todayStr]);
   const [visibleLeadCount, setVisibleLeadCount] = useState(4);
   const selectQueueFilter = (filter: typeof activeQueueFilter) => {
     setActiveQueueFilter(filter);
@@ -266,7 +277,7 @@ export default function AdvisorCockpit() {
 
   // Cola prioritaria de acción
   const priorityQueue = useMemo(() => {
-    let queue = activeQueueFilter === "visits" ? queueGroups.all.filter(item => scheduledVisitsToday.some(visit => visit.lead.id === item.lead.id)) : queueGroups[activeQueueFilter];
+    let queue = activeQueueFilter === "portfolio" ? queueGroups.all.filter(item => portfolioLeads.has(item.lead.id)) : activeQueueFilter === "visits" ? queueGroups.all.filter(item => scheduledVisitsToday.some(visit => visit.lead.id === item.lead.id)) : queueGroups[activeQueueFilter];
 
     // Filtro de búsqueda por texto
     if (searchQuery.trim()) {
@@ -281,15 +292,15 @@ export default function AdvisorCockpit() {
 
     // Ordenar por urgencia descendente
     return [...queue].sort((a, b) => b.priorityWeight - a.priorityWeight);
-  }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday]);
+  }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday, portfolioLeads]);
 
-  const focusCount = (filter: FocusFilter) => filter === "visits" ? visitsTotal : queueGroups[filter].length;
+  const focusCount = (filter: FocusFilter) => filter === "portfolio" ? expiringPortfolio === null ? undefined : portfolioEntries.length : filter === "visits" ? visitsTotal : queueGroups[filter].length;
   // Phones have no "Todos" chip: they open on the first light with contacts.
   useEffect(() => {
     if (!isLoaded || activeQueueFilter !== "all" || !matchMedia("(max-width: 767.98px)").matches) return;
-    const first = FOCUS_ORDER.find(filter => (filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
+    const first = FOCUS_ORDER.find(filter => (filter === "portfolio" ? portfolioEntries.length : filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
     if (first) setActiveQueueFilter(first);
-  }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal]);
+  }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal, portfolioEntries, expiringPortfolio]);
 
   // The "+" menu opens the balance from any screen: an event here, the hash after navigating.
   useEffect(() => {
@@ -388,6 +399,7 @@ export default function AdvisorCockpit() {
       result: followUp.result, nextAction: followUp.nextAction,
       nextContactAt: followUp.nextContactAt, agentId: followUp.agentId,
     });
+    if (!isMockDataMode) setExpiringPortfolio(await loadExpiringPortfolio().catch(() => null));
     setFollowUps(isMockDataMode
       ? appendLeadFollowUpToStorage(recorded, followUps, target.companyId)
       : [recorded, ...followUps]);
@@ -446,12 +458,18 @@ export default function AdvisorCockpit() {
     { filter: "today", label: "Para hoy", short: "Para hoy", color: "day-amber", empty: "Nada pendiente para hoy", reason: "Acordaste contactarlo hoy" },
     { filter: "new", label: "Nuevos", short: "Nuevos", color: "day-blue", empty: "No hay leads nuevos sin contacto", reason: "Todavía no lo contactaste" },
     { filter: "visits", label: "Citas", short: "Citas", color: "day-green", empty: "No tenés citas para hoy", reason: "" },
+    { filter: "portfolio", label: "Cartera por vencer", short: "Cartera", color: "day-amber", empty: expiringPortfolio === null ? "No pudimos cargar tu cartera" : "No tenés cartera por vencer", reason: "La protección está por vencer" },
   ] as const).map(card => {
     const count = focusCount(card.filter);
     if (card.filter === "visits") {
       const visit = scheduledVisitsToday[0];
       const lead = visit && (myLeads.find(entry => entry.id === visit.lead.id) ?? null);
       return { ...card, count, name: visit?.lead.name, leadId: visit?.lead.id ?? undefined, lead, reason: visit ? `Visita ${visit.scheduledAt ? `a las ${timeLabel(visit.scheduledAt)}` : "hoy"}` : "" };
+    }
+    if (card.filter === "portfolio") {
+      const entry = portfolioEntries[0];
+      const lead = myLeads.find(item => item.id === entry?.lead_id) ?? null;
+      return { ...card, count, name: entry?.lead_name, leadId: entry?.lead_id, lead };
     }
     const top = [...queueGroups[card.filter]].sort((a, b) => b.priorityWeight - a.priorityWeight)[0];
     return { ...card, count, name: top?.lead.name, leadId: top?.lead.id, lead: top?.lead ?? null };
@@ -473,6 +491,7 @@ export default function AdvisorCockpit() {
         </div>
       </header>
       {loadError && <p role="alert" className="day-alert">{loadError}</p>}
+      {!isMockDataMode && expiringPortfolio === null && isLoaded && <p role="status" className="day-alert">No pudimos cargar la cartera. Volveremos a intentar al actualizar.</p>}
       {showMonthBalance && <AdminMonthBalanceWidget leads={myLeads} followUps={followUps} properties={properties} projects={projects} />}
       <section className="day-traffic" aria-label="Semáforo de urgencia">
         {([
@@ -480,6 +499,7 @@ export default function AdvisorCockpit() {
           { filter: "today", count: todayLeads.length, one: "Lead por contactar hoy", many: "Leads por contactar hoy", color: "day-amber", Icon: Clock },
           { filter: "new", count: newLeads.length, one: "Lead nuevo sin contacto", many: "Leads nuevos sin contacto", color: "day-blue", Icon: UserPlus },
           { filter: "visits", count: visitsTotal, one: "Cita agendada para hoy", many: "Citas agendadas para hoy", color: "day-green", Icon: CalendarDays },
+          { filter: "portfolio", count: expiringPortfolio === null ? undefined : portfolioEntries.length, one: "Cartera por vencer", many: "Cartera por vencer", color: "day-amber", Icon: Clock },
         ] as const).map(({ filter, count, one, many, color, Icon }, index) => <button key={filter} type="button" className={cn("day-traffic-card", color, count === 0 && "day-traffic-zero")} aria-pressed={activeQueueFilter === filter} onClick={() => selectQueueFilter(filter)}><Icon aria-hidden /><strong>{loadError ? "—" : count ?? "—"}</strong><span>{count === 1 ? one : many}</span><small aria-hidden>{focusCards[index].short}</small></button>)}
       </section>
       <div id="day-focus-track" className="day-focus-track" onScroll={onFocusScroll} aria-label="Próximo contacto por semáforo" role="group">
@@ -497,7 +517,7 @@ export default function AdvisorCockpit() {
             </div>
             {card.name && !loadError && <div className="day-focus-actions">{contact?.phone
               ? <a className="day-focus-call" href={`tel:${contact.phone}`} onClick={() => card.lead && setFollowUpLead(card.lead)} aria-label={`Llamar a ${card.name}`}><Phone aria-hidden /></a>
-              : <Link className="day-focus-call" href={card.lead ? `/admin/leads/${card.lead.id}` : "/admin/agenda"} aria-label={card.lead ? `Ver a ${card.name}` : "Ver en la agenda"}>{card.lead ? <ArrowRight aria-hidden /> : <CalendarDays aria-hidden />}</Link>}</div>}
+              : <Link className="day-focus-call" href={card.leadId ? `/admin/leads/${card.leadId}` : "/admin/agenda"} aria-label={card.leadId ? `Ver a ${card.name}` : "Ver en la agenda"}>{card.leadId ? <ArrowRight aria-hidden /> : <CalendarDays aria-hidden />}</Link>}</div>}
           </section>;
         })}
       </div>
@@ -522,7 +542,7 @@ export default function AdvisorCockpit() {
               ].find(value => value && !Number.isNaN(parseArgentinaDate(value).getTime()));
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
-                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
+                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" /><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
                   {propertyIds.length > 1 && <div className="day-property-pills" role="group" aria-label={`Inmuebles de ${lead.name}`}>{propertyIds.map(id => {
                     const pillProperty = properties.find(entry => entry.id === id);
                     const pillInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
@@ -551,7 +571,7 @@ export default function AdvisorCockpit() {
         </section>
         <section className="day-card day-agenda" aria-labelledby="day-agenda-title">
           <div className="day-section-head"><h2 id="day-agenda-title">Hoy en tu agenda</h2><span className="day-chip day-purple">{visitsTotal ?? "—"}</span></div>
-          {scheduledVisitsToday.map((visit, index) => <div className="day-agenda-row" key={`${visit.lead.id}-${index}`}><span className="day-chip day-purple">{visit.scheduledAt ? new Date(visit.scheduledAt).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" }) : "Hoy"}</span><div><h3>Visita agendada</h3><Link href={visit.lead.id ? `/admin/leads/${visit.lead.id}` : "/admin/agenda"}>{visit.lead.name}</Link>{visit.notes && <p className="day-muted">{visit.notes}</p>}</div></div>)}
+          {scheduledVisitsToday.map((visit, index) => <div className="day-agenda-row" key={`${visit.lead.id}-${index}`}><span className="day-chip day-purple">{visit.scheduledAt ? new Date(visit.scheduledAt).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" }) : "Hoy"}</span><div><h3>Visita agendada</h3><Link href={visit.lead.id ? `/admin/leads/${visit.lead.id}` : "/admin/agenda"}>{visit.lead.name}</Link>{visit.propertyTitle && <p className="day-muted">{visit.propertyTitle}</p>}{visit.notes && <p className="day-muted">{visit.notes}</p>}</div></div>)}
           {scheduledVisitsToday.length === 0 && <div className="day-empty"><CalendarDays aria-hidden /><h3>{visitsError ? "No pudimos cargar tus citas" : "Hoy tenés espacio en tu agenda"}</h3><p>{visitsError ? "Reintentaremos automáticamente. Podés consultar tu agenda." : "Tus visitas agendadas para hoy van a aparecer acá."}</p></div>}
           <Link className="mi-day-secondary" href="/admin/agenda">Abrir agenda <ArrowRight aria-hidden /></Link>
         </section>
