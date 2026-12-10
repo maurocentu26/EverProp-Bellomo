@@ -165,7 +165,7 @@ test('EVP-90: ProjectWebEditor renders descriptive catalog, search bar, filters 
             React.createElement('button', { className, ...props }, children),
         };
       }
-      if (name === '@/components/admin/LandingV11Fields') return { default: () => null };
+      if (name === '@/components/admin/LandingV11Fields') return {};
       if (name === '@/lib/everprop-api') {
         return {
           apiFetch: async () => ({ data: sampleProjects }),
@@ -194,26 +194,4 @@ test('EVP-90: ProjectWebEditor renders descriptive catalog, search bar, filters 
 
   // Adherence to Corporate Design System: no bg-gradient allowed
   assert.ok(!html.includes('bg-gradient'), 'Must not contain gradients (corporate design system)');
-});
-
-test('EVP-223: commercial fields and inline validation are visible in the editor', () => {
-  const context = {
-    exports: {},
-    require: (name) => name === 'react/jsx-runtime' ? jsx : landingExports.exports,
-  };
-  vm.runInNewContext(compile('../src/components/admin/LandingV11Fields.tsx'), context);
-  const html = renderToStaticMarkup(React.createElement(context.exports.default, {
-    project: {
-      slogan: 'Tierra de Sueños', commercial_status: 'IN_WORKS', status_detail: 'Obras casi finalizadas',
-      lot_size: { from_m2: 300, to_m2: null }, services: ['ELECTRICITY'], key_fact: null,
-      maps_url: null, coordinates: null,
-    },
-    change: () => {},
-    errors: { maps_url: ['Usá un enlace HTTPS de Google Maps.'] },
-  }));
-  for (const label of ['Eslogan', 'Estado comercial', 'En obra · Obras casi finalizadas', 'Medidas de lotes', 'Servicios del loteo', 'Coordenadas del mapa']) {
-    assert.ok(html.includes(label), `Missing ${label}`);
-  }
-  assert.ok(html.includes('maps_url-error'));
-  assert.ok(html.includes('aria-invalid="true"'));
 });

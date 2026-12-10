@@ -18,10 +18,15 @@ import {
   Image as ImageIcon
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import LandingV11Fields from "@/components/admin/LandingV11Fields";
+import {
+  CollapsibleSection, errorsFor, KeyFactField, LandingCardPreview, LotFields, MapFields, Section, SloganField, StatusFields
+} from "@/components/admin/LandingV11Fields";
 import { apiFetch, EverpropApiError } from "@/lib/everprop-api";
 import {
+  composeStatusLabel,
   landingPayload,
+  landingServices,
+  lotSizeLabel,
   uploadLandingAsset,
   type LandingAsset,
   type LandingImage,
@@ -133,6 +138,11 @@ export default function ProjectWebEditor({
     project.category === "LAND_DEVELOPMENT" && project.commercial_status !== "FUTURE" && !project.services?.length && "Servicios del loteo",
     project.is_featured && !project.cover && "Portada para destacar en el inicio",
   ].filter((item): item is string => !!item) : [];
+
+  const fields = project ? { project, change, errors } : null;
+  // Medidas y servicios son de loteos; el dato clave, del resto. Si ya hay un valor cargado se muestra igual.
+  const showLot = !!project && (project.category === "LAND_DEVELOPMENT" || !!project.lot_size || (project.services ?? []).length > 0);
+  const showKeyFact = !!project && (project.category !== "LAND_DEVELOPMENT" || !!project.key_fact);
 
   const informative = project ? [
     unitSummary && (unitSummary.loaded === 0 ? "unidades sin cargar" : unitSummary.declared > 0 && unitSummary.loaded !== unitSummary.declared && "unidades cargadas distintas a las declaradas"),
@@ -720,113 +730,160 @@ export default function ProjectWebEditor({
               {section === "material" && <fieldset disabled={!editable}>{textField("Descripción pública", "description", project.description, (description) => change({ description }), 20000, true)}</fieldset>}
 
               {section !== "material" && section !== "review" && (
-                <fieldset disabled={!editable} className="space-y-6 disabled:opacity-70">
-                  {!section && (
-                    <div className="flex flex-wrap gap-6 rounded-xl border border-slate-200 p-4">
-                      <label className="flex min-h-11 items-center gap-3">
-                        <input type="checkbox" className="h-5 w-5" disabled={!permissions?.can_publish} checked={project.is_visible} onChange={(event) => change({ is_visible: event.target.checked, is_featured: event.target.checked && project.is_featured })} />
-                        Mostrar en la landing
-                      </label>
-                      <label className="flex min-h-11 items-center gap-3">
-                        <input type="checkbox" className="h-5 w-5" disabled={!permissions?.can_publish || !project.is_visible || !project.cover} checked={project.is_featured} onChange={(event) => change({ is_featured: event.target.checked })} />
-                        Destacar en el inicio
-                      </label>
-                    </div>
-                  )}
-
-                  {tab === "hero" && (
-                    <p className="text-sm text-slate-600">
-                      El hero usa el nombre, resumen, categoría, portada y logo del proyecto. Para destacarlo, primero publicalo con una portada válida.
-                    </p>
-                  )}
-
-                  <div className="grid gap-5 md:grid-cols-2">
-                    {textField("Nombre público", "name", project.name, (name) => change({ name }), 160)}
-                    <label className="block text-sm font-medium">
-                      Categoría editorial
-                      <select id="category" className={inputClass} value={project.category ?? ""} onChange={(event) => change({ category: event.target.value as LandingProject["category"] })}>
-                        <option value="" disabled>Seleccioná una categoría</option>
-                        <option value="HUASI">Departamentos Huasi</option>
-                        <option value="LAND_DEVELOPMENT">Loteos y urbanizaciones</option>
-                        <option value="COMMERCIAL">Locales y cocheras</option>
-                      </select>
-                      {fieldError("category")}
-                    </label>
-                    {textField("Resumen para tarjetas y hero", "summary", project.summary, (summary) => change({ summary }), 400, true)}
-                    <label className="block text-sm font-medium">
-                      Orden {tab === "hero" ? "en el hero" : "en el catálogo"}
-                      <input id={tab === "hero" ? "featured_order" : "sort_order"} type="number" min={0} max={4294967295} step={1} className={inputClass} value={tab === "hero" ? project.featured_order : project.sort_order} onChange={(event) => change(tab === "hero" ? { featured_order: Number(event.target.value) } : { sort_order: Number(event.target.value) })} />
-                      <span className="text-sm font-normal text-slate-500">Los números menores aparecen primero.</span>
-                      {fieldError(tab === "hero" ? "featured_order" : "sort_order")}
-                    </label>
-                  </div>
-
-                  <div className="grid gap-5 md:grid-cols-2">
-                    {imageEditor("Portada", "cover", project.cover, (cover) => change({ cover, is_featured: !!cover && project.is_featured }))}
-                    <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-                      {assetSelect("Logo", "logo.url", project.logo?.url ?? "", (url) => change({ logo: url ? { url, alt: project.logo?.alt ?? "" } : null }))}
-                      {project.logo && textField("Texto alternativo del logo", "logo.alt", project.logo.alt, (alt) => change({ logo: { ...project.logo!, alt } }), 300)}
-                    </div>
-                  </div>
-
-                  {tab === "projects" && (
-                    <>
-                      {textField("URL del proyecto (queda fija al publicar)", "slug", project.slug, (slug) => change({ slug }), 120)}
-                      {textField("Descripción pública", "description", project.description, (description) => change({ description }), 20000, true)}
-                      <div className="grid gap-5 md:grid-cols-2">
-                        {textField("Ciudad", "location.city", project.location.city, (city) => change({ location: { ...project.location, city } }), 160)}
-                        {textField("Provincia", "location.province", project.location.province, (province) => change({ location: { ...project.location, province } }), 160)}
-                        {textField("Dirección pública", "location.address", project.location.address, (address) => change({ location: { ...project.location, address: address || null } }), 300)}
-                      </div>
-
-                      <LandingV11Fields project={project} change={change} errors={errors} />
-
-                      <section className="space-y-4">
-                        <h3 className="text-lg font-semibold">Galería</h3>
-                        {project.gallery.map((image, index) => (
-                          <div key={index} className="space-y-2">
-                            {imageEditor(`Imagen ${index + 1}`, `gallery.${index}`, image, (next) => change({ gallery: next ? project.gallery.map((item, i) => (i === index ? next : item)) : project.gallery.filter((_, i) => i !== index) }))}
-                            <div className="flex gap-2">
-                              <Button type="button" variant="outline" disabled={index === 0} onClick={() => { const gallery = [...project.gallery]; [gallery[index - 1], gallery[index]] = [gallery[index], gallery[index - 1]]; change({ gallery }); }}>Subir imagen {index + 1}</Button>
-                              <Button type="button" variant="outline" onClick={() => change({ gallery: project.gallery.filter((_, i) => i !== index) })}>Quitar imagen {index + 1}</Button>
-                            </div>
+                <fieldset disabled={!editable} className="disabled:opacity-70">
+                  <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+                    <div className="min-w-0 space-y-6">
+                      {!section && (
+                        <Section title="Publicación" hint={project.is_visible ? "Visible en la landing" : "Oculto en la landing"}>
+                          <div className="flex flex-wrap gap-6">
+                            <label className="flex min-h-11 items-center gap-3">
+                              <input type="checkbox" className="h-5 w-5" disabled={!permissions?.can_publish} checked={project.is_visible} onChange={(event) => change({ is_visible: event.target.checked, is_featured: event.target.checked && project.is_featured })} />
+                              Mostrar en la landing
+                            </label>
+                            <label className="flex min-h-11 items-center gap-3">
+                              <input type="checkbox" className="h-5 w-5" disabled={!permissions?.can_publish || !project.is_visible || !project.cover} checked={project.is_featured} onChange={(event) => change({ is_featured: event.target.checked })} />
+                              Destacar en el inicio
+                            </label>
                           </div>
-                        ))}
-                        <Button type="button" variant="outline" disabled={project.gallery.length >= 100 || !assets.some((a) => a.mime_type.startsWith("image/"))} onClick={() => change({ gallery: [...project.gallery, { url: assets.find((a) => a.mime_type.startsWith("image/"))!.url, alt: "", kind: "PHOTO" }] })}>
-                          Agregar imagen
-                        </Button>
-                        {fieldError("gallery")}
-                      </section>
-
-                      <section className="space-y-4">
-                        <h3 className="text-lg font-semibold">Características</h3>
-                        <p className="text-sm text-slate-600">Una por línea, en el orden en que se mostrarán. Máximo 100.</p>
-                        <label className="block text-sm font-medium">
-                          Listado de características
-                          <textarea id="features" className={inputClass} rows={5} value={project.features.join("\n")} onChange={(event) => change({ features: event.target.value === "" ? [] : event.target.value.split("\n") })} />
-                        </label>
-                        {fieldError("features")}
-                      </section>
-
-                      <section className="space-y-4">
-                        <h3 className="text-lg font-semibold">Documentos públicos</h3>
-                        {project.documents.map((document, index) => (
-                          <div className="space-y-3 rounded-xl border border-slate-200 p-4" key={index}>
-                            {assetSelect(`PDF ${index + 1}`, `documents.${index}.url`, document.url, (url) => change({ documents: project.documents.map((item, i) => (i === index ? { ...item, url } : item)) }), true)}
-                            {textField("Título del documento", `documents.${index}.title`, document.title, (title) => change({ documents: project.documents.map((item, i) => (i === index ? { ...item, title } : item)) }), 160)}
-                            <div className="flex gap-2">
-                              <Button type="button" variant="outline" disabled={index === 0} onClick={() => { const documents = [...project.documents]; [documents[index - 1], documents[index]] = [documents[index], documents[index - 1]]; change({ documents }); }}>Subir documento {index + 1}</Button>
-                              <Button type="button" variant="outline" onClick={() => change({ documents: project.documents.filter((_, i) => i !== index) })}>Quitar documento {index + 1}</Button>
+                          {missing.length === 0 ? (
+                            <p className="flex items-center gap-2 text-sm text-emerald-800">
+                              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                              Tiene todo lo necesario para publicarse.
+                            </p>
+                          ) : (
+                            <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+                              <p className="font-medium">{project.is_visible ? "Está publicado y le falta esto; hasta completarlo no se pueden guardar cambios:" : "Para publicarlo falta:"}</p>
+                              <ul className="mt-1 list-inside list-disc">{missing.map((item) => <li key={item}>{item}</li>)}</ul>
                             </div>
+                          )}
+                        </Section>
+                      )}
+
+                      {tab === "hero" && (
+                        <p className="text-sm text-slate-600">
+                          El hero usa el nombre, resumen, categoría, portada y logo del proyecto. Para destacarlo, primero publicalo con una portada válida.
+                        </p>
+                      )}
+
+                      <Section title="Identidad" hint="Tarjeta y ficha">
+                        <div className="grid gap-5 md:grid-cols-2">
+                          {textField("Nombre público", "name", project.name, (name) => change({ name }), 160)}
+                          <label className="block text-sm font-medium">
+                            Categoría
+                            <select id="category" className={inputClass} value={project.category ?? ""} onChange={(event) => change({ category: event.target.value as LandingProject["category"] })}>
+                              <option value="" disabled>Seleccioná una categoría</option>
+                              <option value="HUASI">Departamentos Huasi</option>
+                              <option value="LAND_DEVELOPMENT">Loteos y urbanizaciones</option>
+                              <option value="COMMERCIAL">Locales y cocheras</option>
+                            </select>
+                            {fieldError("category")}
+                          </label>
+                        </div>
+                        {tab === "projects" && <SloganField {...fields!} />}
+                        {textField("Bajada para tarjetas y hero (distinta del eslogan)", "summary", project.summary, (summary) => change({ summary }), 400, true)}
+                        <div className="grid gap-5 md:grid-cols-2">
+                          <label className="block text-sm font-medium">
+                            Orden {tab === "hero" ? "en el hero" : "en el catálogo"}
+                            <input id={tab === "hero" ? "featured_order" : "sort_order"} type="number" min={0} max={4294967295} step={1} className={inputClass} value={tab === "hero" ? project.featured_order : project.sort_order} onChange={(event) => change(tab === "hero" ? { featured_order: Number(event.target.value) } : { sort_order: Number(event.target.value) })} />
+                            <span className="text-sm font-normal text-slate-500">Los números menores aparecen primero.</span>
+                            {fieldError(tab === "hero" ? "featured_order" : "sort_order")}
+                          </label>
+                          {tab === "projects" && textField("URL del proyecto (queda fija al publicar)", "slug", project.slug, (slug) => change({ slug }), 120)}
+                        </div>
+                      </Section>
+
+                      {tab === "projects" && (
+                        <>
+                          <Section title="Estado comercial" hint="Agrupa el catálogo">
+                            <StatusFields {...fields!} />
+                          </Section>
+
+                          {showLot && (
+                            <Section title="Datos del loteo" hint="Tarjeta y ficha">
+                              <LotFields {...fields!} />
+                            </Section>
+                          )}
+
+                          {showKeyFact && (
+                            <Section title="Dato clave" hint="Pie de la tarjeta">
+                              <KeyFactField {...fields!} />
+                            </Section>
+                          )}
+
+                          <Section title="Ubicación" hint="Pestaña Ubicación de la ficha">
+                            <div className="grid gap-5 md:grid-cols-2">
+                              {textField("Ciudad", "location.city", project.location.city, (city) => change({ location: { ...project.location, city } }), 160)}
+                              {textField("Provincia", "location.province", project.location.province, (province) => change({ location: { ...project.location, province } }), 160)}
+                            </div>
+                            {textField("Dirección pública", "location.address", project.location.address, (address) => change({ location: { ...project.location, address: address || null } }), 300)}
+                            <MapFields {...fields!} />
+                          </Section>
+
+                          <CollapsibleSection title="Descripción y características" hasErrors={errorsFor(errors, "description", "features").length > 0}>
+                            {textField("Descripción pública", "description", project.description, (description) => change({ description }), 20000, true)}
+                            <p className="text-sm text-slate-500">Texto plano, con la memoria descriptiva. El link de Google Maps va en Ubicación, no acá.</p>
+                            <label className="block text-sm font-medium">
+                              Características
+                              <textarea id="features" className={inputClass} rows={5} value={project.features.join("\n")} onChange={(event) => change({ features: event.target.value === "" ? [] : event.target.value.split("\n") })} />
+                            </label>
+                            <p className="text-sm text-slate-500">Una por línea, en el orden en que se mostrarán (máximo 100). Solo amenidades, como “Ascensor” o “Pileta en terraza”: las medidas, los servicios y el estado tienen su propio campo.</p>
+                            {fieldError("features")}
+                          </CollapsibleSection>
+                        </>
+                      )}
+
+                      <CollapsibleSection title={tab === "hero" ? "Portada y logo" : "Portada, logo y galería"} defaultOpen={tab === "hero"} hasErrors={errorsFor(errors, "cover", "logo", "gallery").length > 0}>
+                        <div className="grid gap-5 md:grid-cols-2">
+                          {imageEditor("Portada", "cover", project.cover, (cover) => change({ cover, is_featured: !!cover && project.is_featured }))}
+                          <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                            {assetSelect("Logo", "logo.url", project.logo?.url ?? "", (url) => change({ logo: url ? { url, alt: project.logo?.alt ?? "" } : null }))}
+                            {project.logo && textField("Texto alternativo del logo", "logo.alt", project.logo.alt, (alt) => change({ logo: { ...project.logo!, alt } }), 300)}
                           </div>
-                        ))}
-                        <Button type="button" variant="outline" disabled={project.documents.length >= 30 || !assets.some((a) => a.mime_type === "application/pdf")} onClick={() => change({ documents: [...project.documents, { url: assets.find((a) => a.mime_type === "application/pdf")!.url, title: "" }] })}>
-                          Agregar PDF
-                        </Button>
-                        {fieldError("documents")}
-                      </section>
-                    </>
-                  )}
+                        </div>
+                        {tab === "projects" && (
+                          <div className="space-y-4">
+                            <h4 className="font-semibold">Galería</h4>
+                            {project.gallery.map((image, index) => (
+                              <div key={index} className="space-y-2">
+                                {imageEditor(`Imagen ${index + 1}`, `gallery.${index}`, image, (next) => change({ gallery: next ? project.gallery.map((item, i) => (i === index ? next : item)) : project.gallery.filter((_, i) => i !== index) }))}
+                                <div className="flex gap-2">
+                                  <Button type="button" variant="outline" disabled={index === 0} onClick={() => { const gallery = [...project.gallery]; [gallery[index - 1], gallery[index]] = [gallery[index], gallery[index - 1]]; change({ gallery }); }}>Subir imagen {index + 1}</Button>
+                                  <Button type="button" variant="outline" onClick={() => change({ gallery: project.gallery.filter((_, i) => i !== index) })}>Quitar imagen {index + 1}</Button>
+                                </div>
+                              </div>
+                            ))}
+                            <Button type="button" variant="outline" disabled={project.gallery.length >= 100 || !assets.some((a) => a.mime_type.startsWith("image/"))} onClick={() => change({ gallery: [...project.gallery, { url: assets.find((a) => a.mime_type.startsWith("image/"))!.url, alt: "", kind: "PHOTO" }] })}>
+                              Agregar imagen
+                            </Button>
+                            {fieldError("gallery")}
+                          </div>
+                        )}
+                      </CollapsibleSection>
+
+                      {tab === "projects" && (
+                        <CollapsibleSection title="Documentos públicos" hasErrors={errorsFor(errors, "documents").length > 0}>
+                          {project.documents.map((document, index) => (
+                            <div className="space-y-3 rounded-xl border border-slate-200 p-4" key={index}>
+                              {assetSelect(`PDF ${index + 1}`, `documents.${index}.url`, document.url, (url) => change({ documents: project.documents.map((item, i) => (i === index ? { ...item, url } : item)) }), true)}
+                              {textField("Título del documento", `documents.${index}.title`, document.title, (title) => change({ documents: project.documents.map((item, i) => (i === index ? { ...item, title } : item)) }), 160)}
+                              <div className="flex gap-2">
+                                <Button type="button" variant="outline" disabled={index === 0} onClick={() => { const documents = [...project.documents]; [documents[index - 1], documents[index]] = [documents[index], documents[index - 1]]; change({ documents }); }}>Subir documento {index + 1}</Button>
+                                <Button type="button" variant="outline" onClick={() => change({ documents: project.documents.filter((_, i) => i !== index) })}>Quitar documento {index + 1}</Button>
+                              </div>
+                            </div>
+                          ))}
+                          <Button type="button" variant="outline" disabled={project.documents.length >= 30 || !assets.some((a) => a.mime_type === "application/pdf")} onClick={() => change({ documents: [...project.documents, { url: assets.find((a) => a.mime_type === "application/pdf")!.url, title: "" }] })}>
+                            Agregar PDF
+                          </Button>
+                          {fieldError("documents")}
+                        </CollapsibleSection>
+                      )}
+                    </div>
+
+                    <aside className="lg:sticky lg:top-24 lg:self-start">
+                      <LandingCardPreview project={project} />
+                    </aside>
+                  </div>
                 </fieldset>
               )}
             </form>
@@ -873,15 +930,19 @@ export default function ProjectWebEditor({
                 <div>
                   <div className="flex items-center gap-2 mb-2">
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      {previewProject.status_label || "En comercialización"}
+                      {composeStatusLabel(previewProject.commercial_status, previewProject.status_detail) ?? previewProject.status_label ?? "Sin estado comercial"}
                     </span>
                     <span className="text-xs uppercase font-bold tracking-wider text-slate-400">
                       {previewProject.category === "HUASI" ? "Edificios Huasi" : previewProject.category === "COMMERCIAL" ? "Comercial" : "Loteos Residenciales"}
                     </span>
                   </div>
                   <h2 className="text-3xl font-extrabold text-[#00375c]">{previewProject.name}</h2>
-                  {previewProject.summary && (
-                    <p className="text-base text-slate-600 italic mt-1">“{previewProject.summary}”</p>
+                  {previewProject.slogan && (
+                    <p className="text-base text-slate-600 italic mt-1">{previewProject.slogan}</p>
+                  )}
+                  {previewProject.summary && <p className="text-sm text-slate-700 mt-2">{previewProject.summary}</p>}
+                  {(lotSizeLabel(previewProject.lot_size) ?? previewProject.key_fact) && (
+                    <p className="text-sm font-semibold text-[#00375c] mt-2">{lotSizeLabel(previewProject.lot_size) ?? previewProject.key_fact}</p>
                   )}
                 </div>
                 {previewProject.logo?.url && (
@@ -937,10 +998,24 @@ export default function ProjectWebEditor({
                     {previewProject.description || "Sin descripción cargada aún."}
                   </p>
 
+                  {previewProject.services && previewProject.services.length > 0 && (
+                    <div className="pt-4 border-t border-slate-100">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Servicios</h4>
+                      <ul className="flex flex-wrap gap-2">
+                        {previewProject.services.map((service) => (
+                          <li key={service} className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-slate-100 text-slate-800 border border-slate-200">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                            {landingServices[service]}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {previewProject.features && previewProject.features.length > 0 && (
                     <div className="pt-4 border-t border-slate-100">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                        Servicios y Equipamiento
+                        Características
                       </h4>
                       <div className="flex flex-wrap gap-2">
                         {previewProject.features.map((feat, idx) => (
@@ -975,9 +1050,9 @@ export default function ProjectWebEditor({
                         {previewProject.location?.address || "Consultar ubicación"}
                       </p>
                     </div>
-                    {previewProject.description?.includes("https://") && (
+                    {previewProject.maps_url && (
                       <a
-                        href={previewProject.description.match(/https:\/\/[^\s]+/)?.[0] || "#"}
+                        href={previewProject.maps_url}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="mt-3 inline-flex items-center justify-center gap-1.5 w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition"

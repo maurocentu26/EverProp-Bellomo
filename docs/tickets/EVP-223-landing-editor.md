@@ -1,42 +1,48 @@
 # EVP-223 — Editor del contrato landing v1.1
 
-Rama `ticket/EVP-223-landing-editor` · implementación inicial `02b2bf8` (2026-12-01), actualización 2026-12-09 · Codex para Álvaro.
-Fuente: https://eversys.atlassian.net/browse/EVP-223. Ticket verificado En curso y asignado a Álvaro en esta conversación; la relectura del 09/12 falló por transporte del conector. Usuario autorizó integrar editor, tests, commit, push y PR en el chat.
+Rama `ticket/EVP-223-landing-editor` · implementación inicial `02b2bf8` (2026-12-01, Álvaro con Codex), actualización 2026-12-09, rediseño del editor 2026-12-10 (Mauro con Claude Code).
+Fuente: https://eversys.atlassian.net/browse/EVP-223 (En curso, asignado a Álvaro). Contrato: adjunto `EVERPROP_CONTRATO_LANDING_v1.1.md` (§3.1, §3.3, §7, §8).
 
 ## 1. Qué pedía el ticket
 
-Editar campos de prioridad 1 del contrato landing v1.1 desde Proyectos web, con errores 422 junto a los campos, vista previa del estado y posibilidad de guardar, recargar y vaciar. Coordinar con el rediseño de ProjectWebEditor que Mauro conservaba en su computadora, según contrato del 01/12.
+Editar desde Proyectos web los campos de prioridad 1 del contrato landing v1.1 (eslogan, estado comercial, detalle, medidas de lote, servicios, dato clave, link de Maps y coordenadas), con los errores 422 junto a cada campo, vista previa del estado sin "Pre-venta", y la posibilidad de guardar, recargar y vaciar cada campo. Incluía coordinar con un rediseño de `ProjectWebEditor.tsx` que Mauro tenía sin commitear.
 
 ## 2. Qué se implementó
 
-- Tipos y vocabularios §3.1/§3.3 en `everprop-public/src/lib/project-landing.ts`.
-- `LandingV11Fields.tsx`: eslogan, seis estados comerciales, detalle, medidas, servicios, dato clave, Maps y coordenadas. Errores por campo y vista previa del estado compuesto.
-- Integración en el editor compartido `ProjectWebEditor.tsx`, manteniendo su catálogo, formulario y flujo de guardado. Revisión de publicación incluye estado, medidas y servicios de loteos.
-- `landingPayload` conserva los campos nuevos al guardar; el servidor EVP-222 valida y normaliza la respuesta.
-- Actualización con `origin/develop` a37fcb3, incluyendo el backend EVP-222 ya integrado mediante PR198. Solo se hizo merge hacia la rama del ticket; no hacia develop/main.
-- Nuevas pruebas de campos, serialización y limpieza; asociación accesible de errores de grupo e individuales para medidas/coordenadas.
+- **Base de Álvaro (02b2bf8, d22ffd1):** tipos y vocabularios §3.1/§3.3 en `project-landing.ts`, campos nuevos en el editor, errores accesibles y requisitos de publicación para loteos.
+- **Rediseño del editor (10/12).** El rediseño local de Mauro se perdió en un cambio de computadora; se rehízo a partir del contrato v1.1:
+  - Formulario ordenado según dónde aparece cada dato en la landing: Publicación, Identidad, Estado comercial, Datos del loteo, Dato clave, Ubicación y, plegados, Descripción y características, Portada/logo/galería y Documentos. Una sección plegada se abre sola si tiene un error 422.
+  - Requisitos de publicación en vivo arriba, con las mismas reglas que exige la API (§7). Si el proyecto ya está publicado, avisa que no se podrá guardar hasta completarlos.
+  - Estado comercial con los 6 botones, botón "Quitar estado", detalle opcional y el texto y grupo que mostrará la web. Se quitó el campo libre "Etiqueta de estado": `status_label` se compone a partir del estado.
+  - Medidas y servicios solo en loteos; dato clave en el resto. Si un campo oculto ya tiene valor, se muestra igual. "Marcar los básicos" agrega los 4 servicios básicos de §3.3 sin repetir.
+  - Coordenadas en un solo campo, pegadas tal como las copia Google Maps (`-24.25, -65.28`). Aviso local si el texto es inválido o si el link no es de los hosts de Maps que acepta la API (la API sigue siendo la autoridad).
+  - Tarjeta de vista previa al costado, actualizada mientras se edita. El modal "Previsualizar en Landing" muestra eslogan, estado compuesto, medidas o dato clave, servicios y el link de `maps_url`.
+  - Ayudas del contrato: descripción sin link de Maps; características solo con amenidades (§3.4).
+- Archivos: `src/components/admin/LandingV11Fields.tsx` (secciones y tarjeta), `src/components/admin/ProjectWebEditor.tsx`, `src/lib/project-landing.ts` (`composeStatusLabel`, `lotSizeLabel`, `parseCoordinates`, `isGoogleMapsUrl`, `statusGroups`, `basicServices`) y tests.
 
 ## 3. Por qué esta solución
 
-Se amplió el formulario existente mediante un componente de campos, reutilizando los endpoints, permisos y payload. No se cambió el esquema ni se agregaron dependencias. Modern Web Guidance orientó el vínculo entre errores visibles y controles mediante aria-invalid/aria-describedby.
-
-El rediseño local de Mauro NO se pudo localizar: el archivo compartido en origin/develop no cambió respecto de la base de EVP-223. Se compararon las copias locales del editor en Bellomo/Panel y los worktrees del proyecto; las variantes encontradas pertenecen a versiones históricas o a las implementaciones locales EVP-223/226/221. La memoria indexada del 03/12 también informa que no había rama compartida. Esto no prueba que el rediseño no exista en la computadora de Mauro. Se solicitó al usuario su rama, PR o carpeta. No se inventó un reemplazo ni se declara integrado.
+Se reorganizó el formulario existente sin cambiar endpoints, permisos, payload ni el flujo de guardado y subida: solo frontend, sin dependencias nuevas ni cambios de esquema. Agrupar por lugar en la landing hace que quien carga datos vea qué cambia en la web; la tarjeta en vivo y el checklist evitan descubrir los requisitos recién con un 422. La validación del link de Maps replica la de la API solo como aviso, para no tener dos fuentes de verdad.
 
 ## 4. Cómo se verificó
 
-Resultados actuales del 09/12, sobre la rama actualizada:
+10/12/2026, rama `ticket/EVP-223-landing-editor`, Windows con Node 24, API local Docker (`everprop-api`, `127.0.0.1:18080`) con la base local `bellomo_crm`:
 
-- `node --test tests/landing-v11-fields.test.mjs tests/web-projects-redesign.test.mjs tests/project-landing-upload.test.mjs`: 9 aprobadas. Incluye texto, coordenada cero, medidas, serialización/recarga del objeto, limpieza a null, vocabulario de seis estados, errores anidados y flujo de subida existente.
-- La nueva prueba de errores anidados falló antes de corregir las referencias accesibles y pasó después.
-- ESLint de componentes/lib/test modificados: aprobado.
-- `npm run build`: aprobado.
-- `npm run lint`: aprobado sin errores; warnings existentes detallados en el log de verificación.
-- `git diff --check`: aprobado.
-
-Evidencia histórica del 01/12 (no reemplaza verificación actual): TypeScript, lint focalizado y build aprobados; 6 pruebas Node aprobadas; copia temporal combinada con EVP-222/226 pasó 8 pruebas Node y backend75 pruebas de Inventario.
+- `node --test tests/landing-v11-fields.test.mjs tests/web-projects-redesign.test.mjs tests/project-landing-upload.test.mjs`: 11 aprobadas. Cubren el parseo de coordenadas, los hosts de Maps, los 6 estados sin "Pre-venta", poner y quitar estado, medidas y servicios (incluido "Marcar los básicos" sin duplicados y vaciado a `null`), errores 422 anidados (`services.1`, `lot_size.to_m2`, `coordinates.lat`) vinculados a su control, y la tarjeta de vista previa.
+- `npx tsc --noEmit`, ESLint de los archivos tocados, `npm run lint` (0 errores; los warnings son previos) y `npm run build`: aprobados.
+- Prueba en el navegador (panel en `localhost:3000`, cuenta local de prueba):
+  - Las Colinas 2 (publicado, sin estado): guardar devuelve 422 con el error junto a Estado comercial, Medidas y Servicios.
+  - FRACCION ARENALES (oculto, sin imágenes): se cargaron los 8 campos escribiendo en el formulario, se guardó, se recargó y el formulario mostró los mismos valores. La API devolvió exactamente lo cargado.
+  - Publicado temporalmente: `GET /api/v1/public/landing/projects` respondió `schema_version: "1.1"` con los 8 campos y `status_label` "En obra · Obras casi finalizadas".
+  - Con el proyecto publicado: link que no es de Maps, coordenadas incompletas y sin servicios mostraron el aviso local y luego el 422 de la API junto a cada campo.
+  - Vaciado: con el proyecto oculto, se borraron todos los campos y la API devolvió `null` o `[]`; el proyecto salió del snapshot.
+  - Modal de vista previa, pestaña Hero (solo Publicación, Identidad y Portada/logo) y formato tablet: revisados.
 
 ## 5. Pendientes y riesgos
 
-PR BORRADOR: falta incorporar el rediseño real de Mauro cuando se facilite su fuente. El PR no cumple aún ese requerimiento del usuario y no debe integrarse como entrega completa del editor nuevo.
-
-Falta prueba interactiva de guardar, recargar y vaciar contra API y misma base, con capturas de panel3001 y landing3000 o JSON. La serialización del objeto en tests no acredita persistencia real. No se ejecutaron estas pruebas ni se declara que la landing de la computadora de Mauro esté actualizada. No se tocaron datos reales, staging ni producción. No hay merge a develop/main ni despliegue manual.
+- **Landing (EVP-225):** la landing de `diseno-aprobado` todavía no lee v1.1, así que la verificación de §8 se hizo sobre el JSON del snapshot. Falta repetirla en la landing cuando EVP-225 esté listo; recién entonces aplica el puerto 3001 para el panel (la configuración local de Sanctum de esta máquina solo admite `localhost:3000`).
+- **Mensajes de la API en inglés:** algunas reglas de `ProjectLanding::validate` devuelven el texto por defecto de Laravel ("The commercial status field is required.", "The coordinates.lat field is required when…"). Es backend, fuera del alcance de este ticket.
+- **Datos locales:** en la base local, los proyectos con imágenes no se pueden guardar porque sus URLs de R2 no están registradas como assets (error previo, no de este cambio). La prueba de guardado se hizo con un proyecto sin imágenes. A FRACCION ARENALES se le restauró el contenido original salvo la URL `fraccion-arenales-prueba-evp-223`, que la API fija al publicar; quedó oculto.
+- No se probó el editor dentro del flujo de alta de proyectos (`ProjectIntakeForm`, paso Presentación), que usa las mismas secciones sin el bloque Publicación.
+- Datos reales: hay que cargar `commercial_status` en los proyectos publicados (EVP-224); hasta entonces, guardar cambios en ellos devuelve 422, y el panel lo avisa en el checklist.
+- No se tocaron staging ni producción. Sin merge a `develop`/`main` ni despliegue.
