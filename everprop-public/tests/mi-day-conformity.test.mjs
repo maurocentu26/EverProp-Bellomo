@@ -38,6 +38,7 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
     '@/lib/dashboard-context': { useDashboardMode: () => ({ globalSelectedAgentId: 'all' }) }, '@/hooks/use-lead-advisors': { useLeadAdvisors: () => ({ advisors: [] }) },
     '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', QuickActionsMenu: 'QuickActionsMenu', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
     '@/components/admin/LeadFollowUpEditor': { LeadFollowUpEditor: 'LeadFollowUpEditor' }, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
+    '@/lib/portfolio-api': { leadPortfolioBadge: () => null }, '@/components/admin/LeadPortfolioBadge': { LeadPortfolioBadge: () => null },
     '@/lib/advisor-day-guide': { leadInitials: name => name[0] }, '@/components/ui/button': {}, '@/lib/utils': { cn: (...parts) => parts.join(' ') }, '@/lib/inventory-labels': load('src/lib/inventory-labels.ts'),
   });
   if (capture) { capture.state = state; capture.render = () => { index = 0; return component.default(); }; }
