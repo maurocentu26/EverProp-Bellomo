@@ -27,7 +27,7 @@ final class ProjectLandingController extends InventoryController
         $user = $this->user($request);
         $this->authorizeAction($this->policy->viewAny($user));
         $projects = $this->access->scopeProjects(Project::query(), $user)->orderBy('name')->limit(1001)->get();
-        abort_if($projects->count() > 1000, 503, 'El catálogo supera el límite del contrato 1.0.');
+        abort_if($projects->count() > 1000, 503, 'El catálogo supera el límite del contrato 1.1.');
 
         $landingRows = DB::table('project_landing')
             ->where('tenant_id', $this->tenantContext->id())
@@ -54,7 +54,10 @@ final class ProjectLandingController extends InventoryController
                     'LAND_DEVELOPMENT' => 'LAND_DEVELOPMENT',
                     default => 'COMMERCIAL',
                 },
-                'status_label' => $content['status_label'] ?? null,
+                'status_label' => ProjectLanding::resolveStatusLabel($content),
+                'commercial_status' => $content['commercial_status'] ?? null,
+                'status_detail' => $content['status_detail'] ?? null,
+                'slogan' => $content['slogan'] ?? null,
                 'is_featured' => (bool) ($content['is_featured'] ?? false),
                 'featured_order' => (int) ($content['featured_order'] ?? 0),
                 'location' => $content['location'] ?? [
@@ -119,15 +122,18 @@ final class ProjectLandingController extends InventoryController
         })->where('l.tenant_id', $this->tenantContext->id())->where('l.is_visible', true)
             ->whereNull('p.deleted_at')->orderBy('l.sort_order')->orderBy('p.public_id')->limit(1001)
             ->get(['l.*', 'p.public_id']);
-        abort_if($rows->count() > 1000, 503, 'El catálogo supera el límite del contrato 1.0.');
+        abort_if($rows->count() > 1000, 503, 'El catálogo supera el límite del contrato 1.1.');
         $data = $rows->map(static function ($row): array {
-            return array_merge(json_decode($row->content, true, flags: JSON_THROW_ON_ERROR), [
+            $content = array_merge(ProjectLanding::NEW_FIELDS, json_decode($row->content, true, flags: JSON_THROW_ON_ERROR));
+            $content['status_label'] = ProjectLanding::resolveStatusLabel($content);
+
+            return array_merge($content, [
                 'public_id' => $row->public_id, 'slug' => $row->slug, 'sort_order' => (int) $row->sort_order,
                 'updated_at' => CarbonImmutable::parse($row->updated_at, 'UTC')->toISOString(),
             ]);
         });
 
-        return response()->json(['schema_version' => '1.0', 'data' => $data])->header('Cache-Control', 'no-store');
+        return response()->json(['schema_version' => '1.1', 'data' => $data])->header('Cache-Control', 'no-store');
     }
 
     public function assets(Request $request, string $project): JsonResponse

@@ -67,7 +67,7 @@ final class ProjectLandingTest extends TestCase
             'slug' => 'proyecto-prueba', 'is_visible' => true, 'is_featured' => false,
             'name' => 'Nombre editorial', 'summary' => 'Resumen público', 'description' => "Texto\nplano",
             'category' => 'HUASI', 'location' => ['city' => 'Jujuy', 'province' => 'Jujuy', 'address' => null],
-            'status_label' => null, 'sort_order' => 10, 'featured_order' => 0,
+            'status_label' => null, 'commercial_status' => 'ON_SALE', 'sort_order' => 10, 'featured_order' => 0,
             'cover' => null, 'logo' => null, 'gallery' => [], 'features' => [], 'documents' => [],
         ];
     }
@@ -77,7 +77,7 @@ final class ProjectLandingTest extends TestCase
         $tenant = $this->identity();
         $project = $this->project($tenant);
         $this->getJson($this->endpoint($project))->assertOk()->assertJsonPath('data.is_visible', false);
-        $this->getJson('/api/v1/public/landing/projects')->assertExactJson(['schema_version' => '1.0', 'data' => []]);
+        $this->getJson('/api/v1/public/landing/projects')->assertExactJson(['schema_version' => '1.1', 'data' => []]);
         $this->putJson($this->endpoint($project), $this->payload())->assertOk();
         $snapshot = $this->getJson('/api/v1/public/landing/projects')->assertOk()->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.name', 'Nombre editorial')->assertJsonPath('data.0.sort_order', 10);
@@ -108,6 +108,119 @@ final class ProjectLandingTest extends TestCase
         $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.slug', 'proyecto-prueba');
         $duplicate = $this->project($tenant);
         $this->putJson($this->endpoint($duplicate), $this->payload())->assertUnprocessable()->assertJsonValidationErrors('slug');
+    }
+
+    public function test_v11_fields_are_saved_edited_cleared_and_published_without_losing_v10_fields(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $payload = array_replace($this->payload(), [
+            'category' => 'LAND_DEVELOPMENT', 'commercial_status' => 'IN_WORKS',
+            'status_detail' => 'Obras casi finalizadas', 'slogan' => 'Tierra de Sueños',
+            'lot_size' => ['from_m2' => 200, 'to_m2' => 900],
+            'services' => ['ELECTRICITY', 'DRINKING_WATER', 'CURB'],
+            'key_fact' => 'Lotes con escritura', 'maps_url' => 'https://maps.app.goo.gl/example',
+            'coordinates' => ['lat' => -24.25, 'lng' => -65.28],
+        ]);
+        $this->putJson($this->endpoint($project), $payload)->assertOk()
+            ->assertJsonPath('data.status_label', 'En obra · Obras casi finalizadas');
+        $this->getJson('/api/v1/admin/web/projects')->assertOk()
+            ->assertJsonPath('data.0.commercial_status', 'IN_WORKS')
+            ->assertJsonPath('data.0.status_label', 'En obra · Obras casi finalizadas');
+        $this->getJson($this->endpoint($project))->assertJsonPath('data.slogan', 'Tierra de Sueños');
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('schema_version', '1.1')
+            ->assertJsonPath('data.0.status_label', 'En obra · Obras casi finalizadas')
+            ->assertJsonPath('data.0.lot_size.from_m2', 200)
+            ->assertJsonPath('data.0.services.2', 'CURB')
+            ->assertJsonPath('data.0.summary', 'Resumen público');
+
+        $cleared = array_replace($payload, ['status_detail' => null, 'slogan' => null, 'key_fact' => null,
+            'maps_url' => null, 'coordinates' => null]);
+        $this->putJson($this->endpoint($project), $cleared)->assertOk()
+            ->assertJsonPath('data.status_label', 'En obra')->assertJsonPath('data.slogan', null);
+    }
+
+    public function test_v11_publication_requires_status_lot_size_and_services_and_rejects_invalid_values(): void
+    {
+        $project = $this->project($this->identity());
+        $endpoint = $this->endpoint($project);
+        $base = array_replace($this->payload(), ['category' => 'LAND_DEVELOPMENT']);
+        $this->putJson($endpoint, array_replace($base, ['commercial_status' => null]))
+            ->assertUnprocessable()->assertJsonValidationErrors(['commercial_status', 'lot_size', 'services']);
+        $this->putJson($endpoint, array_replace($base, ['commercial_status' => 'IN_WORKS',
+            'lot_size' => ['from_m2' => 900, 'to_m2' => 200],
+            'services' => ['ELECTRICITY', 'ELECTRICITY', 'INVALID'],
+            'maps_url' => 'https://google.com.evil.test/maps',
+            'coordinates' => ['lat' => -24.25],
+        ]))->assertUnprocessable()->assertJsonValidationErrors([
+            'lot_size.to_m2', 'services', 'services.2', 'maps_url', 'coordinates',
+        ]);
+        $this->assertDatabaseMissing('project_landing', ['project_id' => $project->id]);
+        $this->putJson($endpoint, array_replace($base, ['commercial_status' => 'FUTURE']))->assertOk();
+    }
+
+    public function test_existing_v10_rows_remain_readable_with_v11_defaults(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $legacy = $this->payload();
+        unset($legacy['commercial_status']);
+        $legacy['status_label'] = 'Pre-venta · Obras casi finalizadas';
+        unset($legacy['slug'], $legacy['is_visible'], $legacy['sort_order']);
+        DB::table('project_landing')->insert([
+            'tenant_id' => $tenant->id, 'project_id' => $project->id,
+            'slug' => 'proyecto-prueba', 'is_visible' => true, 'sort_order' => 10,
+            'content' => json_encode($legacy, JSON_THROW_ON_ERROR), 'updated_at' => now(),
+        ]);
+
+        $this->getJson($this->endpoint($project))
+            ->assertJsonPath('data.commercial_status', null)
+            ->assertJsonPath('data.status_label', 'En obra · Obras casi finalizadas');
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.commercial_status', null)
+            ->assertJsonPath('data.0.status_label', 'En obra · Obras casi finalizadas')
+            ->assertJsonPath('data.0.services', []);
+    }
+
+    public function test_v11_maps_urls_drafts_utf8_status_limit_and_coordinate_bounds(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $endpoint = $this->endpoint($project);
+
+        // Draft LAND_DEVELOPMENT allows null commercial_status, null lot_size and empty services.
+        $draft = array_replace($this->payload(), [
+            'is_visible' => false, 'category' => 'LAND_DEVELOPMENT',
+            'commercial_status' => null, 'lot_size' => null, 'services' => [],
+        ]);
+        $this->putJson($endpoint, $draft)->assertOk()->assertJsonPath('data.commercial_status', null);
+
+        // Real desktop/country Google Maps URLs, single-bound lot_size (to_m2: null), and 100 UTF-8 chars with accents pass.
+        $accented90 = str_repeat('ó', 90);
+        foreach ([
+            'https://www.google.com/maps/place/Jujuy',
+            'https://www.google.com.ar/maps/@-24.25,-65.28,15z',
+            'https://maps.google.com/?q=-24.25,-65.28',
+        ] as $mapsUrl) {
+            $this->putJson($endpoint, array_replace($this->payload(), [
+                'category' => 'LAND_DEVELOPMENT', 'commercial_status' => 'IN_WORKS',
+                'status_detail' => $accented90, 'lot_size' => ['from_m2' => 300, 'to_m2' => null],
+                'services' => ['ELECTRICITY'], 'maps_url' => $mapsUrl,
+            ]))->assertOk()
+                ->assertJsonPath('data.maps_url', $mapsUrl)
+                ->assertJsonPath('data.lot_size.to_m2', null);
+        }
+
+        // Non-maps Google paths, non-HTTPS Maps links, >100 UTF-8 status_label, and out-of-range coordinates fail 422.
+        $this->putJson($endpoint, array_replace($this->payload(), [
+            'commercial_status' => 'IN_WORKS', 'status_detail' => str_repeat('ó', 91),
+            'maps_url' => 'https://www.google.com/search?q=maps',
+            'coordinates' => ['lat' => 91, 'lng' => -181],
+        ]))->assertUnprocessable()->assertJsonValidationErrors([
+            'status_detail', 'maps_url', 'coordinates.lat', 'coordinates.lng',
+        ]);
+        $this->putJson($endpoint, array_replace($this->payload(), [
+            'maps_url' => 'http://www.google.com/maps/place/Jujuy',
+        ]))->assertUnprocessable()->assertJsonValidationErrors(['maps_url']);
     }
 
     public function test_assets_must_belong_to_the_project_and_output_preserves_types(): void
@@ -181,7 +294,7 @@ final class ProjectLandingTest extends TestCase
         $tenant = Tenant::factory()->create();
         $project = $this->project($tenant);
         $this->withHeaders(['X-Everprop-Tenant' => $tenant->public_id])->getJson('/api/v1/public/landing/projects')
-            ->assertOk()->assertExactJson(['schema_version' => '1.0', 'data' => []]);
+            ->assertOk()->assertExactJson(['schema_version' => '1.1', 'data' => []]);
         $this->putJson($this->endpoint($project), $this->payload())->assertUnauthorized();
         $this->flushHeaders();
         $this->getJson('/api/v1/public/landing/projects')->assertNotFound();
@@ -201,11 +314,13 @@ final class ProjectLandingTest extends TestCase
         ]);
         $payload = $expected;
         unset($payload['public_id'], $payload['updated_at']);
+        $payload['commercial_status'] = 'ON_SALE';
         $payload['is_visible'] = true;
         $this->putJson($this->endpoint($project), $payload)->assertOk();
         $actual = $this->getJson('/api/v1/public/landing/projects')->assertOk()->json('data.0');
         $this->assertNotNull($actual['updated_at']);
         unset($actual['updated_at'], $expected['updated_at']);
+        $expected = array_merge(ProjectLanding::NEW_FIELDS, $expected, ['commercial_status' => 'ON_SALE', 'status_label' => 'En venta']);
         $this->assertEquals($expected, $actual);
     }
 
