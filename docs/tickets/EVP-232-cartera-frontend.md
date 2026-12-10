@@ -1,6 +1,6 @@
 # EVP-232 — Cartera de clientes: sección "Cartera", acciones en la ficha, indicador y ajustes de la regla (frontend)
 
-Rama `ticket/EVP-232-cartera-frontend` (desde `develop` en `b1d997a`) · sin commits todavía · fecha 2026-12-10 · autor: Claude (Opus 5.5), a pedido de Mauro Centurión
+Rama `ticket/EVP-232-cartera-frontend` (desde `develop` en `b1d997a`) · commits `17af0cc` (código, tests e informe) y el de esta cabecera · sin push ni PR · fecha 2026-12-10 · autor: Claude (Opus 5.5), a pedido de Mauro Centurión
 
 ## 1. Qué pedía el ticket
 
@@ -198,4 +198,4 @@ Entorno: Windows, worktree `EverProp-Bellomo-EVP-232`, `next dev` en modo mock (
 - **Decisión abierta de producto:** EVP-208 usa "cartera activa" con otro significado en Estadísticas. Conviene unificar el término.
 - **Detalle menor:** al cerrar el registro de seguimiento abierto desde "Renovar", la URL conserva `?renovar=1`. Si se recarga la página, el registro se vuelve a abrir.
 - **Integración:** `origin/develop` avanzó desde la base de la rama (`b1d997a`). Antes del PR conviene traer `develop` y repetir tests y build.
-- **Falta autorización:** commit, push y PR a `develop` necesitan autorización expresa del usuario. No incluye despliegue. Para pasar a producción hace falta un PR aparte a `main` y verificar antes los accesos de producción: forwards SQL pendientes (`schema_versions`), dominios, CORS/R2, hosts/Sanctum/cookies y proveedores. Este cambio no agrega forwards ni variables; los del back de EVP-157 sí.
+- **Falta autorización:** los commits se hicieron con autorización del usuario (2026-12-10). El push y el PR a `develop` necesitan otra autorización expresa. No incluye despliegue. Para pasar a producción hace falta un PR aparte a `main` y verificar antes los accesos de producción: forwards SQL pendientes (`schema_versions`), dominios, CORS/R2, hosts/Sanctum/cookies y proveedores. Este cambio no agrega forwards ni variables; los del back de EVP-157 sí.
