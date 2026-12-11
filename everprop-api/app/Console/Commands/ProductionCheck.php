@@ -138,6 +138,8 @@ final class ProductionCheck extends Command
                     && DB::table('schema_versions')->where('version', '2026-12-09.001')->exists();
                 // EVP-214 (forward 2026-11-26.003) is data-only: its schema_versions row is the only trace that it ran.
                 $checks['Schema: Loteo San Pablo unified'] = DB::table('schema_versions')->where('version', '2026-11-26.003')->exists();
+                // EVP-234 changes a procedure: its version row proves the new routing definition was applied.
+                $checks['Schema: discarded lead round robin'] = DB::table('schema_versions')->where('version', '2026-12-09.002')->exists();
             } catch (Throwable) {
                 $checks['Database and Redis connections'] = false;
             }

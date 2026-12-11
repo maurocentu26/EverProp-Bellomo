@@ -8,6 +8,20 @@ use Tests\TestCase;
 
 final class ProductionEnvironmentTest extends TestCase
 {
+    public function test_discarded_lead_routing_forward_is_required_for_connections_check(): void
+    {
+        $this->artisan('everprop:production-check --connections')
+            ->expectsOutputToContain('OK Schema: discarded lead round robin');
+        DB::beginTransaction();
+        try {
+            DB::table('schema_versions')->where('version', '2026-12-09.002')->delete();
+            $this->artisan('everprop:production-check --connections')
+                ->expectsOutputToContain('FAIL Schema: discarded lead round robin')->assertFailed();
+        } finally {
+            DB::rollBack();
+        }
+    }
+
     public function test_portfolio_alert_receipts_forward_is_required_for_connections_check(): void
     {
         $this->artisan('everprop:production-check --connections')
