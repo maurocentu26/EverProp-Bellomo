@@ -1,6 +1,6 @@
 # EVP-241 — Release parcial a main: Cartera de clientes (EVP-157 + EVP-232), sin avisos
 
-Rama `release/evp-241-cartera-clientes` (desde `main` en `2eac857`) · commits: pendientes · fecha 2026-12-11 · Claude Code (Opus 5.5) para Mauro Centurión
+Rama `release/evp-241-cartera-clientes` (desde `main` en `2eac857`) · commits `4b3163d`… · fecha 2026-12-11 · Claude Code (Opus 5.5) para Mauro Centurión
 
 ## 1. Qué pedía el ticket
 Llevar a producción la Cartera de clientes que ya está en `develop`: la sección "Cartera", las acciones en la ficha del lead (agregar, renovar, transferir y quitar), el indicador en tarjetas y tablas, y la configuración de la regla por cliente. Es un port, sin funciones nuevas.
@@ -51,9 +51,43 @@ Entorno: worktree local, Windows, Node 24.21.0.
   - Los tests corrieron en un contenedor descartable con el código de esta rama, con dependencias instaladas desde su `composer.lock`.
 - No se probó en staging ni en navegador (criterio 6 del ticket).
 
+## Forwards de base de datos para producción
+
+Producción necesita **un solo forward nuevo**: `everprop-api/database/schema/forward/2026-12-09.001_lead_portfolios.sql`.
+
+- Todo lo anterior de `main` (hasta `2026-11-14.001`) ya debería estar aplicado: el `ProductionCheck` de `main` lo exige al arrancar. El paso 2 lo confirma.
+- El forward solo agrega: crea la tabla `lead_portfolios` y registra `schema_versions` `2026-12-09.001`. La versión que está hoy en producción sigue funcionando con la tabla creada.
+- Es idempotente (`CREATE TABLE IF NOT EXISTS` e `INSERT IGNORE`), así que repetirlo no rompe nada.
+- **Orden obligatorio: forward → API → frontend.** La API nueva no arranca sin el forward: `production-check --connections` falla con `FAIL Schema: lead portfolios`. El frontend nuevo llama a endpoints que solo existen en la API nueva.
+
+Procedimiento (de `everprop-api/docs/production-release.md` y `railway-backend.md`), con autorización expresa para cada paso sobre producción:
+
+1. **Respaldo.** Railway Hobby no permite crear respaldos manuales, así que hay que hacer un `mysqldump` de la base de producción desde la consola de MySQL y guardarlo fuera del contenedor.
+2. **Inspección**, con la conexión de migraciones, sin modificar nada:
+   ```sql
+   SELECT version, description FROM schema_versions ORDER BY version;
+   -- Se espera la última en 2026-11-14.001 y sin 2026-12-09.001.
+   SELECT COUNT(*) FROM information_schema.tables
+    WHERE table_schema = DATABASE() AND table_name = 'lead_portfolios';
+   -- Se espera 0. Si da 1, el forward ya se aplicó: comparar la tabla con el script antes de seguir.
+   SHOW GRANTS FOR CURRENT_USER();
+   -- La conexión de migraciones necesita CREATE, INDEX, REFERENCES e INSERT sobre schema_versions.
+   ```
+   Si falta alguna versión anterior a `2026-11-14.001`, frenar: producción no está en el estado que esta release supone.
+3. **Aplicar el forward** con la conexión de migraciones, nunca con el usuario de ejecución:
+   `mysql … <base de producción> < everprop-api/database/schema/forward/2026-12-09.001_lead_portfolios.sql`
+4. **Permisos del usuario de ejecución.** Si sus permisos son por base (`<base>.*`), la tabla nueva ya queda cubierta. Si son por tabla, otorgar `SELECT, INSERT, UPDATE, DELETE` sobre `lead_portfolios`. Se revisa con `SHOW GRANTS FOR '<usuario de ejecución>'`.
+5. **Verificar el esquema** antes del deploy: `SELECT * FROM schema_versions WHERE version = '2026-12-09.001';` debe devolver una fila.
+6. **Desplegar la API** (incluye el worker, que corre el mismo `production-check`). En la consola de la API correr `php artisan everprop:schema:verify` y `php artisan everprop:production-check --connections`. Se espera `OK Schema: lead portfolios` y el contrato con 56 tablas, 51 con tenant y 121 FKs.
+7. **Desplegar el frontend** y probar el flujo desde el navegador con cada rol.
+
+Si hubiera que volver atrás: alcanza con volver a la imagen anterior de la API y del frontend. La tabla nueva puede quedar en la base, porque la versión anterior no la usa. No hace falta un `DROP`, y hacerlo borraría los datos de cartera cargados.
+
+Ensayo local del forward: se aplicó en orden sobre `bellomo_crm_test` junto con los 19 forwards anteriores de `main`, y pasaron `schema:verify --env=testing` y los 222 tests (ver sección 4). No se ensayó sobre una copia de los datos de producción.
+
 ## 5. Pendientes y riesgos
 - Recorrido en staging desde el navegador, con cada rol (criterio 6). Staging despliega desde `develop`, así que esta rama necesita un entorno de prueba de `main` o una verificación acordada.
-- Deploy: aplicar el forward `2026-12-09.001` en producción con autorización expresa, y verificar con `everprop:schema:verify` y `everprop:production-check --connections`. Antes, revisar los accesos de producción: `schema_versions`, dominios, CORS/R2, hosts, Sanctum, cookies, base de datos y storage.
+- Deploy: seguir la sección "Forwards de base de datos para producción" (forward `2026-12-09.001` antes de la API, con autorización expresa) y verificar con `everprop:schema:verify` y `everprop:production-check --connections`. Antes, revisar los accesos de producción: `schema_versions`, dominios, CORS/R2, hosts, Sanctum, cookies, base de datos y storage.
 - `main` tiene commits que no están en `develop` (EVP-159, EVP-231, EVP-238). Conviene mergear `main` en `develop` para no pisar las estadísticas nuevas en la próxima release.
 - Segunda release: EVP-233 (avisos), junto con EVP-50 o adaptado a las notificaciones de `main`.
 - El script `test:portfolio` no está en el workflow `web.yml` de CI.
