@@ -23,7 +23,7 @@ test('Mi Día orders new, overdue, today and current (EVP-166); traffic counts s
 const jsx = (type, props) => ({ type, props });
 const text = node => node == null ? '' : typeof node !== 'object' ? String(node) : Array.isArray(node) ? node.map(text).join(' ') : typeof node.type === 'function' ? text(node.type(node.props)) : text(node.props?.children);
 const nodes = node => node == null || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(nodes) : typeof node.type === 'function' ? [node, ...nodes(node.type(node.props))] : [node, ...nodes(node.props?.children)];
-function renderCockpit({ rows = leads, contacts = records, properties = [], projects = [], selected = {}, portfolio = [], followUpTarget = null, portfolioLoad = async () => [], api = {}, capture = null } = {}) {
+function renderCockpit({ rows = leads, contacts = records, properties = [], projects = [], selected = {}, portfolio = [], followUpTarget = null, portfolioLoad = async () => [], api = {}, capture = null, role = 'ADVISOR' } = {}) {
   let index = 0;
   const state = [rows, contacts, properties, projects, { data: [{ lead: rows[0], scheduledAt: now.toISOString() }], meta: { total: 1 } }, portfolio, false, '', now, true, 'u', '', 'all', selected, followUpTarget, null, false, rows.length];
   const component = load('src/components/admin/advisor/AdvisorCockpit.tsx', {
@@ -34,7 +34,7 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
     '@/data/admin-sample': {}, '@/lib/admin-storage': {}, '@/lib/installment-notifications': { getTodayDateString: () => '2026-10-25' }, '@/lib/notifications': {}, '@/lib/lead-whatsapp-message': whatsapp,
     '@/lib/commercial-queue': { commercialDay: () => '2026-10-25', commercialQueueGroups: () => commercialQueueGroups(rows, contacts, now) },
     '@/lib/portfolio-alerts': { loadExpiringPortfolio: portfolioLoad }, '@/lib/lead-follow-up': followUp, '@/lib/data-mode': { isMockDataMode: false }, '@/lib/everprop-api': api,
-    '@/hooks/use-current-session': { useCurrentSession: () => ({ user: { id: 'u', name: 'Nombre Completo', role: 'ADVISOR' } }) },
+    '@/hooks/use-current-session': { useCurrentSession: () => ({ user: { id: 'u', name: 'Nombre Completo', role } }) },
     '@/lib/dashboard-context': { useDashboardMode: () => ({ globalSelectedAgentId: 'all' }) }, '@/hooks/use-lead-advisors': { useLeadAdvisors: () => ({ advisors: [] }) },
     '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', QuickActionsMenu: 'QuickActionsMenu', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
     '@/components/admin/LeadFollowUpEditor': { LeadFollowUpEditor: 'LeadFollowUpEditor' }, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
@@ -178,4 +178,68 @@ test('EVP-233 a successful follow-up refreshes the portfolio light from the serv
   assert.deepEqual(capture.state[5], []);
   const card = nodes(nodes(capture.render()).find(node => node.props?.id === 'day-focus-track')).filter(node => node.type === 'section').at(-1);
   assert.match(text(card), /No tenés cartera por vencer/);
+});
+
+test('EVP-219 QuickActionsSheet shows Ver estadísticas for Admin and Balance del mes for Advisor', () => {
+  const { QuickActionsSheet } = load('src/components/admin/QuickActionsSheet.tsx', {
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: ({ children }) => children },
+    react: { useState: initial => [initial, () => {}] },
+    'next/link': { default: 'Link' }, 'lucide-react': new Proxy({}, { get: () => 'Icon' }),
+    '@/components/ui/sheet': { Sheet: 'Sheet', SheetContent: 'SheetContent', SheetDescription: 'SheetDescription', SheetTitle: 'SheetTitle', SheetTrigger: 'SheetTrigger' },
+    '@/components/ui/dropdown-menu': { DropdownMenu: 'DropdownMenu', DropdownMenuContent: 'DropdownMenuContent', DropdownMenuItem: 'DropdownMenuItem', DropdownMenuSeparator: 'DropdownMenuSeparator', DropdownMenuTrigger: 'DropdownMenuTrigger' },
+  });
+  const adminTree = QuickActionsSheet({ trigger: { type: 'button', props: {} }, onBalance: () => {}, showStats: true });
+  assert.ok(nodes(adminTree).some(node => node.type === 'Link' && node.props?.href === '/admin/estadisticas' && text(node).includes('Ver estadísticas')));
+  assert.equal(text(adminTree).includes('Balance del mes'), false);
+  const advisorTree = QuickActionsSheet({ trigger: { type: 'button', props: {} }, onBalance: () => {} });
+  assert.ok(text(advisorTree).includes('Balance del mes'));
+  assert.equal(nodes(advisorTree).some(node => node.props?.href === '/admin/estadisticas'), false);
+});
+
+test('EVP-219 AdminNavbar renders bottom dock for Admin with Activos and hides heading + in Mi Día', () => {
+  const renderNavbar = session => {
+    const state = [false, false, [], 'ready', new Set(), false];
+    let index = 0;
+    const { AdminNavbar } = load('src/components/admin/AdminNavbar.tsx', {
+      'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: ({ children }) => children },
+      react: { useEffect: () => {}, useRef: current => ({ current }), useState: initial => { const slot = index++; return [state[slot] ?? initial, () => {}]; } },
+      'next/link': { default: 'Link' }, 'next/navigation': { usePathname: () => '/admin', useRouter: () => ({ push() {} }) },
+      'framer-motion': { motion: { span: 'span' }, useAnimation: () => ({ start() {} }) },
+      'lucide-react': new Proxy({}, { get: () => 'Icon' }), sonner: { toast: { success() {}, error() {} } },
+      '@/lib/topbar-scroll': { nextTopbarState: s => s }, '@/lib/notification-tray': { isForMe: () => false },
+      '@/components/ui/button': { Button: 'Button' }, '@/components/admin/AdminAccountMenu': { AdminAccountMenu: 'AdminAccountMenu' },
+      '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
+      '@/components/admin/AdminFullscreenMenu': { AdminFullscreenMenu: 'AdminFullscreenMenu' },
+      '@/components/admin/NotificationTray': { NotificationTray: 'NotificationTray' },
+      '@/components/admin/navbar/GlobalSearch': { GlobalSearch: 'GlobalSearch' },
+      '@/hooks/use-current-session': { useCurrentSession: () => session },
+      '@/hooks/use-mobile': { MOBILE_QUERY: '(max-width: 767px)', useIsMobile: () => true },
+      '@/lib/notifications': { fetchNotifications: async () => [], isNotificationForUser: () => false, showDesktopNotification: () => {} },
+      '@/lib/everprop-api': {}, '@/lib/data-mode': { isMockDataMode: true }, '@/lib/utils': { cn: (...p) => p.filter(Boolean).join(' ') },
+      '@/components/ui/sidebar': { useSidebar: () => ({ state: 'expanded', toggleSidebar() {} }) },
+      '@/components/theme/ThemeToggle': { ThemeToggle: 'ThemeToggle' }, '@/components/theme/PanelTextSize': { PanelTextSizeControl: 'PanelTextSizeControl' },
+      '@/components/admin/NotificationPermissionPrompt': { NotificationPermissionPrompt: 'NotificationPermissionPrompt' },
+      '@/lib/notification-audio': { playCorporateNotificationChime: () => {} },
+    });
+    return AdminNavbar({});
+  };
+  const adminDock = nodes(renderNavbar({ user: { id: 'a1', name: 'Marcos', role: 'ADMIN' }, isAdmin: true, isAdvisor: false, isEngineer: false }))
+    .find(node => node.type === 'nav' && node.props?.className === 'advisor-dock');
+  assert.ok(adminDock, 'Admin recibe barra inferior');
+  assert.deepEqual(nodes(adminDock).filter(node => node.type === 'Link').map(node => node.props.href), ['/admin', '/admin/leads', '/admin/properties', '/admin/agenda']);
+  assert.equal(nodes(adminDock).find(node => node.type === 'QuickActionsSheet')?.props.showStats, true);
+  assert.equal(nodes(adminDock).some(node => node.props?.href === '/admin/conversaciones'), false);
+
+  const advisorDock = nodes(renderNavbar({ user: { id: 'u1', name: 'Lucas', role: 'ADVISOR' }, isAdmin: false, isAdvisor: true, isEngineer: false }))
+    .find(node => node.type === 'nav' && node.props?.className === 'advisor-dock');
+  assert.deepEqual(nodes(advisorDock).filter(node => node.type === 'Link').map(node => node.props.href), ['/admin', '/admin/leads', '/admin/conversaciones', '/admin/agenda']);
+  assert.equal(nodes(advisorDock).find(node => node.type === 'QuickActionsSheet')?.props.showStats, false);
+
+  const engineerDock = nodes(renderNavbar({ user: { id: 'e1', name: 'Ing', role: 'ENGINEER' }, isAdmin: false, isAdvisor: false, isEngineer: true }))
+    .find(node => node.type === 'nav' && node.props?.className === 'advisor-dock');
+  assert.equal(engineerDock, undefined, 'Ingeniería queda fuera de alcance');
+
+  const adminCockpit = renderCockpit({ role: 'ADMIN' });
+  const heading = nodes(adminCockpit).find(node => node.type === 'header' && node.props?.className === 'day-heading');
+  assert.equal(nodes(heading).some(node => node.type === 'QuickActionsSheet'), false, 'El + del encabezado desaparece para Admin');
 });

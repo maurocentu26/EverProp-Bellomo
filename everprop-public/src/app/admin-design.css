@@ -1627,7 +1627,7 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
 .quick-actions-list a small { display: block; font-size: 13px; color: var(--muted-foreground); }
 .quick-actions-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--muted); color: var(--foreground); }
 .quick-actions-icon svg { width: 20px; height: 20px; }
-.quick-actions-secondary { display: flex; align-items: center; gap: 14px; min-height: 52px; margin-top: 6px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 15px; font-weight: 600; text-align: left; }
+.quick-actions-list .quick-actions-secondary { display: flex; align-items: center; gap: 14px; min-height: 52px; margin-top: 6px; padding: 0 12px; border-radius: 0; border-top: 1px solid var(--border); font-size: 15px; font-weight: 600; text-align: left; }
 .quick-actions-secondary svg { width: 20px; height: 20px; color: var(--muted-foreground); }
 .account-menu-segment { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: var(--muted); }
 .account-menu-segment button { min-height: 40px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--muted-foreground); }

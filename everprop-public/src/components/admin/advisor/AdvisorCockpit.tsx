@@ -486,8 +486,8 @@ export default function AdvisorCockpit() {
         <div className="day-heading-actions">
           {user?.role === "ADMIN" && <label>Asesor <select value={globalSelectedAgentId} onChange={e => setGlobalSelectedAgentId(e.target.value)}><option value="all">Todo el equipo</option>{advisors.map(advisor => <option key={advisor.id} value={advisor.id}>{advisor.name}</option>)}</select></label>}
           <span className="day-desktop-only"><QuickActionsMenu showStats={user?.role === "ADMIN"} /></span>
-          {/* Advisors reach these from the dock "+"; other roles have no dock, so the same menu sits here on phones. */}
-          {user?.role !== "ADVISOR" && <QuickActionsSheet onBalance={() => setShowMonthBalance(true)} trigger={<button type="button" className="day-quick-trigger" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />}
+          {/* Advisors and admins reach these from the dock "+"; other roles have no dock, so the same menu sits here on phones. */}
+          {user?.role !== "ADVISOR" && user?.role !== "ADMIN" && <QuickActionsSheet onBalance={() => setShowMonthBalance(true)} trigger={<button type="button" className="day-quick-trigger" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />}
         </div>
       </header>
       {loadError && <p role="alert" className="day-alert">{loadError}</p>}

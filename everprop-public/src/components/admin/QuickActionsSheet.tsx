@@ -16,7 +16,7 @@ const ACTIONS = [
 ] as const;
 
 /** Mobile "+" menu: the creation shortcuts that used to crowd the Mi Día heading. */
-export function QuickActionsSheet({ trigger, onBalance }: { trigger: ReactElement; onBalance: () => void }) {
+export function QuickActionsSheet({ trigger, onBalance, showStats = false }: { trigger: ReactElement; onBalance: () => void; showStats?: boolean }) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   return (
@@ -32,9 +32,15 @@ export function QuickActionsSheet({ trigger, onBalance }: { trigger: ReactElemen
               <span><strong>{label}</strong><small>{hint}</small></span>
             </Link>
           ))}
-          <button type="button" className="quick-actions-secondary" onClick={() => { close(); onBalance(); }}>
-            <BarChart3 aria-hidden />Balance del mes
-          </button>
+          {showStats ? (
+            <Link href="/admin/estadisticas" className="quick-actions-secondary" onClick={close}>
+              <BarChart3 aria-hidden />Ver estadísticas
+            </Link>
+          ) : (
+            <button type="button" className="quick-actions-secondary" onClick={() => { close(); onBalance(); }}>
+              <BarChart3 aria-hidden />Balance del mes
+            </button>
+          )}
         </nav>
       </SheetContent>
     </Sheet>
