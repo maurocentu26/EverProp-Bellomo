@@ -9,6 +9,8 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { MOCK_USERS, getAdvisor } from "@/data/auth-sample";
 import type { LeadFollowUp } from "@/data/admin-sample";
 import { LeadFollowUpStatus } from "@/components/admin/LeadFollowUpStatus";
+import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
+import type { PortfolioBadge } from "@/lib/portfolio-api";
 
 type PropertyLite = {
   title?: string;
@@ -32,6 +34,7 @@ type Props = {
   draggable?: boolean;
   onDragStart?: (e: React.DragEvent, id: string) => void;
   className?: string;
+  portfolio?: PortfolioBadge | null;
 };
 
 function getInitials(name = "") {
@@ -57,7 +60,7 @@ function formatPrice(value?: number, currency?: string) {
   }
 }
 
-export default function CardLead({ id, name, phone, email, origin, properties = [], agentId, followUpUpdatedAt, followUps = [], companyId, draggable, onDragStart, className }: Props): React.JSX.Element {
+export default function CardLead({ id, name, phone, email, origin, properties = [], agentId, followUpUpdatedAt, followUps = [], companyId, draggable, onDragStart, className, portfolio }: Props): React.JSX.Element {
   const [showPhone, setShowPhone] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
 
@@ -109,6 +112,7 @@ export default function CardLead({ id, name, phone, email, origin, properties = 
                   </div>
                 )}
               </div>
+              <LeadPortfolioBadge badge={portfolio ?? null} />
             </div>
 
             {/* Activo(es) de interés */}
