@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { motion, useAnimation } from "framer-motion";
-import { Bell, CalendarDays, Home, Menu, MessagesSquare, Users, Plus } from "lucide-react";
+import { Bell, Building2, CalendarDays, Home, Menu, MessagesSquare, Users, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { nextTopbarState } from "@/lib/topbar-scroll";
 import { isForMe } from "@/lib/notification-tray";
@@ -356,11 +356,13 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
 
       </header>
 
-      {isAdvisor && <nav className="advisor-dock" aria-label="Navegación principal">
+      {(isAdvisor || isAdmin) && <nav className="advisor-dock" aria-label="Navegación principal">
         <Link href="/admin" aria-current={pathname === "/admin" ? "page" : undefined}><Home aria-hidden />Mi Día</Link>
         <Link href="/admin/leads" aria-current={pathname.startsWith("/admin/leads") ? "page" : undefined}><Users aria-hidden />Leads</Link>
-        <QuickActionsSheet onBalance={openMonthBalance} trigger={<button type="button" className="advisor-dock-plus" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />
-        <Link href="/admin/conversaciones" aria-current={pathname.startsWith("/admin/conversaciones") ? "page" : undefined}><MessagesSquare aria-hidden />Mensajes</Link>
+        <QuickActionsSheet showStats={isAdmin} onBalance={openMonthBalance} trigger={<button type="button" className="advisor-dock-plus" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />
+        {isAdvisor
+          ? <Link href="/admin/conversaciones" aria-current={pathname.startsWith("/admin/conversaciones") ? "page" : undefined}><MessagesSquare aria-hidden />Mensajes</Link>
+          : <Link href="/admin/properties" aria-current={pathname.startsWith("/admin/properties") ? "page" : undefined}><Building2 aria-hidden />Activos</Link>}
         <Link href="/admin/agenda" aria-current={pathname.startsWith("/admin/agenda") ? "page" : undefined}><CalendarDays aria-hidden />Agenda</Link>
       </nav>}
       {isMobile && <AdminFullscreenMenu open={isMenuOpen} onOpenChange={setIsMenuOpen} />}

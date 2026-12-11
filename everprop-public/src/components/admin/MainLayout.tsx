@@ -129,7 +129,7 @@ export default function MainLayout({ children }: Props) {
 
     return (
         <PanelTextSizeProvider key={currentUser.id} userId={currentUser.id}>
-        <div className={`admin-workspace min-h-screen overflow-x-hidden bg-background text-foreground ${conversationsWorkspace ? "conversations-workspace" : ""} ${currentUser.role === "ADVISOR" ? "advisor-mobile-shell" : ""}`}>
+        <div className={`admin-workspace min-h-screen overflow-x-hidden bg-background text-foreground ${conversationsWorkspace ? "conversations-workspace" : ""} ${currentUser.role === "ADVISOR" || currentUser.role === "ADMIN" ? "advisor-mobile-shell" : ""}`}>
             <SidebarProvider defaultOpen>
                 <div className="flex h-dvh w-full overflow-hidden">
                     {!conversationsWorkspace && <AppSidebar />}
