@@ -64,6 +64,7 @@ import { cleanProfile, mapApiProfile, profileHasData, validateProfile, type Lead
 import { LeadExtendedProfileSection } from "@/components/admin/LeadExtendedProfileSection";
 import { createNotification } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
+import { portfolioBadgeText } from "@/lib/portfolio-api";
 
 export type AssetCategory = LeadInterestCategory;
 
@@ -639,7 +640,9 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
         });
         nextLead.id = created.id;
         if (created.duplicate) {
-          toast.info("Este contacto ya tiene un lead abierto", { description: `Te llevamos a la ficha de ${created.name}. No se creó otro lead.` });
+          // EVP-232: say whose portfolio protects this client before opening the existing lead.
+          const portfolio = created.portfolio ? `${portfolioBadgeText(created.portfolio)}. ` : "";
+          toast.info("Este contacto ya tiene un lead abierto", { description: `${portfolio}Te llevamos a la ficha de ${created.name}. No se creó otro lead.` });
           if (draftStorageKey && typeof sessionStorage !== "undefined") {
             try { sessionStorage.removeItem(draftStorageKey); } catch { /* ignore */ }
           }

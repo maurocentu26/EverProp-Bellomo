@@ -81,6 +81,8 @@ final class ProductionCheck extends Command
                     && Schema::hasTable('project_intake_units');
                 // EVP-124 (forward 2026-11-14.001) is data-only: its schema_versions row is the only trace that it ran.
                 $checks['Schema: deleted leads closed'] = DB::table('schema_versions')->where('version', '2026-11-14.001')->exists();
+                $checks['Schema: lead portfolios'] = Schema::hasColumns('lead_portfolios', ['owner_user_id', 'cycle', 'expires_at', 'removed_at', 'expired_logged_at'])
+                    && DB::table('schema_versions')->where('version', '2026-12-09.001')->exists();
             } catch (Throwable) {
                 $checks['Database and Redis connections'] = false;
             }

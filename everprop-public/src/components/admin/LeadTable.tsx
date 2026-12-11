@@ -16,6 +16,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { LeadFollowUpStatus } from "@/components/admin/LeadFollowUpStatus";
+import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
+import { leadPortfolioBadge } from "@/lib/portfolio-api";
 
 export const STAGE_OPTIONS: { id: Lead["stage"]; label: string; class: string }[] = [
   { id: "new", label: "Nuevo", class: "bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700" },
@@ -152,6 +154,7 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
                     <span className="size-1.5 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0" />
                     <span className="truncate">{lead.origin}</span>
                   </p>
+                  <LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" />
                 </div>
                 <div className="relative inline-flex items-center shrink-0">
                   {updatingStageLeadId === lead.id && (
@@ -253,6 +256,7 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
                           {lead.name}
                         </Link>
                         <span className="text-xs text-slate-500 dark:text-slate-400 truncate">{lead.email || lead.phone || "Sin contacto"}</span>
+                        <LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" />
                       </div>
                     </div>
                   </td>

@@ -20,6 +20,8 @@ final class LeadAssignments
         $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v');
         $reason = $toUserId === null ? 'UNASSIGNED' : ($fromUserId === null ? 'MANUAL' : 'REASSIGNMENT');
 
+        app(LeadPortfolio::class)->transfer($tenantId, $leadId, $toUserId, $actorUserId);
+
         DB::table('lead_assignments')->where('tenant_id', $tenantId)->where('lead_id', $leadId)->whereNull('ended_at')
             ->update(['ended_at' => $now]);
         DB::table('lead_assignments')->insert([

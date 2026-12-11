@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Support\Facades\DB;
 use Minishlink\WebPush\VAPID;
 use Tests\TestCase;
 
@@ -29,7 +30,16 @@ final class ProductionEnvironmentTest extends TestCase
         $this->artisan('everprop:production-check --connections')
             ->expectsOutputToContain('OK Schema: project intakes')
             ->expectsOutputToContain('OK Schema: deleted leads closed')
+            ->expectsOutputToContain('OK Schema: lead portfolios')
             ->assertSuccessful();
+        DB::beginTransaction();
+        try {
+            DB::table('schema_versions')->where('version', '2026-12-09.001')->delete();
+            $this->artisan('everprop:production-check --connections')
+                ->expectsOutputToContain('FAIL Schema: lead portfolios')->assertFailed();
+        } finally {
+            DB::rollBack();
+        }
         config(['webpush.public_key' => null, 'webpush.private_key' => null, 'webpush.subject' => null]);
         $this->artisan('everprop:production-check --webpush')->assertFailed();
         $keys = VAPID::createVapidKeys();
