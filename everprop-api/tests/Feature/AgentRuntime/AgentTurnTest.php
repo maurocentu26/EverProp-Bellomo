@@ -99,6 +99,21 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(2, DB::table('usage_ledger')->where('tenant_id', $f['tenant']->id)->where('status', 'COMMITTED')->count());
     }
 
+    public function test_a_qualified_visitor_is_handed_off_in_the_same_turn_without_contact_data(): void
+    {
+        // EVP-247: a web visitor with no phone or email is handed off as QUALIFIED_LEAD; no contact data is required.
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'QUALIFIED_LEAD',
+            'summary' => 'Busca: lote L-101; Pago: contado; Quiere: visitarlo']),
+            ScriptedLlm::text('Te paso con un asesor para coordinar la visita.')]);
+        $this->visitorSays($f, 'Me interesa el L-101, pagaría de contado y quiero ir a verlo');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertSame('QUALIFIED_LEAD: Busca: lote L-101; Pago: contado; Quiere: visitarlo',
+            DB::table('chatbot_sessions')->where('tenant_id', $f['tenant']->id)->where('status', 'HANDED_OFF')->value('handoff_reason'));
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count(), 'no reachable contact: no lead is invented');
+        $this->assertStringContainsString('asesor', last($this->visible($f)));
+    }
+
     public function test_final_call_cannot_execute_another_mutation_or_injected_handoff_arguments(): void
     {
         foreach ([['registrar_interes', ['unit_code' => 'L-101', 'interest_level' => 'HIGH']],
@@ -509,11 +524,14 @@ final class AgentTurnTest extends TestCase
         ]);
         $this->visitorSays($f, 'Anotame en el L-101, mi cel es 388 555-1234');
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
-        $this->assertStringContainsString('Confirmo mis datos', last($this->visible($f)));
-        $this->assertStringStartsWith('¿Está bien este teléfono para que podamos contactarte?', last($this->visible($f)));
+        $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
+        $this->assertStringStartsWith('¿Anoto tu consulta así? Te escribimos a este número.', last($this->visible($f)));
         $this->assertStringNotContainsString('Correo:', last($this->visible($f)));
+        // EVP-247: interest_level is the model's internal estimate; it is confirmed with the snapshot but not shown.
+        $this->assertStringNotContainsString('Interés:', last($this->visible($f)));
         $this->visitorSays($f, 'Confirmo mis datos');
         $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame('HIGH', DB::table('lead_properties')->where('tenant_id', $f['tenant']->id)->value('interest_level'));
         $this->assertContains('¡Listo! Ya guardé tu consulta. Un asesor puede ayudarte a seguir con la búsqueda.', $this->visible($f));
     }
 
@@ -528,8 +546,8 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
         $this->visitorSays($f, 'Soy Juan Prueba, mi email es juan@example.test');
         $summary = last($this->visible($f));
-        $this->assertStringStartsWith('¿Está bien este correo para que podamos contactarte?', $summary);
-        $this->assertStringContainsString('respondé «sí» o «Confirmo mis datos» para que guarde tu consulta', $summary);
+        $this->assertStringStartsWith('¿Anoto tu consulta así? Te escribimos a este mail.', $summary);
+        $this->assertStringContainsString('Si está bien, respondé «sí» y lo anoto. Si hay que cambiar algo, decime qué.', $summary);
         $this->assertStringNotContainsString('Teléfono:', $summary);
         $this->assertStringNotContainsString('No indicado', $summary);
         $this->visitorSays($f, 'sí, pero el email es otro');
@@ -552,7 +570,7 @@ final class AgentTurnTest extends TestCase
         $this->assertStringContainsString('first@example.test', last($this->visible($f)));
         $this->visitorSays($f, 'Mi correo correcto es second@example.test y mi teléfono es +54 9 388 555-1234');
         $summary = last($this->visible($f));
-        $this->assertStringStartsWith('¿Están bien este teléfono y este correo para que podamos contactarte?', $summary);
+        $this->assertStringStartsWith('¿Anoto tu consulta así? Te escribimos a este número o mail.', $summary);
         $this->assertStringContainsString('Teléfono:', $summary);
         $this->assertStringContainsString('second@example.test', $summary);
         $this->assertStringNotContainsString('first@example.test', $summary);

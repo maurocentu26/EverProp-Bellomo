@@ -99,17 +99,19 @@ final class ContactConfirmation
                     'Correo' => $arguments['contact_email'] ?? $contact->email ?? null,
                 ];
                 $visible = array_filter($visible, fn (?string $value): bool => trim($value ?? '') !== '');
+                // EVP-247: short and informal; the confirmation itself (a plain "yes" decided here) does not change.
                 $summary = match (true) {
-                    isset($visible['Teléfono'], $visible['Correo']) => '¿Están bien este teléfono y este correo para que podamos contactarte?',
-                    isset($visible['Teléfono']) => '¿Está bien este teléfono para que podamos contactarte?',
-                    isset($visible['Correo']) => '¿Está bien este correo para que podamos contactarte?',
-                    default => '¿Podés revisar estos datos antes de que guarde tu consulta?',
+                    // The "yes" confirms every line below (request and property too), so the question names the request.
+                    isset($visible['Teléfono'], $visible['Correo']) => '¿Anoto tu consulta así? Te escribimos a este número o mail.',
+                    isset($visible['Teléfono']) => '¿Anoto tu consulta así? Te escribimos a este número.',
+                    isset($visible['Correo']) => '¿Anoto tu consulta así? Te escribimos a este mail.',
+                    default => '¿Anoto tu consulta así?',
                 };
                 $summary .= "\n\n";
                 if (isset($arguments['property_id'])) {
                     $property = DB::table('properties')->where('tenant_id', $context->tenantId)->where('public_id', $arguments['property_id'])->first(['code', 'title']);
                     $visible['Propiedad'] = ($property->title ?? '').' ('.($property->code ?? $arguments['property_id']).')';
-                    $visible['Interés'] = $arguments['interest_level'];
+                    // EVP-247: interest_level (HIGH/MEDIUM/LOW) is the model's internal estimate, not something the visitor said.
                 }
                 if (trim($arguments['notes'] ?? '') !== '') {
                     $visible['Consulta'] = $arguments['notes'];
@@ -119,7 +121,7 @@ final class ContactConfirmation
                     // also lose invisible characters and marks (EVP-113).
                     $summary .= $label.': '.json_encode(app(OutputGuard::class)->citations((string) $value)[0], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n";
                 }
-                $summary .= "\n".'Si está todo bien, respondé «sí» o «'.self::PHRASE.'» para que guarde tu consulta. Si hay algo para corregir, decime qué dato cambio.';
+                $summary .= "\n".'Si está bien, respondé «sí» y lo anoto. Si hay que cambiar algo, decime qué.';
                 $state[self::KEY] = ['run_id' => $context->runId, 'epoch' => $context->epoch, 'tool' => $tool,
                     'arguments' => $arguments, 'summary' => $summary];
             }
