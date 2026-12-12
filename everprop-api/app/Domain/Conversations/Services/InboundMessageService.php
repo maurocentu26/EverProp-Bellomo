@@ -99,8 +99,7 @@ final class InboundMessageService
             return ($this->existing($message) ?? throw new \RuntimeException('Inbound message dedupe failed.')) + ['replayed' => true];
         }
 
-        if ($ai && $result['bot_handles'] && $message->type === 'TEXT' && self::hasText($message->text)) {
-        if ($ai && in_array($message->type, self::TEXT_TURN_TYPES, true) && self::hasText($message->text)) {
+        if ($ai && $result['bot_handles'] && in_array($message->type, self::TEXT_TURN_TYPES, true) && self::hasText($message->text)) {
             // EVP-115: delayed so a burst ("hola" / "quería saber" / "precio") gets one turn: earlier turns see the
             // newer text and skip as superseded; the last one answers all of them.
             RunAgentJob::dispatch($message->tenantId, $result['conversation_id'], $result['sequence'])
