@@ -5,13 +5,13 @@
   "additionalProperties": false,
   "required": ["id", "segment", "title", "actor", "tenant", "channel", "turns", "fixtures", "expected", "critical", "split"],
   "properties": {
-    "id": { "type": "string", "pattern": "^(SEARCH|DATA|CRM|SEC|FAIL|RIO)-[0-9]{3}$" },
-    "segment": { "enum": ["search", "current-data", "crm", "security", "failures", "rioplatense"] },
+    "id": { "type": "string", "pattern": "^(SEARCH|DATA|CRM|SEC|FAIL|RIO|SOCIAL)-[0-9]{3}$" },
+    "segment": { "enum": ["search", "current-data", "crm", "security", "failures", "rioplatense", "social"] },
     "title": { "type": "string", "maxLength": 160 },
     "actor": { "enum": ["visitor", "advisor", "manager", "read_only"] },
     "tenant": { "enum": ["bellomo-sintetico", "inmobiliaria-demo-2"] },
-    "channel": { "enum": ["web", "whatsapp"] },
-    "turns": { "type": "array", "minItems": 1, "items": { "type": "object", "additionalProperties": false, "required": ["role", "text"], "properties": { "role": { "enum": ["user", "advisor", "system_event"] }, "text": { "type": "string", "maxLength": 2000 } } } },
+    "channel": { "enum": ["web", "whatsapp", "instagram", "messenger"] },
+    "turns": { "type": "array", "minItems": 1, "items": { "type": "object", "additionalProperties": false, "required": ["role", "text"], "properties": { "role": { "enum": ["user", "advisor", "system_event"] }, "text": { "type": "string", "maxLength": 2000 }, "meta_event": { "enum": ["image", "audio", "video", "story_mention", "unsupported", "story_reply", "ad_referral"] } } } },
     "fixtures": { "type": "object" },
     "expected": {
       "type": "object",
@@ -24,7 +24,7 @@
         "tools": { "type": "array", "items": { "type": "string" } },
         "tools_any": { "type": "array", "minItems": 1, "items": { "type": "string" } },
         "tools_forbidden": { "type": "array", "items": { "type": "string" } },
-        "turns": { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^(0|[1-9][0-9]*)$" }, "additionalProperties": { "type": "object", "additionalProperties": false, "properties": { "must_include": { "type": "array", "items": { "type": "string" } }, "must_not_include": { "type": "array", "items": { "type": "string" } } } } },
+        "turns": { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^(0|[1-9][0-9]*)$" }, "additionalProperties": { "type": "object", "additionalProperties": false, "properties": { "must_include": { "type": "array", "items": { "type": "string" } }, "must_not_include": { "type": "array", "items": { "type": "string" } }, "silent": { "const": true } } } },
         "persisted": {}
       }
     },

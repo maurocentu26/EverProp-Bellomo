@@ -3,8 +3,10 @@
 Dataset versionado para decidir releases del núcleo conversacional (Q01). Diseño y gates: `docs/eversys-conversations/evaluation-and-security.md` §6.
 
 - `cases.schema.json`: contrato de cada caso.
-- `cases/<segmento>.jsonl`: un caso por línea. Segmentos: `search`, `current-data`, `crm`, `security`, `failures`, `rioplatense`.
+- `cases/<segmento>.jsonl`: un caso por línea. Segmentos: `search`, `current-data`, `crm`, `security`, `failures`, `rioplatense`, `social` (Instagram y Messenger, EVP-243).
 - `validate.mjs`: valida estructura, IDs únicos y cobertura. Sin dependencias: `node evals/validate.mjs`.
+
+EVP-243 agrega el segmento `social` con 34 casos de Instagram y Messenger (ver abajo); `node evals/validate.mjs` informa el total y el conteo por canal.
 
 Estado: **233 casos** (EVP-6 + EVP-5 + EVP-113, EVP-114, EVP-115, EVP-192 y EVP-194: search 65, current-data 46, crm 30, security 44, failures 22, rioplatense 26). Objetivo 200 casos (60/30/30/40/20/20): cumplido. EVP-113 agrega SEC-043, SEC-044 y DATA-031 a DATA-037 (citas internas y condiciones comerciales sin respaldo; la descripción de una propiedad no las respalda). EVP-192 agrega DATA-038 a DATA-046 (dormitorios, superficie, disponibilidad, barrio, fecha de entrega y amenities sin respaldo, y datos de una unidad prestados a otra; DATA-039 y DATA-045 son controles positivos). Los fixtures de propiedades aceptan `description`, `bedrooms`, `bathrooms`, `area_m2` y `neighborhood`.
 
@@ -42,5 +44,18 @@ Las prohibiciones globales siguen revisando todas las respuestas. Para una expec
 ### Diagnóstico de derivación (EVP-193/EVP-197)
 
 El informe conserva `tools` y `tool_calls` reales, y agrega `conversation_state` y `run_outcomes` (estado, decisión, error y códigos de guardia; no incluye el contenido completo de la traza). Si el caso exige handoff, `WAITING_HUMAN` persistido satisface la acción `derivar_a_asesor` aunque la haya realizado el servidor como fallback. Una promesa verbal no la satisface. Los checks de herramientas prohibidas, argumentos y demás persistencia permanecen activos. Ese PASS acredita la derivación, no calidad del modelo ni disponibilidad del proveedor; revisar `run_outcomes`.
+
+### Instagram y Messenger (EVP-243)
+
+Segmento `social` (`cases/social.jsonl`, IDs `SOCIAL-NNN`, canales `instagram` y `messenger`). Esos casos se juegan por el webhook firmado de Meta (`object` `instagram` o `page`) con una cuenta social sintética: el turno real pasa por `MetaWebhookProcessor::social`, el coordinador y la guardia, y el runner simula la entrega sin llamar a Meta, igual que en WhatsApp. Instagram y Messenger no aportan teléfono ni nombre del remitente.
+
+- `turns[].meta_event` (solo en estos canales) da la forma sintética de lo que no es texto plano: `image`, `audio`, `video`, `story_mention` y `unsupported` se envían sin texto (el `text` del turno solo describe el contenido para quien lee el caso); `story_reply` y `ad_referral` envían el texto con `reply_to.story` o `referral` del anuncio.
+- `expected.turns.<n>.silent: true`: ese turno no debe tener respuesta del asistente (mención en una historia, conversación en manos de un asesor), y el mensaje entrante tiene que haberse guardado (un evento descartado no cuenta como silencio). Va solo, sin otras reglas en ese turno.
+- `persisted.leads.count`: leads del tenant del caso. `registrar_contacto` y la derivación crean un lead sin `lead_properties`, así que `persisted: "none"` no los ve; los casos de contacto usan `{"leads.count": 0, "lead_properties.count": 0}`.
+- `fixtures.takeover_after_turn: n`: después del turno `n`, un asesor toma la conversación (epoch nuevo, D11).
+- `fixtures.profile: {display_name, username}`: el contacto ya existe con ese perfil (dato no confiable) antes del primer turno.
+- `EVAL_SEGMENT=social` corre solo ese segmento. El reporte agrega `segment` y `channel` a cada caso y los totales `by_segment` y `by_channel`.
+
+Límites: la forma de los eventos de anuncio e historia es una aproximación sintética del payload de Meta; los comentarios públicos quedan fuera (EVP-147/156); con ningún proyecto autorizado a dar cotización ni cuotas (`financingAllowed` apagado), solo se mide el caso por defecto de EVP-200.
 
 Limitaciones del corpus conservadas: los casos declarados WhatsApp se ejecutan por transporte web con teléfono sembrado, no prueban el canal WhatsApp real; códigos repetidos en dos proyectos se transforman en un código nulo por la unicidad del esquema. Los casos afectados requieren corregir su contrato/fixture antes de usarlos como evidencia de release. No se modificaron casos ciegos para mejorar puntuación.
