@@ -88,7 +88,7 @@ final class ConversationControl
             // The visitor's last unanswered text, even if a photo or audio came after it (EVP-115).
             $thread = fn () => DB::table('messages')->where('tenant_id', $tenantId)->where('conversation_id', $conversationId);
             $answered = (int) $thread()->where('direction', 'OUTBOUND')->where('delivery_status', '!=', 'CANCELLED')->max('sequence');
-            $pending = $thread()->where('direction', 'INBOUND')->where('message_type', 'TEXT')->where('sequence', '>', $answered)
+            $pending = $thread()->where('direction', 'INBOUND')->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)->where('sequence', '>', $answered)
                 ->whereRaw(InboundMessageService::HAS_TEXT_SQL)->max('sequence');
 
             if ($pending !== null) {
@@ -738,6 +738,27 @@ final class ConversationControl
             }
 
             return $this->queueOutbound($conversation, $text, 'BOT', null, (int) $conversation->control_epoch, 'away:'.$key, true)['job_id'];
+        }, 3);
+    }
+
+    /**
+     * EVP-250: fixed bot notice for unsupported inbound media without text. Epoch-fenced under the conversation
+     * lock (without handoff_notice, so a takeover cancels it) and re-checks the channel's assistant mode.
+     */
+    public function queueBotNotice(int $tenantId, int $conversationId, string $text, string $key): ?int
+    {
+        return DB::transaction(function () use ($tenantId, $conversationId, $text, $key): ?int {
+            $conversation = $this->lock($tenantId, $conversationId);
+            if (! in_array($conversation->control_state, self::BOT_STATES, true)) {
+                return null;
+            }
+            $channelType = InboundMessageService::channelTypeOf($tenantId, (int) $conversation->channel_account_id);
+            if ($channelType === null || ! InboundMessageService::aiEnabled($tenantId, $channelType)) {
+                return null;
+            }
+            $queued = $this->queueOutbound($conversation, $text, 'BOT', null, (int) $conversation->control_epoch, 'media-notice:'.$key, false);
+
+            return $queued['replayed'] ? null : $queued['job_id'];
         }, 3);
     }
 

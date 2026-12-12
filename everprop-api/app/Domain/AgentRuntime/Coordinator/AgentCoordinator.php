@@ -74,7 +74,7 @@ final class AgentCoordinator
         // right after a question must not leave the question unanswered. A message waiting longer than
         // agent.burst_max_wait_seconds is answered anyway, so a sustained burst never postpones the reply forever.
         $messages = fn () => DB::table('messages')->where('tenant_id', $tenantId)->where('conversation_id', $conversationId)->where('direction', 'INBOUND');
-        $latestInbound = (int) $messages()->where('message_type', 'TEXT')->whereRaw(InboundMessageService::HAS_TEXT_SQL)->max('sequence');
+        $latestInbound = (int) $messages()->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)->whereRaw(InboundMessageService::HAS_TEXT_SQL)->max('sequence');
         if ($latestInbound > $inputSequence && $messages()->where('sequence', $inputSequence)
             ->where('created_at', '>=', CarbonImmutable::now('UTC')->subSeconds((int) config('agent.burst_max_wait_seconds'))->format('Y-m-d H:i:s.v'))->exists()) {
             return 'SKIPPED_SUPERSEDED'; // the newer message's turn answers both
