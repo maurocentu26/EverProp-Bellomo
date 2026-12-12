@@ -33,6 +33,7 @@ final class ConversationControl
                 throw new ConversationConflict('CONVERSATION_CLOSED', 'La conversación está cerrada.');
             }
             if (in_array($conversation->control_state, ['HUMAN_ACTIVE', 'TRANSITION_PENDING'], true)
+                && $conversation->controlled_by_user_id !== null
                 && (int) $conversation->controlled_by_user_id !== (int) $user->id) {
                 throw new ConversationConflict('ALREADY_CONTROLLED', 'Otro asesor ya tiene el control de la conversación.');
             }
@@ -506,6 +507,200 @@ final class ConversationControl
 
             return ['sequence' => $sequence, 'replayed' => false];
         }, 3);
+    }
+
+    /**
+     * Records an outbound reply sent directly by an advisor outside EverProp (e.g. Meta Business Suite /
+     * Instagram app echo) and moves the conversation to manual control with epoch fencing.
+     *
+     * @param  array<string, mixed>  $metadata
+     * @return array{message_id: int, conversation_id: int, sequence: int, state: string, epoch: int, replayed: bool}
+     */
+    public function recordExternalHumanReply(
+        int $tenantId,
+        int $channelAccountId,
+        int $contactId,
+        string $threadId,
+        string $providerMessageId,
+        string $messageType,
+        ?string $text,
+        array $metadata,
+        CarbonImmutable $occurredAt,
+    ): array {
+        return DB::transaction(function () use (
+            $tenantId,
+            $channelAccountId,
+            $contactId,
+            $threadId,
+            $providerMessageId,
+            $messageType,
+            $text,
+            $metadata,
+            $occurredAt,
+        ): array {
+            $existingMessage = DB::table('messages')
+                ->where('tenant_id', $tenantId)
+                ->where('channel_account_id', $channelAccountId)
+                ->where('provider_message_id', $providerMessageId)
+                ->first(['id', 'conversation_id', 'sequence']);
+            if ($existingMessage !== null) {
+                $conv = DB::table('conversations')
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $existingMessage->conversation_id)
+                    ->first(['control_state', 'control_epoch']);
+
+                return [
+                    'message_id' => (int) $existingMessage->id,
+                    'conversation_id' => (int) $existingMessage->conversation_id,
+                    'sequence' => (int) $existingMessage->sequence,
+                    'state' => (string) ($conv->control_state ?? 'HUMAN_ACTIVE'),
+                    'epoch' => (int) ($conv->control_epoch ?? 1),
+                    'replayed' => true,
+                ];
+            }
+
+            $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v');
+            $conversation = $this->lockOrCreateExternalConversation($tenantId, $channelAccountId, $contactId, $threadId, $now);
+
+            // Re-check under the conversation lock for race-safe idempotency.
+            $existingUnderLock = DB::table('messages')
+                ->where('tenant_id', $tenantId)
+                ->where('channel_account_id', $channelAccountId)
+                ->where('provider_message_id', $providerMessageId)
+                ->first(['id', 'sequence']);
+            if ($existingUnderLock !== null) {
+                return [
+                    'message_id' => (int) $existingUnderLock->id,
+                    'conversation_id' => (int) $conversation->id,
+                    'sequence' => (int) $existingUnderLock->sequence,
+                    'state' => (string) $conversation->control_state,
+                    'epoch' => (int) $conversation->control_epoch,
+                    'replayed' => true,
+                ];
+            }
+
+            $sequence = (int) $conversation->next_sequence;
+            $occurred = $occurredAt->utc()->format('Y-m-d H:i:s.v');
+            $messageId = (int) DB::table('messages')->insertGetId([
+                'tenant_id' => $tenantId,
+                'conversation_id' => $conversation->id,
+                'channel_account_id' => $channelAccountId,
+                'sequence' => $sequence,
+                'provider_message_id' => $providerMessageId,
+                'direction' => 'OUTBOUND',
+                'sender_type' => 'USER',
+                'message_type' => $messageType,
+                'text_body' => $text,
+                'metadata_json' => $metadata === [] ? null : json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                'delivery_status' => 'SENT',
+                'occurred_at' => $occurred,
+                'sent_at' => $occurred,
+                'created_at' => $now,
+            ]);
+
+            $conversationId = (int) $conversation->id;
+            $epoch = (int) $conversation->control_epoch + 1;
+            $this->cancelPendingBotSends($tenantId, $conversationId, $epoch);
+            $inFlight = DB::table('outbound_jobs')
+                ->where('tenant_id', $tenantId)
+                ->where('conversation_id', $conversationId)
+                ->whereNotNull('control_epoch')
+                ->whereIn('status', ['PROCESSING', 'UNKNOWN'])
+                ->exists();
+            $state = $inFlight ? 'TRANSITION_PENDING' : 'HUMAN_ACTIVE';
+
+            $convUpdate = [
+                'control_state' => $state,
+                'control_epoch' => $epoch,
+                'bot_mode' => 'HUMAN_ONLY',
+                'next_sequence' => $sequence + 1,
+                'last_outbound_at' => $now,
+                'last_activity_at' => $now,
+                'status' => 'OPEN',
+                'closed_at' => null,
+                'state_version' => DB::raw('state_version + 1'),
+            ];
+            if ($conversation->control_state === 'CLOSED') {
+                $convUpdate['controlled_by_user_id'] = null;
+            }
+            DB::table('conversations')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $conversationId)
+                ->update($convUpdate);
+
+            DB::table('chatbot_sessions')
+                ->where('tenant_id', $tenantId)
+                ->where('conversation_id', $conversationId)
+                ->where('status', 'ACTIVE')
+                ->update(['status' => 'HANDED_OFF', 'ended_at' => $now]);
+
+            DB::table('domain_outbox')->insert([
+                'tenant_id' => $tenantId,
+                'aggregate_type' => 'CONVERSATION',
+                'aggregate_id' => $conversationId,
+                'event_type' => 'CONVERSATION_TAKEN_OVER',
+                'idempotency_key' => 'conversation_taken_over:'.$conversationId.':echo:'.$messageId.':'.$epoch,
+                'payload_json' => json_encode([
+                    'schema_version' => 1,
+                    'conversation_id' => $conversationId,
+                    'epoch' => $epoch,
+                    'user_id' => null,
+                    'source' => 'meta_echo',
+                    'state' => $state,
+                ], JSON_THROW_ON_ERROR),
+                'status' => 'PENDING',
+                'available_at' => $now,
+            ]);
+
+            return [
+                'message_id' => $messageId,
+                'conversation_id' => $conversationId,
+                'sequence' => $sequence,
+                'state' => $state,
+                'epoch' => $epoch,
+                'replayed' => false,
+            ];
+        }, 3);
+    }
+
+    private function lockOrCreateExternalConversation(
+        int $tenantId,
+        int $channelAccountId,
+        int $contactId,
+        string $threadId,
+        string $now,
+    ): object {
+        $find = fn (bool $lock) => DB::table('conversations')
+            ->where('tenant_id', $tenantId)
+            ->where('channel_account_id', $channelAccountId)
+            ->where('provider_thread_id', $threadId)
+            ->when($lock, fn ($q) => $q->lockForUpdate())
+            ->first();
+
+        $existing = $find(false);
+        if ($existing !== null) {
+            return $this->lock($tenantId, (int) $existing->id);
+        }
+
+        DB::table('channel_accounts')->where('tenant_id', $tenantId)->where('id', $channelAccountId)->lockForUpdate()->first();
+        $conversation = $find(true);
+        if ($conversation !== null) {
+            return $conversation;
+        }
+
+        DB::table('conversations')->insert([
+            'tenant_id' => $tenantId,
+            'public_id' => (string) Str::uuid(),
+            'contact_id' => $contactId,
+            'channel_account_id' => $channelAccountId,
+            'provider_thread_id' => $threadId,
+            'status' => 'OPEN',
+            'bot_mode' => 'HUMAN_ONLY',
+            'control_state' => 'HUMAN_ACTIVE',
+            'last_activity_at' => $now,
+        ]);
+
+        return $find(true) ?? throw new \RuntimeException('Conversation could not be created.');
     }
 
     /** Called by the dispatcher once an in-flight send resolved; completes a pending takeover. */

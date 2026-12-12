@@ -48,10 +48,10 @@ final class MetaDroppedEventsTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function dm(?string $sender, string $accountId, string $mid, bool $echo = false): array
+    private function dm(?string $sender, string $accountId, string $mid, bool $echo = false, ?string $recipient = null, ?string $appId = null): array
     {
-        return array_filter(['sender' => $sender === null ? null : ['id' => $sender], 'recipient' => ['id' => $accountId], 'timestamp' => now()->getTimestampMs(),
-            'message' => array_filter(['mid' => $mid, 'text' => 'Hola', 'is_echo' => $echo ?: null])]);
+        return array_filter(['sender' => $sender === null ? null : ['id' => $sender], 'recipient' => ['id' => $recipient ?? $accountId], 'timestamp' => now()->getTimestampMs(),
+            'message' => array_filter(['mid' => $mid, 'text' => 'Hola', 'is_echo' => $echo ?: null, 'app_id' => $appId])]);
     }
 
     public function test_unmapped_accounts_are_counted_and_the_fifth_in_an_hour_raises_one_alert(): void
@@ -77,12 +77,13 @@ final class MetaDroppedEventsTest extends TestCase
 
     public function test_an_event_without_sender_is_counted_as_incomplete_but_an_echo_is_not(): void
     {
+        config(['services.meta.app_id' => 'everprop-meta-app']);
         ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration();
         $this->socialChannel((int) $tenant->id, $integration, 'IG-EVP138');
 
         $this->postWebhook($this->instagram('IG-EVP138', [
             $this->dm(null, 'IG-EVP138', 'mid.no-sender'),
-            $this->dm('IG-EVP138', 'IG-EVP138', 'mid.echo', echo: true),
+            $this->dm('IG-EVP138', 'IG-EVP138', 'mid.echo', echo: true, recipient: 'IG-VISITOR-138', appId: 'everprop-meta-app'),
             $this->dm('IG-VISITOR-138', 'IG-EVP138', 'mid.ok'),
         ]))->assertOk();
 

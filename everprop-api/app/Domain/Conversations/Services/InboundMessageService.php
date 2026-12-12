@@ -99,7 +99,7 @@ final class InboundMessageService
             return ($this->existing($message) ?? throw new \RuntimeException('Inbound message dedupe failed.')) + ['replayed' => true];
         }
 
-        if ($ai && in_array($message->type, self::TEXT_TURN_TYPES, true) && self::hasText($message->text)) {
+        if ($ai && $result['bot_handles'] && in_array($message->type, self::TEXT_TURN_TYPES, true) && self::hasText($message->text)) {
             // EVP-115: delayed so a burst ("hola" / "quería saber" / "precio") gets one turn: earlier turns see the
             // newer text and skip as superseded; the last one answers all of them.
             RunAgentJob::dispatch($message->tenantId, $result['conversation_id'], $result['sequence'])
@@ -119,12 +119,12 @@ final class InboundMessageService
         if ($result['waiting_episode']) {
             rescue(fn () => $this->awayNotice($message->tenantId, $result['conversation_id'], (string) $result['message_id']));
         }
-        unset($result['waiting_episode']);
+        unset($result['waiting_episode'], $result['bot_handles']);
 
         return $result;
     }
 
-    /** @return array{message_id: int, conversation_id: int, conversation_public_id: string, sequence: int, replayed: bool, waiting_episode: bool} */
+    /** @return array{message_id: int, conversation_id: int, conversation_public_id: string, sequence: int, replayed: bool, waiting_episode: bool, bot_handles: bool} */
     private function persist(InboundMessage $message, int $contactId, ?int $identityId, bool $ai): array
     {
         $now = CarbonImmutable::now('UTC');
@@ -210,6 +210,7 @@ final class InboundMessageService
             'replayed' => false,
             // EVP-L02: first unanswered message of an episode waiting for a person (an away notice may follow).
             'waiting_episode' => $waitingEpisode,
+            'bot_handles' => $botHandles,
         ];
     }
 

@@ -652,10 +652,16 @@ final class AdminConversationController extends Controller
         return $user;
     }
 
-    /** Advisors may only resume/close/resolve conversations they control; managers any. */
+    /** Advisors may only resume/close/resolve conversations they control (or assigned external-manual ones); managers any. */
     private function assertControls(User $user, object $row): void
     {
-        abort_if($user->role() === RoleCode::SALES_ADVISOR && (int) $row->controlled_by_user_id !== (int) $user->id, 403);
+        if ($user->role() !== RoleCode::SALES_ADVISOR) {
+            return;
+        }
+        $externalManualOwner = in_array($row->control_state, ['HUMAN_ACTIVE', 'TRANSITION_PENDING'], true)
+            && $row->controlled_by_user_id === null
+            && (int) $row->assigned_user_id === (int) $user->id;
+        abort_if(! $externalManualOwner && (int) $row->controlled_by_user_id !== (int) $user->id, 403);
     }
 
     private function writer(Request $request): User

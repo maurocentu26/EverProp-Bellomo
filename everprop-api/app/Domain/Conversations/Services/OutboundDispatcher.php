@@ -168,6 +168,17 @@ final class OutboundDispatcher
             if ($updated === 0) {
                 return;
             }
+            // If an echo webhook arrived without app_id while this send was PROCESSING and recorded the same
+            // provider_message_id as an external echo, remove the duplicate echo row before settling ours.
+            if ($providerMessageId !== null) {
+                DB::table('messages')
+                    ->where('tenant_id', $tenantId)
+                    ->where('channel_account_id', (int) ($claim['channel']['id'] ?? 0))
+                    ->where('provider_message_id', $providerMessageId)
+                    ->where('id', '!=', $claim['message_id'])
+                    ->where('metadata_json->source', 'meta_echo')
+                    ->delete();
+            }
             DB::table('messages')->where('tenant_id', $tenantId)->where('id', $claim['message_id'])->update(array_filter([
                 'delivery_status' => match ($status) {
                     'SENT' => 'SENT', 'FAILED' => 'FAILED', 'UNKNOWN' => 'UNKNOWN', default => 'QUEUED'
