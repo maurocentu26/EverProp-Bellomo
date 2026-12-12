@@ -4,6 +4,7 @@ namespace App\Domain\Conversations\Services;
 
 use App\Domain\Conversations\Data\InboundMessage;
 use App\Domain\Conversations\Support\DroppedMetaEvents;
+use App\Domain\CRM\Services\ContactIdentityResolver;
 use App\Domain\Integrations\Services\IntegrationTokens;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +22,12 @@ final class MetaWebhookProcessor
     /** Meta events that mean our access to the WABA is gone (account_update, Tech Provider W6). */
     private const ACCESS_LOST = ['ACCOUNT_DELETED', 'ACCOUNT_OFFBOARDED', 'PARTNER_REMOVED', 'PARTNER_APP_UNINSTALLED'];
 
-    public function __construct(private readonly InboundMessageService $inbound, private readonly IntegrationTokens $tokens) {}
+    public function __construct(
+        private readonly InboundMessageService $inbound,
+        private readonly IntegrationTokens $tokens,
+        private readonly ContactIdentityResolver $contacts,
+        private readonly ConversationControl $control,
+    ) {}
 
     /**
      * entry.id is the WABA. Access-loss events revoke every connection to that WABA (any tenant that
@@ -105,7 +111,12 @@ final class MetaWebhookProcessor
 
         foreach ($this->arrays($messaging) as $event) {
             $msg = is_array($event['message'] ?? null) ? $event['message'] : null;
-            if ($msg === null || ($msg['is_echo'] ?? false) === true) {
+            if ($msg === null) {
+                continue;
+            }
+            if (($msg['is_echo'] ?? false) === true) {
+                $this->handleSocialEcho($object, $channelType, $accountId, $identityType, $prefix, $channel, $event, $msg, $instagramLogin);
+
                 continue;
             }
             $senderId = is_scalar($event['sender']['id'] ?? null) ? trim((string) $event['sender']['id']) : '';
@@ -119,10 +130,7 @@ final class MetaWebhookProcessor
                 continue;
             }
             $text = is_string($msg['text'] ?? null) ? mb_substr($msg['text'], 0, 4096) : null;
-            $ts = $event['timestamp'] ?? null;
-            $occurredAt = is_numeric($ts)
-                ? CarbonImmutable::createFromTimestampUTC((int) ((int) $ts > 9_999_999_999 ? intdiv((int) $ts, 1000) : (int) $ts))
-                : CarbonImmutable::now('UTC');
+            $occurredAt = $this->socialTimestamp($event['timestamp'] ?? null);
 
             $this->inbound->accept(new InboundMessage(
                 tenantId: (int) $channel->tenant_id,
@@ -146,6 +154,90 @@ final class MetaWebhookProcessor
         }
 
         return true;
+    }
+
+    /**
+     * Handles a Meta Messenger/Instagram echo (`is_echo: true`): ignores echoes of EverProp's own sends
+     * (matching app_id or already recorded provider_message_id), and records external advisor replies from
+     * Business Suite / Meta apps while shifting the conversation to manual mode.
+     *
+     * @param  array<string, mixed>  $event
+     * @param  array<string, mixed>  $msg
+     */
+    private function handleSocialEcho(
+        string $object,
+        string $channelType,
+        string $accountId,
+        string $identityType,
+        string $prefix,
+        object $channel,
+        array $event,
+        array $msg,
+        bool $instagramLogin,
+    ): void {
+        $mid = is_scalar($msg['mid'] ?? null) ? trim((string) $msg['mid']) : '';
+        $senderId = is_scalar($event['sender']['id'] ?? null) ? trim((string) $event['sender']['id']) : '';
+        $recipientId = is_scalar($event['recipient']['id'] ?? null) ? trim((string) $event['recipient']['id']) : '';
+        if ($mid === '' || $senderId !== $accountId || $recipientId === '' || $recipientId === $accountId || preg_match('/\A[0-9A-Za-z_.-]{1,128}\z/', $recipientId) !== 1) {
+            DroppedMetaEvents::record('INCOMPLETE_EVENT', $channelType, $accountId);
+
+            return;
+        }
+
+        $appId = is_scalar($msg['app_id'] ?? null) ? trim((string) $msg['app_id']) : '';
+        $ourAppId = trim((string) config('services.meta.app_id', ''));
+        $igAppId = $instagramLogin ? trim((string) config('services.meta.instagram_app_id', '')) : '';
+        if ($appId !== '' && (($ourAppId !== '' && $appId === $ourAppId) || ($igAppId !== '' && $appId === $igAppId))) {
+            return;
+        }
+
+        $tenantId = (int) $channel->tenant_id;
+        $channelAccountId = (int) $channel->id;
+        $providerMessageId = mb_substr($mid, 0, 191);
+        if (DB::table('messages')
+            ->where('tenant_id', $tenantId)
+            ->where('channel_account_id', $channelAccountId)
+            ->where('provider_message_id', $providerMessageId)
+            ->exists()) {
+            return;
+        }
+
+        $text = is_string($msg['text'] ?? null) ? mb_substr($msg['text'], 0, 4096) : null;
+        $type = $text !== null ? 'TEXT' : 'SYSTEM';
+        $eventKind = $text === null ? $this->socialEventKind($msg) : null;
+        $occurredAt = $this->socialTimestamp($event['timestamp'] ?? null);
+
+        $contact = $this->contacts->resolve(
+            $tenantId,
+            ['display_name' => null, 'phone_e164' => null],
+            ['channel_type' => $identityType, 'provider_user_id' => $recipientId, 'display_name' => null],
+            $occurredAt,
+        );
+
+        $metadata = array_filter([
+            'source' => 'meta_echo',
+            'native_object' => $object,
+            'event_kind' => $eventKind,
+        ], fn (mixed $v): bool => $v !== null);
+
+        $this->control->recordExternalHumanReply(
+            tenantId: $tenantId,
+            channelAccountId: $channelAccountId,
+            contactId: $contact['id'],
+            threadId: $prefix.$recipientId,
+            providerMessageId: $providerMessageId,
+            messageType: $type,
+            text: $text,
+            metadata: $metadata,
+            occurredAt: $occurredAt,
+        );
+    }
+
+    private function socialTimestamp(mixed $ts): CarbonImmutable
+    {
+        return is_numeric($ts)
+            ? CarbonImmutable::createFromTimestampUTC((int) ((int) $ts > 9_999_999_999 ? intdiv((int) $ts, 1000) : (int) $ts))
+            : CarbonImmutable::now('UTC');
     }
 
     /** @param array<string, mixed> $value */

@@ -170,7 +170,7 @@ final class MetaSocialWebhookTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function socialMessage(string $senderId, string $accountId, string $mid, string $text, bool $echo = false): array
+    private function socialMessage(string $senderId, string $accountId, string $mid, string $text, bool $echo = false, ?string $appId = null): array
     {
         return [
             'sender' => ['id' => $senderId],
@@ -180,6 +180,7 @@ final class MetaSocialWebhookTest extends TestCase
                 'mid' => $mid,
                 'text' => $text,
                 'is_echo' => $echo ?: null,
+                'app_id' => $appId,
             ], fn ($v) => $v !== null),
         ];
     }
@@ -269,6 +270,7 @@ final class MetaSocialWebhookTest extends TestCase
 
     public function test_instagram_and_messenger_webhooks_create_conversations_identities_and_ignore_echoes(): void
     {
+        config(['services.meta.app_id' => 'everprop-meta-app']);
         ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration();
         $tenant->update(['settings_json' => ['conversations' => ['ai_enabled' => true]]]);
         $igChannel = $this->socialChannel($tenant->id, $integration, 'INSTAGRAM_DM', 'IG-ACC-10');
@@ -276,7 +278,7 @@ final class MetaSocialWebhookTest extends TestCase
 
         $igPayload = $this->socialPayload('instagram', 'IG-ACC-10', [
             $this->socialMessage('IGSID-USER-1', 'IG-ACC-10', 'mid.ig.1', 'Hola desde Instagram!'),
-            $this->socialMessage('IG-ACC-10', 'IGSID-USER-1', 'mid.ig.echo', 'Eco propio', true),
+            $this->socialMessage('IG-ACC-10', 'IGSID-USER-1', 'mid.ig.echo', 'Eco propio', true, 'everprop-meta-app'),
         ]);
         $fbPayload = $this->socialPayload('page', 'FB-PAGE-20', [
             $this->socialMessage('PSID-USER-2', 'FB-PAGE-20', 'mid.fb.1', 'Hola desde Messenger!'),
