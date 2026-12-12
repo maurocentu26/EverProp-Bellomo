@@ -532,7 +532,7 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'Confirmo mis datos');
         $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $f['tenant']->id)->count());
         $this->assertSame('HIGH', DB::table('lead_properties')->where('tenant_id', $f['tenant']->id)->value('interest_level'));
-        $this->assertContains('¡Listo! Ya guardé tu consulta. Un asesor puede ayudarte a seguir con la búsqueda.', $this->visible($f));
+        $this->assertContains('¡Listo! Ya guardé tu consulta. Un asesor se va a comunicar con vos a la brevedad. ¿Te puedo ayudar en algo más?', $this->visible($f));
     }
 
     public function test_a_natural_yes_confirms_the_summary_but_a_yes_with_a_correction_does_not(): void
@@ -555,7 +555,7 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'Soy Juan Prueba, mi email es juan@example.test');
         $this->visitorSays($f, 'Sí, esos son');
         $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
-        $this->assertContains('¡Listo! Ya guardé tu consulta. Un asesor puede ayudarte a seguir con la búsqueda.', $this->visible($f));
+        $this->assertContains('¡Listo! Ya guardé tu consulta. Un asesor se va a comunicar con vos a la brevedad. ¿Te puedo ayudar en algo más?', $this->visible($f));
     }
 
     public function test_correction_gets_a_new_summary_and_confirmation_persists_that_snapshot_without_calling_the_model(): void

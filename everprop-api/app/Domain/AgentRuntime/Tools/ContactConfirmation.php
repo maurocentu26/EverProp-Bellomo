@@ -91,12 +91,13 @@ final class ContactConfirmation
             }
             // One immutable proposal per turn; a second model call cannot replace what will be shown.
             if (($pending['run_id'] ?? null) !== $context->runId) {
-                $contact = DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->first();
-                $profile = json_decode((string) $contact?->profile_json, true) ?: [];
+                $whatsappPhone = $context->channelType === 'WHATSAPP'
+                    ? DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->value('phone_e164')
+                    : null;
                 $visible = [
-                    'Nombre' => $arguments['contact_name'] ?? $contact->display_name ?? null,
-                    'Teléfono' => $arguments['contact_phone'] ?? $contact->phone_e164 ?? $profile['declared_phone'] ?? null,
-                    'Correo' => $arguments['contact_email'] ?? $contact->email ?? null,
+                    'Nombre' => $arguments['contact_name'] ?? null,
+                    'Teléfono' => $arguments['contact_phone'] ?? ($whatsappPhone !== null ? (string) $whatsappPhone : null),
+                    'Correo' => $arguments['contact_email'] ?? null,
                 ];
                 $visible = array_filter($visible, fn (?string $value): bool => trim($value ?? '') !== '');
                 // EVP-247: short and informal; the confirmation itself (a plain "yes" decided here) does not change.
