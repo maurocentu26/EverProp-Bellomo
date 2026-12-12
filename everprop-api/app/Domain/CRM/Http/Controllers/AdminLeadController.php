@@ -7,6 +7,7 @@ use App\Domain\CRM\LeadAccessPolicy;
 use App\Domain\CRM\Notifications\LeadAssignedNotification;
 use App\Domain\CRM\Services\ContactIdentityResolver;
 use App\Domain\CRM\Services\LeadAssignments;
+use App\Domain\CRM\Services\LeadPortfolio;
 use App\Domain\CRM\Support\ContactExtendedProfile;
 use App\Domain\CRM\Support\PhoneNumber;
 use App\Domain\Identity\Enums\RoleCode;
@@ -128,8 +129,14 @@ final class AdminLeadController extends Controller
                 });
             }
 
+            if ($request->boolean('in_portfolio')) {
+                $query->whereExists(fn ($p) => $p->selectRaw('1')->from('lead_portfolios')
+                    ->whereColumn('lead_portfolios.tenant_id', 'leads.tenant_id')->whereColumn('lead_portfolios.lead_id', 'leads.id')
+                    ->whereNull('lead_portfolios.removed_at')->where('lead_portfolios.expires_at', '>', now('UTC')));
+            }
             $page = $query->simplePaginate(200);
             $leads = collect($page->items());
+            $portfolioBadges = app(LeadPortfolio::class)->badges($tenantId, $leads->pluck('id')->map(fn ($id) => (int) $id)->all());
 
             $leadIds = $leads->pluck('id')->all();
             $linkedPropertiesMap = [];
@@ -183,10 +190,11 @@ final class AdminLeadController extends Controller
 
             return response()->json([
                 'meta' => ['next_page' => $page->hasMorePages() ? $page->currentPage() + 1 : null],
-                'data' => $leads->map(function ($lead) use ($linkedPropertyIds, $linkedPropertiesMap) {
+                'data' => $leads->map(function ($lead) use ($linkedPropertyIds, $linkedPropertiesMap, $portfolioBadges) {
                     return [
                         'id' => $lead->public_id,
                         'db_id' => $lead->id,
+                        'portfolio' => $portfolioBadges[$lead->id] ?? null,
                         'name' => $lead->contact_name ?: $lead->title,
                         'source_channel' => $lead->source_channel,
                         'email' => $lead->contact_email,
@@ -524,6 +532,7 @@ final class AdminLeadController extends Controller
                 'data' => [
                     'id' => $lead->public_id,
                     'db_id' => $lead->id,
+                    'portfolio' => app(LeadPortfolio::class)->badges($tenantId, [(int) $lead->id])[(int) $lead->id] ?? null,
                     'name' => $lead->contact_name ?: $lead->title,
                     'source_channel' => $lead->source_channel,
                     'email' => $lead->contact_email,
@@ -706,6 +715,14 @@ final class AdminLeadController extends Controller
                     ->where('tenant_id', $tenantId)
                     ->where('id', $lead->id)
                     ->update($updates);
+                if (isset($stage) && (int) $lead->stage_id !== (int) $stage->id) {
+                    if ($stage->category === 'LOST') {
+                        app(LeadPortfolio::class)->remove($tenantId, (int) $lead->id, (int) $actor->id, 'LEAD_DISCARDED');
+                    }
+                    if ($stage->category === 'WON') {
+                        app(LeadPortfolio::class)->won($tenantId, (int) $lead->id, (int) $actor->id);
+                    }
+                }
 
                 return response()->json(['status' => 'updated', 'version' => $updates['version']]);
             });
@@ -1085,7 +1102,7 @@ final class AdminLeadController extends Controller
             ->join('pipeline_stages', fn ($j) => $j->on('pipeline_stages.id', '=', 'leads.stage_id')->on('pipeline_stages.tenant_id', '=', 'leads.tenant_id'))
             ->leftJoin('users', fn ($j) => $j->on('users.id', '=', 'leads.assigned_user_id')->on('users.tenant_id', '=', 'leads.tenant_id'))
             ->where('leads.tenant_id', $tenantId)->where('leads.id', $leadId)
-            ->first(['leads.public_id', 'leads.assigned_user_id', 'leads.source_channel', 'leads.priority', 'contacts.display_name', 'contacts.email',
+            ->first(['leads.id', 'leads.public_id', 'leads.assigned_user_id', 'leads.source_channel', 'leads.priority', 'contacts.display_name', 'contacts.email',
                 'contacts.phone_e164', 'pipeline_stages.code as stage', 'users.public_id as agent_public_id']);
         abort_if($lead === null, 409, 'Este contacto ya tiene un lead abierto.');
         // An advisor never gets a lead another advisor follows (same rule as taking it from a conversation).
@@ -1099,6 +1116,7 @@ final class AdminLeadController extends Controller
                 'id' => $lead->public_id, 'name' => $lead->display_name, 'source_channel' => $lead->source_channel,
                 'email' => $lead->email, 'phone' => $lead->phone_e164, 'stage' => $lead->stage,
                 'priority' => strtolower((string) $lead->priority), 'agent_id' => $lead->agent_public_id, 'property_ids' => [],
+                'portfolio' => app(LeadPortfolio::class)->badges($tenantId, [(int) $lead->id])[(int) $lead->id] ?? null,
             ],
             'duplicate' => true,
             'message' => 'Este contacto ya tiene un lead abierto.',

@@ -3,6 +3,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type Lead, type LeadFollowUp, properties as sampleProperties } from "@/data/admin-sample";
 import CardLead from "@/components/admin/CardLead";
+import { leadPortfolioBadge } from "@/lib/portfolio-api";
 import { STAGE_LABELS, STAGE_ORDER, type Stage } from "./types";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +40,7 @@ export function KanbanCard({ lead, followUps, isActive, onStageChange }: { lead:
             operation: p.operation,
           }))}
           agentId={lead.agentId}
+          portfolio={leadPortfolioBadge(lead)}
           followUpUpdatedAt={lead.followUpUpdatedAt}
           followUps={followUps}
           companyId={lead.companyId}

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { leads as sampleLeads, properties as sampleProperties, projects as sampleProjects, type Lead, type LeadFollowUp } from "@/data/admin-sample";
 import CardLead from "@/components/admin/CardLead";
+import { leadPortfolioBadge } from "@/lib/portfolio-api";
 import { loadLeadFollowUpList, loadLeadList, saveLeadList, loadProjectList } from "@/lib/admin-storage";
 import { getLeadFollowUpState } from "@/lib/lead-follow-up";
 import { useCurrentSession } from "@/hooks/use-current-session";
@@ -347,6 +348,7 @@ export default function LeadKanban({ companyId = "c1", dashboardMode = "enterpri
                     } : undefined;
                   }).filter((property): property is NonNullable<typeof property> => property !== undefined)}
                   agentId={activeLead.agentId}
+                  portfolio={leadPortfolioBadge(activeLead)}
                   followUpUpdatedAt={activeLead.followUpUpdatedAt}
                   followUps={followUps}
                   companyId={activeLead.companyId}

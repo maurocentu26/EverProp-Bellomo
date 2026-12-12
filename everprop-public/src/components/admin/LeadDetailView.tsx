@@ -89,6 +89,9 @@ import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
 import { LeadFollowUpStatus } from "@/components/admin/LeadFollowUpStatus";
 import { LeadFollowUpTimeline } from "@/components/admin/LeadFollowUpTimeline";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
+import { LeadPortfolioPanel } from "@/components/admin/LeadPortfolioPanel";
+import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
+import type { PortfolioBadge } from "@/lib/portfolio-api";
 import { FINAL_DELIVERY_ENABLED } from "@/lib/release-visibility";
 import { LeadFinancingAgreements } from "@/components/admin/LeadFinancingAgreements";
 import { LeadExtendedProfileSection } from "@/components/admin/LeadExtendedProfileSection";
@@ -125,7 +128,7 @@ function formatMoney(amount: number, currency?: string | null) {
   return currency ? `${currency} ${value}` : `${value} (moneda no confirmada)`;
 }
 
-export default function LeadDetailView({ leadId }: { leadId: string }) {
+export default function LeadDetailView({ leadId, openFollowUp = false }: { leadId: string; openFollowUp?: boolean }) {
   const { currentUser } = useAuth();
   const canAssign = currentUser?.role === "ADMIN" || currentUser?.role === "ROTATOR";
   const showFinancing = FINAL_DELIVERY_ENABLED && currentUser?.role !== "ROTATOR";
@@ -139,7 +142,7 @@ export default function LeadDetailView({ leadId }: { leadId: string }) {
   const [activeSection, setActiveSection] = useState<LeadDetailSection>("activity");
   const [railOpen, setRailOpen] = useState(false);
   const [advisorEditorOpen, setAdvisorEditorOpen] = useState(false);
-  const [followUpEditorOpen, setFollowUpEditorOpen] = useState(false);
+  const [followUpEditorOpen, setFollowUpEditorOpen] = useState(openFollowUp);
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [interestEditor, setInterestEditor] = useState<InterestEditorState>(null);
   const [interestToDelete, setInterestToDelete] = useState<LeadInterest | null>(null);
@@ -151,6 +154,7 @@ export default function LeadDetailView({ leadId }: { leadId: string }) {
   const [savingClientProfile, setSavingClientProfile] = useState(false);
   // The API leaves DNI, CUIT, incomes and guarantor out for READ_ONLY and rejects its edits (403).
   const readOnlyProfile = currentUser?.apiRole === "READ_ONLY";
+  const [portfolioBadge, setPortfolioBadge] = useState<PortfolioBadge | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -668,6 +672,7 @@ export default function LeadDetailView({ leadId }: { leadId: string }) {
             {STAGE_LABELS[lead.stage] || lead.stage}
             <ChevronDown className="size-3.5" aria-hidden="true" />
           </button>
+          <LeadPortfolioBadge badge={portfolioBadge} />
         </div>
 
         {/* En móvil esta botonera pasa a una barra fija abajo (admin-design.css) */}
@@ -868,6 +873,8 @@ export default function LeadDetailView({ leadId }: { leadId: string }) {
               </Button>
             ) : null}
           </section>
+
+          <LeadPortfolioPanel lead={lead} agentName={assignedAgent?.name} followUps={leadFollowUpItems} onRenew={() => setFollowUpEditorOpen(true)} onBadge={setPortfolioBadge} />
 
           <div
             role="tablist"

@@ -11,6 +11,7 @@
     "test:projects": "node --test tests/projects-redesign.test.mjs tests/project-intake.test.mjs tests/lots-matrix-redesign.test.mjs tests/inventory-api.test.mjs",
     "test:leads": "node --test tests/leads-redesign.test.mjs tests/lead-search.test.mjs tests/leads-api.test.mjs",
     "test:notification-tray": "node --test tests/notification-tray.test.mjs",
+    "test:portfolio": "node --test tests/portfolio.test.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
