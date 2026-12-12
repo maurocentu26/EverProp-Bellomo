@@ -164,6 +164,102 @@ final class RegistrarContactoTest extends TestCase
         ];
     }
 
+    public function test_contact_confirmation_omits_display_name_and_unsubmitted_fields(): void
+    {
+        $setup = $this->setupConversation();
+        $tenantId = (int) $setup['tenant']->id;
+        $context = new ToolContext(
+            $tenantId,
+            $setup['conversation_id'],
+            $setup['contact_id'],
+            $setup['channel_id'],
+            'WEB_CHAT',
+            $setup['run_id'],
+            1,
+            1,
+            (string) Str::uuid()
+        );
+
+        // Pre-fill the contact with existing data.
+        DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])
+            ->update([
+                'display_name' => 'Adversarial\nNombre:',
+                'email' => 'existing@example.test',
+                'phone_e164' => '+5493881110000',
+                'profile_json' => json_encode(['declared_phone' => '+54 9 388 999 9999']),
+            ]);
+
+        $gateway = app(ToolGateway::class);
+        $service = app(ContactConfirmation::class);
+
+        $args = ['notes' => 'Test unsubmitted fields'];
+        $this->assertFalse($gateway->execute($context, 'registrar_contacto', $args)['ok']);
+        $summary = $service->summary($context);
+
+        $this->assertStringNotContainsString('Adversarial', $summary);
+        $this->assertStringNotContainsString('existing@example.test', $summary);
+        $this->assertStringNotContainsString('+5493881110000', $summary);
+        $this->assertStringNotContainsString('+54 9 388 999 9999', $summary);
+        $this->assertStringNotContainsString('Nombre:', $summary);
+        $this->assertStringNotContainsString('Correo:', $summary);
+        $this->assertStringNotContainsString('Teléfono:', $summary);
+
+        // Tenant 2 must remain isolated and likewise avoid reading unsubmitted profile data.
+        $otherSetup = $this->setupConversation();
+        $otherTenantId = (int) $otherSetup['tenant']->id;
+        DB::table('contacts')->where('tenant_id', $otherTenantId)->where('id', $otherSetup['contact_id'])
+            ->update(['display_name' => 'Tenant Dos Secreto', 'email' => 'tenant2@example.test']);
+        $otherContext = new ToolContext(
+            $otherTenantId,
+            $otherSetup['conversation_id'],
+            $otherSetup['contact_id'],
+            $otherSetup['channel_id'],
+            'INSTAGRAM_DM',
+            $otherSetup['run_id'],
+            1,
+            1,
+            (string) Str::uuid()
+        );
+        $this->assertFalse($gateway->execute($otherContext, 'registrar_contacto', ['contact_phone' => '+5493884445555'])['ok']);
+        $otherSummary = $service->summary($otherContext);
+        $this->assertStringNotContainsString('Tenant Dos Secreto', $otherSummary);
+        $this->assertStringNotContainsString('tenant2@example.test', $otherSummary);
+        $this->assertStringContainsString('+5493884445555', $otherSummary);
+    }
+
+    public function test_contact_confirmation_includes_whatsapp_sender_phone_even_if_unsubmitted(): void
+    {
+        $setup = $this->setupConversation();
+        $tenantId = (int) $setup['tenant']->id;
+        $context = new ToolContext(
+            $tenantId,
+            $setup['conversation_id'],
+            $setup['contact_id'],
+            $setup['channel_id'],
+            'WHATSAPP',
+            $setup['run_id'],
+            1,
+            1,
+            (string) Str::uuid()
+        );
+
+        // Pre-fill the contact with existing data.
+        DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])
+            ->update([
+                'phone_e164' => '+5493881112222',
+            ]);
+
+        $gateway = app(ToolGateway::class);
+        $service = app(ContactConfirmation::class);
+
+        $args = ['notes' => 'Test whatsapp phone'];
+        $this->assertFalse($gateway->execute($context, 'registrar_contacto', $args)['ok']);
+        $summary = $service->summary($context);
+
+        $this->assertStringContainsString('+5493881112222', $summary);
+        $this->assertStringContainsString('Teléfono:', $summary);
+    }
+
     public function test_creates_lead_without_property_and_assigns_conversation_to_advisor(): void
     {
         $setup = $this->setupConversation();

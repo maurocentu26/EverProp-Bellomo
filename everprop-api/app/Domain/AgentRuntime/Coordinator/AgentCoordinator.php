@@ -102,7 +102,10 @@ final class AgentCoordinator
                 if (! $result['ok']) {
                     return $this->failToHuman($context, $result['error']['code'], $trace, $usage);
                 }
-                $text = '¡Listo! Ya guardé tu consulta. Un asesor puede ayudarte a seguir con la búsqueda.';
+                $back = $this->back($tenantId);
+                $text = $back === null
+                    ? '¡Listo! Ya guardé tu consulta. Un asesor se va a comunicar con vos a la brevedad. ¿Te puedo ayudar en algo más?'
+                    : "¡Listo! Ya guardé tu consulta. Ahora estamos fuera del horario de atención: un asesor se va a comunicar con vos {$back}. ¿Te puedo ayudar en algo más?";
             } else {
                 $text = $this->converse($context, (string) $conversation->channel_type, $trace, $usage);
             }
