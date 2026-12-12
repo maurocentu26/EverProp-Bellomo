@@ -1,0 +1,121 @@
+<?php
+
+namespace Tests\Feature\AgentRuntime;
+
+use App\Domain\AgentRuntime\Coordinator\PromptBuilder;
+use App\Domain\AgentRuntime\Tools\BuscarPropiedades;
+use App\Domain\AgentRuntime\Tools\SchemaValidator;
+use App\Domain\AgentRuntime\Tools\ToolContext;
+use App\Domain\AgentRuntime\Tools\ToolGateway;
+use App\Domain\Tenancy\Models\Tenant;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Feature\Conversations\ConversationTestSupport;
+use Tests\TestCase;
+
+/** EVP-249: project/text search on buscar_propiedades without exposing description/price oracles or foreign tenants. */
+final class PropertySearchToolTest extends TestCase
+{
+    use ConversationTestSupport;
+
+    /** @var list<int> */
+    private array $tenants = [];
+
+    protected function tearDown(): void
+    {
+        $this->deleteSyntheticTenants($this->tenants);
+        parent::tearDown();
+    }
+
+    public function test_project_and_query_filters_return_matching_tenant_units_and_keep_evp200_boundaries(): void
+    {
+        $f = $this->seedTwoTenants();
+        $gateway = app(ToolGateway::class);
+        $context = new ToolContext($f['tenant']->id, 0, 0, $f['channel_id'], 'INSTAGRAM_DM', 0, 0, 0, (string) Str::uuid());
+
+        $byProject = $gateway->execute($context, 'buscar_propiedades', ['project' => 'Huasi']);
+        $this->assertTrue($byProject['ok']);
+        $this->assertSame(['12A'], array_column($byProject['data']['items'], 'code'));
+        $this->assertArrayNotHasKey('price', $byProject['data']['items'][0]);
+        $this->assertArrayNotHasKey('status', $byProject['data']['items'][0]);
+
+        $byTitle = $gateway->execute($context, 'buscar_propiedades', ['query' => 'Esquina']);
+        $this->assertSame(['C-7'], array_column($byTitle['data']['items'], 'code'));
+
+        $byNeighborhood = $gateway->execute($context, 'buscar_propiedades', ['query' => 'Reyes']);
+        $this->assertSame(['12A'], array_column($byNeighborhood['data']['items'], 'code'));
+
+        // EVP-200 negative: description text mentioning price or instalments must never match query.
+        $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', ['query' => '85000'])['data']['items']);
+        $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', ['query' => 'cuotas'])['data']['items']);
+
+        // LIKE wildcard characters are escaped so %% / __ cannot dump the catalogue.
+        $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', ['query' => '%%'])['data']['items']);
+        $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', ['project' => '__'])['data']['items']);
+    }
+
+    public function test_closed_schema_and_prompt_enforce_project_and_query_rules(): void
+    {
+        $schema = app(BuscarPropiedades::class)->schema();
+        $validator = new SchemaValidator;
+
+        $this->assertFalse($schema['additionalProperties']);
+        $this->assertNull($validator->validate($schema, ['project' => 'Huasi', 'query' => 'Reyes']));
+        $this->assertNotNull($validator->validate($schema, ['budget' => '90000']));
+        $this->assertNotNull($validator->validate($schema, ['max_price' => 90000]));
+        $this->assertNotNull($validator->validate($schema, ['tenant_id' => 1]));
+        $this->assertNotNull($validator->validate($schema, ['project' => 'H']));
+        $this->assertNotNull($validator->validate($schema, ['query' => str_repeat('a', 161)]));
+
+        foreach (['WEB_CHAT', 'WHATSAPP', 'INSTAGRAM_DM', 'FACEBOOK_MESSENGER'] as $channel) {
+            $prompt = (new PromptBuilder)->system('Inmobiliaria', $channel, '2026-12-12', []);
+            $this->assertStringContainsString('Tampoco digas "opciones disponibles"', $prompt);
+            $this->assertStringContainsString('aunque pregunte solo por el precio', $prompt);
+            $this->assertStringContainsString('usá buscar_propiedades con project (o query)', $prompt);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function seedTwoTenants(): array
+    {
+        ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration('META');
+        $this->tenants[] = (int) $tenant->id;
+        $channelId = (int) DB::table('channel_accounts')->insertGetId([
+            'tenant_id' => $tenant->id, 'integration_id' => $integration, 'public_id' => (string) Str::uuid(),
+            'channel_type' => 'INSTAGRAM_DM', 'provider_account_id' => 'ig-acc-'.Str::random(6), 'display_name' => 'IG Test', 'status' => 'ACTIVE',
+        ]);
+
+        $project = fn (int $tid, string $name, string $status = 'UNDER_CONSTRUCTION'): int => (int) DB::table('projects')->insertGetId([
+            'tenant_id' => $tid, 'public_id' => (string) Str::uuid(), 'name' => $name, 'project_type' => 'LAND_DEVELOPMENT',
+            'status' => $status, 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy',
+        ]);
+        $huasiId = $project($tenant->id, 'Huasi Sintético');
+        $colinasId = $project($tenant->id, 'Colinas Sintético');
+        $hiddenId = $project($tenant->id, 'Huasi Oculto');
+        DB::table('project_landing')->insert([
+            'tenant_id' => $tenant->id, 'project_id' => $hiddenId, 'slug' => 'huasi-oculto-'.Str::random(6),
+            'is_visible' => false, 'content' => json_encode([]),
+        ]);
+
+        $prop = function (int $tid, ?int $pid, string $code, string $title, string $neighborhood, string $status = 'AVAILABLE', ?string $description = null): void {
+            DB::table('properties')->insert([
+                'tenant_id' => $tid, 'project_id' => $pid, 'public_id' => (string) Str::uuid(), 'code' => $code,
+                'title' => $title, 'operation' => 'SALE', 'category' => 'LOT', 'status' => $status,
+                'price' => '85000.00', 'currency_code' => 'USD', 'city' => 'San Salvador de Jujuy',
+                'province' => 'Jujuy', 'neighborhood' => $neighborhood, 'description' => $description,
+            ]);
+        };
+        $prop($tenant->id, $huasiId, '12A', 'Lote 12A', 'Villa Jardín de Reyes', 'AVAILABLE', 'Oferta especial 85000 USD en 36 cuotas');
+        $prop($tenant->id, $huasiId, '12B', 'Lote 12B', 'Villa Jardín de Reyes', 'RESERVED');
+        $prop($tenant->id, $hiddenId, '12H', 'Lote 12H', 'Villa Jardín de Reyes');
+        $prop($tenant->id, $colinasId, 'C-7', 'Lote Esquina C-7', 'Alto Padilla');
+
+        // Foreign tenant with the exact same project name and unit code must stay isolated.
+        $other = Tenant::factory()->create();
+        $this->tenants[] = (int) $other->id;
+        $otherHuasi = $project($other->id, 'Huasi Sintético');
+        $prop($other->id, $otherHuasi, '12A', 'Lote Ajeno 12A', 'Reyes Ajeno');
+
+        return ['tenant' => $tenant, 'channel_id' => $channelId];
+    }
+}
