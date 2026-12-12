@@ -12,7 +12,7 @@ const settle = async () => { for(let i=0;i<20;i++) await Promise.resolve(); };
 function component(name, { mock=true, role='TENANT_ADMIN', forbidden=false, fail=false }={}) {
  const state=[], refs=[], effects=[], calls=[]; let cursor=0, refCursor=0;
  class ApiError extends Error { constructor(status) { super('private-secret VAPID endpoint tenant'); this.status=status; } }
- const data = name==='AiSettings' ? {mode:'COPILOT',ai_enabled:false,copilot_enabled:true,ai_available:true,copilot_available:true} : name==='BusinessHoursSettings' ? { business_hours:null,away_message:null,holidays:[],timezone:'America/Argentina/Buenos_Aires',summary:null,open_now:true } : { enabled:false,app_id:'private-secret',config_id:'private-secret',graph_version:'private-secret',connections:[{id:'private-id',display_phone_number:'private-secret',status:'ACTIVE'}] };
+ const data = name==='AiSettings' ? {mode:'COPILOT',ai_enabled:false,copilot_enabled:true,channels:{WEB_CHAT:'COPILOT',INSTAGRAM_DM:'COPILOT',FACEBOOK_MESSENGER:'COPILOT',WHATSAPP:'COPILOT'},ai_available:true,copilot_available:true} : name==='BusinessHoursSettings' ? { business_hours:null,away_message:null,holidays:[],timezone:'America/Argentina/Buenos_Aires',summary:null,open_now:true } : { enabled:false,app_id:'private-secret',config_id:'private-secret',graph_version:'private-secret',connections:[{id:'private-id',display_phone_number:'private-secret',status:'ACTIVE'}] };
  const jsx=(type,props)=>typeof type==='function'?type(props):({type,props});
  const confirmation=props=>props.open?jsx('dialog',{children:[props.title,jsx('dt',{children:'Valor anterior'}),props.before,jsx('dt',{children:'Valor nuevo'}),props.after,jsx('button',{children:'Cancelar',onClick:props.onCancel}),jsx('button',{children:'Confirmar',onClick:props.onConfirm})]}):null;
  const context={exports:{},Date,window:{addEventListener(){},removeEventListener(){}},require(module){
@@ -37,11 +37,13 @@ test('EVP-78 company cards preserve denied access with no actions in real and mo
 test('EVP-78 AI changes wait for confirmation and cancellation never writes',async()=>{
  for(const mock of [true,false]){
   const p=component('AiSettings',{mock});p.render();await p.load();let tree=p.render();
-  const choose=()=>nodes(p.render()).find(n=>n.type==='input'&&n.props.value==='AUTONOMOUS').props.onChange();
-  choose();tree=p.render();assert.match(text(tree),/Valor anteriorSolo sugerencias.*Valor nuevoRespuestas automáticas/);
+  const select=channel=>nodes(p.render()).find(n=>n.type==='select'&&n.props.name===`ai-mode-${channel}`);
+  const choose=()=>select('INSTAGRAM_DM').props.onChange({target:{value:'AUTONOMOUS'}});
+  choose();tree=p.render();assert.match(text(tree),/¿Cambiar el modo de Instagram\?Valor anteriorSolo sugerencias.*Valor nuevoRespuestas automáticas/);
   assert.equal(p.calls.filter(c=>c.options).length,0);button(tree,'Cancelar').props.onClick();assert.equal(p.calls.filter(c=>c.options).length,0);
   choose();await button(p.render(),'Confirmar').props.onClick();await settle();assert.equal(p.calls.filter(c=>c.options).length,mock?0:1);
-  assert.ok(nodes(p.render()).find(n=>n.type==='input'&&n.props.value==='AUTONOMOUS').props.checked);
+  if(mock){assert.equal(select('INSTAGRAM_DM').props.value,'AUTONOMOUS');assert.equal(select('WEB_CHAT').props.value,'COPILOT','other channels keep their mode');}
+  else assert.deepEqual(JSON.parse(p.calls.find(c=>c.options).options.body),{channel:'INSTAGRAM_DM',mode:'AUTONOMOUS'});
  }
 });
 test('EVP-78 hours confirmation includes original and new hours, message and holidays',async()=>{

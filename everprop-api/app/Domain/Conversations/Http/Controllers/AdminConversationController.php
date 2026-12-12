@@ -227,13 +227,15 @@ final class AdminConversationController extends Controller
             DB::table('conversations')->where('tenant_id', $row->tenant_id)->where('id', $row->id)->update(['unread_count' => 0]);
         }
         // Meta's 24 h service window (Plan W2), so the advisor knows before writing. null = the channel has none.
-        $hasWindow = in_array(DB::table('channel_accounts')->where('tenant_id', $row->tenant_id)->where('id', $row->channel_account_id)->value('channel_type'), ['WHATSAPP', 'INSTAGRAM_DM', 'FACEBOOK_MESSENGER'], true);
+        $channelType = (string) InboundMessageService::channelTypeOf((int) $row->tenant_id, (int) $row->channel_account_id);
+        $hasWindow = in_array($channelType, ['WHATSAPP', 'INSTAGRAM_DM', 'FACEBOOK_MESSENGER'], true);
 
         return response()->json([
             'conversation' => ['id' => $row->public_id, 'state' => $row->control_state, 'epoch' => (int) $row->control_epoch,
-                'ai_enabled' => InboundMessageService::aiEnabled((int) $row->tenant_id),
+                // EVP-242: the switches of this conversation's channel.
+                'ai_enabled' => InboundMessageService::aiEnabled((int) $row->tenant_id, $channelType),
                 'handoff' => $this->lastHandoff((int) $row->tenant_id, (int) $row->id),
-                'copilot_enabled' => InboundMessageService::copilotEnabled((int) $row->tenant_id),
+                'copilot_enabled' => InboundMessageService::copilotEnabled((int) $row->tenant_id, $channelType),
                 'reply_window' => $hasWindow ? ['closes_at' => app(ChannelPolicy::class)
                     ->windowClosesAt((int) $row->tenant_id, (int) $row->id, (int) $row->channel_account_id)?->toISOString()] : null],
             'data' => $messages->map(fn ($m) => [

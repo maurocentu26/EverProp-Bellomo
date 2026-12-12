@@ -113,20 +113,27 @@ final class ReconcileConversations extends Command
         // a recent unanswered visitor go to humans. Bounded to recent activity: rows that predate the runtime got
         // control_state AI_ACTIVE by column default (forward 2026-09-29.002) and must not flood the inbox.
         $orphaned = 0;
-        // Tenants whose assistant is on are excluded up front, so they cannot fill the 500-row page.
-        $aiOn = InboundMessageService::aiAvailable()
-            ? DB::table('tenants')->whereRaw("JSON_EXTRACT(settings_json, '$.conversations.ai_enabled') = CAST('true' AS JSON)")->pluck('id')->all()
-            : [];
-        $candidates = DB::table('conversations')->whereIn('control_state', ConversationControl::BOT_STATES)
-            ->when($aiOn !== [], fn ($q) => $q->whereNotIn('tenant_id', $aiOn))
-            ->where('status', 'OPEN')->whereNull('closed_at')
-            ->where('last_inbound_at', '>=', now()->subHours((int) config('conversations.ai_off_sweep_hours', 72)))
-            ->where(fn ($q) => $q->whereNull('last_outbound_at')->orWhereColumn('last_inbound_at', '>', 'last_outbound_at'))
+        // Conversations of a (tenant, channel) whose assistant is on are excluded up front, so they cannot fill the
+        // 500-row page (EVP-242: per channel). Conservative: anything the SQL cannot read as on is decided per row below.
+        $mode = "JSON_EXTRACT(t.settings_json, CONCAT('$.conversations.channel_modes.', ca.channel_type))";
+        $aiOn = "ca.channel_type IN ('".implode("','", InboundMessageService::AI_CHANNELS)."') AND ("
+            ."JSON_UNQUOTE($mode) = 'AUTONOMOUS' OR ($mode IS NULL"
+            ." AND COALESCE(JSON_TYPE(JSON_EXTRACT(t.settings_json, '$.conversations.channel_modes')), 'OBJECT') = 'OBJECT'"
+            ." AND JSON_EXTRACT(t.settings_json, '$.conversations.ai_enabled') = CAST('true' AS JSON)))";
+        $candidates = DB::table('conversations as c')
+            ->join('channel_accounts as ca', fn ($j) => $j->on('ca.id', '=', 'c.channel_account_id')->on('ca.tenant_id', '=', 'c.tenant_id'))
+            ->join('tenants as t', 't.id', '=', 'c.tenant_id')
+            ->whereIn('c.control_state', ConversationControl::BOT_STATES)
+            // NULL (a missing key) must not exclude the row: NOT NULL is NULL in SQL.
+            ->when(InboundMessageService::aiAvailable(), fn ($q) => $q->whereRaw("NOT COALESCE(($aiOn), FALSE)"))
+            ->where('c.status', 'OPEN')->whereNull('c.closed_at')
+            ->where('c.last_inbound_at', '>=', now()->subHours((int) config('conversations.ai_off_sweep_hours', 72)))
+            ->where(fn ($q) => $q->whereNull('c.last_outbound_at')->orWhereColumn('c.last_inbound_at', '>', 'c.last_outbound_at'))
             // ponytail: oldest unanswered first; >500 rows failing on every run would still starve the rest (then page by id).
-            ->orderBy('last_inbound_at')->limit(500)->get(['id', 'tenant_id']);
+            ->orderBy('c.last_inbound_at')->limit(500)->get(['c.id', 'c.tenant_id', 'ca.channel_type']);
         foreach ($candidates as $c) {
-            if (InboundMessageService::aiEnabled((int) $c->tenant_id)) {
-                continue; // switched on after the list above was read
+            if (InboundMessageService::aiEnabled((int) $c->tenant_id, (string) $c->channel_type)) {
+                continue; // this channel's assistant is on (or was switched on after the list above was read)
             }
             try {
                 $orphaned += (int) InboundMessageService::handOffOrphanedBotConversation((int) $c->tenant_id, (int) $c->id);

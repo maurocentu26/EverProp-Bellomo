@@ -83,7 +83,7 @@ final class AiSettingsTest extends TestCase
         $this->webConversation($tenant);
         $this->assertSame('WAITING_HUMAN', DB::table('conversations')->where('tenant_id', $tenant->id)->value('control_state'));
         $this->assertSame(1, DB::table('messages')->where('tenant_id', $tenant->id)->where('direction', 'INBOUND')->count());
-        $this->assertTrue(InboundMessageService::copilotEnabled($tenant->id));
+        $this->assertTrue(InboundMessageService::copilotEnabled($tenant->id, 'WEB_CHAT'));
         Queue::assertNotPushed(RunAgentJob::class);
     }
 
@@ -112,16 +112,16 @@ final class AiSettingsTest extends TestCase
         }
         $this->actingAs($admin)->withHeaders($this->tenantHeaders($b))
             ->putJson('/api/v1/admin/conversations-ai', ['mode' => 'AUTONOMOUS'])->assertNotFound();
-        $this->assertFalse(InboundMessageService::aiEnabled($a->id));
-        $this->assertFalse(InboundMessageService::aiEnabled($b->id));
+        $this->assertFalse(InboundMessageService::aiEnabled($a->id, 'WEB_CHAT'));
+        $this->assertFalse(InboundMessageService::aiEnabled($b->id, 'WEB_CHAT'));
     }
 
     public function test_a_tenant_without_settings_has_the_assistant_and_copilot_off(): void
     {
         $tenant = $this->tenant();
 
-        $this->assertFalse(InboundMessageService::aiEnabled($tenant->id));
-        $this->assertFalse(InboundMessageService::copilotEnabled($tenant->id));
+        $this->assertFalse(InboundMessageService::aiEnabled($tenant->id, 'WEB_CHAT'));
+        $this->assertFalse(InboundMessageService::copilotEnabled($tenant->id, 'WEB_CHAT'));
         $this->webConversation($tenant);
         $this->assertSame('WAITING_HUMAN', DB::table('conversations')->where('tenant_id', $tenant->id)->value('control_state'));
         Queue::assertNothingPushed();
@@ -135,8 +135,8 @@ final class AiSettingsTest extends TestCase
         $this->actingAs($admin)->withHeaders($this->tenantHeaders($a))->putJson('/api/v1/admin/conversations-ai', ['ai_enabled' => true])
             ->assertOk()->assertJsonPath('data.ai_enabled', true)->assertJsonPath('data.copilot_enabled', false)->assertJsonPath('data.ai_available', true);
 
-        $this->assertTrue(InboundMessageService::aiEnabled($a->id));
-        $this->assertFalse(InboundMessageService::aiEnabled($b->id), 'another tenant keeps its own switch');
+        $this->assertTrue(InboundMessageService::aiEnabled($a->id, 'WEB_CHAT'));
+        $this->assertFalse(InboundMessageService::aiEnabled($b->id, 'WEB_CHAT'), 'another tenant keeps its own switch');
         $this->webConversation($a);
         $this->assertSame('AI_ACTIVE', DB::table('conversations')->where('tenant_id', $a->id)->value('control_state'));
 
@@ -164,8 +164,8 @@ final class AiSettingsTest extends TestCase
         $adminA = $this->user($a, RoleCode::TENANT_ADMIN);
         $this->actingAs($adminA)->withHeaders($this->tenantHeaders($b))->getJson('/api/v1/admin/conversations-ai')->assertNotFound(); // generic, like every cross-tenant read
         $this->actingAs($adminA)->withHeaders($this->tenantHeaders($b))->putJson('/api/v1/admin/conversations-ai', ['ai_enabled' => true])->assertNotFound();
-        $this->assertFalse(InboundMessageService::aiEnabled($b->id));
-        $this->assertFalse(InboundMessageService::aiEnabled($a->id));
+        $this->assertFalse(InboundMessageService::aiEnabled($b->id, 'WEB_CHAT'));
+        $this->assertFalse(InboundMessageService::aiEnabled($a->id, 'WEB_CHAT'));
     }
 
     public function test_the_platform_switch_still_wins_over_the_tenant(): void
@@ -173,8 +173,8 @@ final class AiSettingsTest extends TestCase
         $tenant = $this->tenant($this->on());
         config(['conversations.ai_enabled' => false, 'agent.llm_provider' => 'disabled']);
 
-        $this->assertFalse(InboundMessageService::aiEnabled($tenant->id));
-        $this->assertFalse(InboundMessageService::copilotEnabled($tenant->id));
+        $this->assertFalse(InboundMessageService::aiEnabled($tenant->id, 'WEB_CHAT'));
+        $this->assertFalse(InboundMessageService::copilotEnabled($tenant->id, 'WEB_CHAT'));
         $this->actingAs($this->user($tenant, RoleCode::TENANT_ADMIN))->withHeaders($this->tenantHeaders($tenant))
             ->getJson('/api/v1/admin/conversations-ai')->assertOk()
             ->assertJsonPath('data.ai_enabled', true)->assertJsonPath('data.ai_available', false)->assertJsonPath('data.copilot_available', false);
@@ -296,7 +296,7 @@ final class AiSettingsTest extends TestCase
     public function test_a_malformed_tenant_setting_reads_as_off_and_can_be_fixed_by_the_admin(): void
     {
         $tenant = $this->tenant(['conversations' => 'legacy']);
-        $this->assertFalse(InboundMessageService::aiEnabled($tenant->id));
+        $this->assertFalse(InboundMessageService::aiEnabled($tenant->id, 'WEB_CHAT'));
 
         $this->actingAs($this->user($tenant, RoleCode::TENANT_ADMIN))->withHeaders($this->tenantHeaders($tenant) + ['X-Request-Id' => "bad\nid"])
             ->putJson('/api/v1/admin/conversations-ai', ['ai_enabled' => true])->assertOk()->assertJsonPath('data.ai_enabled', true);

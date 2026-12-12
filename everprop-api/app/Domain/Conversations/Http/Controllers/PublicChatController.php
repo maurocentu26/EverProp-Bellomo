@@ -44,7 +44,7 @@ final class PublicChatController extends Controller
         $visitor = 'visitor:'.$sessionId;
         $contact = $contacts->resolve($tenantId, [], ['channel_type' => 'WEB_CHAT', 'provider_user_id' => $visitor], $now);
 
-        $ai = InboundMessageService::aiEnabled($tenantId);
+        $ai = InboundMessageService::aiEnabled($tenantId, 'WEB_CHAT');
         DB::transaction(function () use ($tenantId, $channel, $sessionId, $token, $now, $expires, $contact, $request, $ai): void {
             $conversationId = (int) DB::table('conversations')->insertGetId([
                 'tenant_id' => $tenantId, 'public_id' => (string) Str::uuid(), 'contact_id' => $contact['id'],

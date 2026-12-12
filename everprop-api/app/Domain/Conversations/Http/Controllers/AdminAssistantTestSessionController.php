@@ -88,7 +88,7 @@ final class AdminAssistantTestSessionController extends Controller
                 ];
             })->values()->all(),
             'meta' => [
-                'ai_enabled' => InboundMessageService::aiEnabled($tenantId),
+                'ai_enabled' => InboundMessageService::aiEnabled($tenantId, 'WEB_CHAT'),
                 'has_web_channel' => $this->activeWebChannelId($tenantId) !== null,
             ],
         ])->header('Cache-Control', 'private, no-store');
@@ -110,7 +110,7 @@ final class AdminAssistantTestSessionController extends Controller
         $sessionPublicId = (string) Str::uuid();
         $conversationPublicId = (string) Str::uuid();
         $now = CarbonImmutable::now('UTC');
-        $ai = InboundMessageService::aiEnabled($tenantId);
+        $ai = InboundMessageService::aiEnabled($tenantId, 'WEB_CHAT');
         $title = isset($data['title']) && trim($data['title']) !== '' ? trim($data['title']) : null;
 
         $contact = $contacts->resolve(
@@ -217,7 +217,7 @@ final class AdminAssistantTestSessionController extends Controller
                 'created_by_name' => $row->created_by_name !== null ? (string) $row->created_by_name : null,
                 'created_at' => (string) $row->created_at,
                 'finished_at' => $row->finished_at !== null ? (string) $row->finished_at : null,
-                'ai_enabled' => InboundMessageService::aiEnabled($tenantId),
+                'ai_enabled' => InboundMessageService::aiEnabled($tenantId, 'WEB_CHAT'),
                 'messages' => $messages,
             ],
         ])->header('Cache-Control', 'private, no-store');

@@ -48,7 +48,7 @@ final class ToolExecutions
                 throw new ToolError('STALE_CONTROL', 'La conversación ya no está a cargo del asistente.');
             }
             // Switched off mid-turn (EVP-L01): no lead, interest or visit request after the admin turned it off.
-            if (! InboundMessageService::aiEnabled($context->tenantId)) {
+            if (! InboundMessageService::aiEnabled($context->tenantId, $context->channelType)) {
                 throw new ToolError('STALE_CONTROL', 'El asistente está apagado para este cliente.'); // same contract code as a takeover
             }
             $result = $effect();
