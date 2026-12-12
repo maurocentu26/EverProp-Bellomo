@@ -54,7 +54,7 @@ final class DerivarAAsesor implements AgentTool
 
     public function execute(ToolContext $context, array $arguments, ToolExecutions $executions): array
     {
-        if (! InboundMessageService::aiEnabled($context->tenantId)) {
+        if (! InboundMessageService::aiEnabled($context->tenantId, $context->channelType)) {
             throw new ToolError('STALE_CONTROL', 'El asistente fue desactivado para esta organización.');
         }
 

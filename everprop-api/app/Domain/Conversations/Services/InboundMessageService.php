@@ -28,6 +28,12 @@ final class InboundMessageService
      */
     public const HAS_TEXT_SQL = "text_body REGEXP '[^[:space:]]'";
 
+    /** EVP-242: channel types whose assistant mode the tenant admin sets one by one; the assistant never answers any other type. */
+    public const AI_CHANNELS = ['WEB_CHAT', 'INSTAGRAM_DM', 'FACEBOOK_MESSENGER', 'WHATSAPP'];
+
+    /** Panel mode => [assistant answers, copilot drafts], as AdminAiSettingsController always stored them. */
+    public const MODE_SWITCHES = ['AUTONOMOUS' => [true, true], 'COPILOT' => [false, true], 'DISABLED' => [false, false]];
+
     public static function hasText(?string $text): bool
     {
         return $text !== null && preg_match('/\S/', $text) === 1;
@@ -60,7 +66,12 @@ final class InboundMessageService
         // G2: the assistant answers text turns of conversations under bot control (checked again in the job).
         // Read before storing so the message's transaction knows whether a person must be told (EVP-126).
         // A failed read must not 500 (a retry would replay and skip the rest): fail closed, i.e. assistant off.
-        $ai = rescue(fn () => self::aiEnabled($message->tenantId), false, false);
+        // EVP-242: the mode of this message's channel (Instagram can be on while the web chat is off), read once.
+        $ai = rescue(function () use ($message): bool {
+            $channel = self::channelTypeOf($message->tenantId, $message->channelAccountId);
+
+            return $channel !== null && self::aiEnabled($message->tenantId, $channel);
+        }, false, false);
 
         try {
             $result = DB::transaction(fn (): array => $this->persist($message, $contact['id'], $identityId ?: null, $ai), 3);
@@ -212,7 +223,7 @@ final class InboundMessageService
             'provider_thread_id' => $message->threadId,
             'status' => 'OPEN',
             'bot_mode' => $ai ? 'BOT_FIRST' : 'HUMAN_FIRST',
-            // With the assistant off for this tenant nobody would answer an AI_ACTIVE conversation.
+            // With the assistant off for this tenant's channel nobody would answer an AI_ACTIVE conversation.
             'control_state' => $ai ? 'AI_ACTIVE' : 'WAITING_HUMAN',
             'last_activity_at' => $now->format('Y-m-d H:i:s.v'),
         ]);
@@ -262,14 +273,16 @@ final class InboundMessageService
     }
 
     /**
-     * The assistant answers this tenant's conversations only when the platform allows it (env, global kill switch)
-     * AND the tenant's admin switched it on (EVP-L01, off by default). Read from the database on every call so a
-     * switch takes effect without a redeploy. Fail-safe: in production a synchronous queue would run the model call
-     * inside the visitor's (or Meta's webhook) request and lose delayed retries, so the assistant stays off.
+     * The assistant answers this tenant's conversations of a channel type (channel_accounts.channel_type) only when
+     * the platform allows it (env, global kill switch) AND the tenant's admin switched it on for that channel (EVP-L01,
+     * off by default; EVP-242 per channel). Read from the database on every call so a switch takes effect without a
+     * redeploy. Fail-safe: in production a synchronous queue would run the model call inside the visitor's (or Meta's
+     * webhook) request and lose delayed retries, so the assistant stays off. The channel is required: an unknown or
+     * empty one reads as off.
      */
-    public static function aiEnabled(int $tenantId): bool
+    public static function aiEnabled(int $tenantId, string $channelType): bool
     {
-        return self::aiAvailable() && self::tenantSwitch($tenantId, 'ai_enabled');
+        return self::aiAvailable() && self::tenantSwitches($tenantId, $channelType)[0];
     }
 
     /** Platform-level gate for the assistant, before any tenant switch. */
@@ -280,9 +293,9 @@ final class InboundMessageService
     }
 
     /** Copilot drafts for this tenant: platform switch, a configured provider and the tenant's own switch. */
-    public static function copilotEnabled(int $tenantId): bool
+    public static function copilotEnabled(int $tenantId, string $channelType): bool
     {
-        return self::copilotAvailable() && self::tenantSwitch($tenantId, 'copilot_enabled');
+        return self::copilotAvailable() && self::tenantSwitches($tenantId, $channelType)[1];
     }
 
     public static function copilotAvailable(): bool
@@ -290,15 +303,51 @@ final class InboundMessageService
         return (bool) config('conversations.copilot_enabled') && config('agent.llm_provider') !== 'disabled';
     }
 
+    /** The channel type of one of this tenant's channel accounts (null if it is not the tenant's). */
+    public static function channelTypeOf(int $tenantId, int $channelAccountId): ?string
+    {
+        $type = DB::table('channel_accounts')->where('tenant_id', $tenantId)->where('id', $channelAccountId)->value('channel_type');
+
+        return $type === null ? null : (string) $type;
+    }
+
     /**
      * Tenant switches live in tenants.settings_json.conversations (ADR 0005 exception until tenant_config_versions
-     * exists, like usage.monthly_cap_micros). Missing or non-true = off.
+     * exists, like usage.monthly_cap_micros). `ai_enabled` / `copilot_enabled` are the tenant default; EVP-242:
+     * `channel_modes` {"INSTAGRAM_DM": "AUTONOMOUS", ...} overrides it for one of AI_CHANNELS. A tenant that never
+     * set a channel keeps the default in those channels (no change on deploy). Missing, malformed or non-true = off:
+     * a channel mode present but not one of MODE_SWITCHES, or a channel_modes that is not an object, is DISABLED.
+     *
+     * @return array<string, array{0: bool, 1: bool}> [assistant, copilot] per AI_CHANNELS entry, '*' = tenant default
      */
-    private static function tenantSwitch(int $tenantId, string $key): bool
+    public static function channelSwitches(mixed $conversations): array
     {
+        $c = is_array($conversations) ? $conversations : [];
+        $switches = ['*' => [($c['ai_enabled'] ?? false) === true, ($c['copilot_enabled'] ?? false) === true]];
+        $own = $c['channel_modes'] ?? [];
+        foreach (self::AI_CHANNELS as $channel) {
+            $mode = is_array($own) ? ($own[$channel] ?? null) : 'MALFORMED';
+            $switches[$channel] = $mode === null ? $switches['*'] : (self::MODE_SWITCHES[is_string($mode) ? $mode : ''] ?? self::MODE_SWITCHES['DISABLED']);
+        }
+
+        return $switches;
+    }
+
+    /** @param array{0: bool, 1: bool} $switch */
+    public static function modeOf(array $switch): string
+    {
+        return $switch[0] ? 'AUTONOMOUS' : ($switch[1] ? 'COPILOT' : 'DISABLED');
+    }
+
+    /** @return array{0: bool, 1: bool} one read of the tenant's settings: [assistant, copilot]; other channel types are off */
+    private static function tenantSwitches(int $tenantId, string $channelType): array
+    {
+        if (! in_array($channelType, self::AI_CHANNELS, true)) {
+            return self::MODE_SWITCHES['DISABLED'];
+        }
         $settings = json_decode((string) DB::table('tenants')->where('id', $tenantId)->value('settings_json'), true);
 
-        return is_array($settings) && ($settings['conversations'][$key] ?? false) === true;
+        return self::channelSwitches(is_array($settings) ? ($settings['conversations'] ?? null) : null)[$channelType];
     }
 
     /** @return array{message_id: int, conversation_id: int, conversation_public_id: string, sequence: int}|null */

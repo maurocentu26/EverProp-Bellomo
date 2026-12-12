@@ -65,7 +65,7 @@ final class AgentCoordinator
             return 'SKIPPED_NOT_BOT';
         }
         // A turn queued before the assistant was switched off must not call the model.
-        if (! InboundMessageService::aiEnabled($tenantId)) {
+        if (! InboundMessageService::aiEnabled($tenantId, (string) $conversation->channel_type)) {
             InboundMessageService::handOffOrphanedBotConversation($tenantId, $conversationId);
 
             return 'SKIPPED_AI_DISABLED';
@@ -149,13 +149,14 @@ final class AgentCoordinator
     {
         $this->startedAt = hrtime(true) / 1e9;
         $this->deadline = (int) config('agent.copilot_deadline_seconds'); // the advisor's HTTP request (php-fpm cuts at 35 s)
-        if (! InboundMessageService::copilotEnabled($tenantId)) {
-            throw new CopilotFailure('COPILOT_DISABLED');
-        }
         $conversation = DB::table('conversations as c')
             ->join('channel_accounts as ca', fn ($j) => $j->on('ca.id', '=', 'c.channel_account_id')->on('ca.tenant_id', '=', 'c.tenant_id'))
             ->where('c.tenant_id', $tenantId)->where('c.id', $conversationId)
             ->first(['c.contact_id', 'c.channel_account_id', 'c.control_state', 'c.control_epoch', 'ca.channel_type']);
+        // EVP-242: the copilot follows the mode of the conversation's channel (a missing one: NOT_IN_CONTROL below).
+        if ($conversation === null ? ! InboundMessageService::copilotAvailable() : ! InboundMessageService::copilotEnabled($tenantId, (string) $conversation->channel_type)) {
+            throw new CopilotFailure('COPILOT_DISABLED');
+        }
         if ($conversation?->control_state !== 'HUMAN_ACTIVE') {
             throw new CopilotFailure('NOT_IN_CONTROL');
         }

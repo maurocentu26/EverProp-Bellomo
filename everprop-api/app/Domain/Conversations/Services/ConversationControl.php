@@ -71,10 +71,10 @@ final class ConversationControl
         $pendingSequence = null;
 
         $result = DB::transaction(function () use ($tenantId, $conversationId, $user, $reason, &$pendingSequence): array {
-            if (! InboundMessageService::aiEnabled($tenantId)) {
+            $conversation = $this->lock($tenantId, $conversationId);
+            if (! InboundMessageService::aiEnabled($tenantId, (string) InboundMessageService::channelTypeOf($tenantId, (int) $conversation->channel_account_id))) {
                 throw new ConversationConflict('AI_DISABLED', 'La IA todavía no está habilitada para responder.');
             }
-            $conversation = $this->lock($tenantId, $conversationId);
             if (! in_array($conversation->control_state, ['HUMAN_ACTIVE', 'WAITING_HUMAN'], true)) {
                 throw new ConversationConflict('INVALID_TRANSITION', 'Solo se puede reanudar la IA desde control humano.');
             }
@@ -345,7 +345,7 @@ final class ConversationControl
             $conversation = $this->lock($tenantId, $conversationId);
             $this->assertBotControl($conversation, $expectedEpoch);
             // Switched off while the model was thinking (EVP-L01): the reply must not go out.
-            if (! InboundMessageService::aiEnabled($tenantId)) {
+            if (! InboundMessageService::aiEnabled($tenantId, (string) InboundMessageService::channelTypeOf($tenantId, (int) $conversation->channel_account_id))) {
                 throw new ConversationConflict('AI_DISABLED', 'La IA está apagada para este cliente.');
             }
 
