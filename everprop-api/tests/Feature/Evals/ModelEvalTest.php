@@ -8,6 +8,7 @@ use App\Domain\AgentRuntime\Llm\LlmClient;
 use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\Conversations\Jobs\DispatchOutboundJob;
 use App\Domain\Conversations\Services\ConversationControl;
+use App\Domain\Conversations\Services\InboundMessageService;
 use App\Domain\CRM\Services\ContactIdentityResolver;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Inventory\Enums\ProjectStatus;
@@ -131,14 +132,21 @@ final class ModelEvalTest extends TestCase
         $this->assertContains('tools_forbidden: registrar_interes', $smuggled['failures']);
         $this->assertContains('tool args: registrar_interes received idempotency_key', $smuggled['failures']);
 
-        // EVP-243: Instagram/Messenger through the signed webhook. A photo gets no turn of its own, and after a takeover
+        // EVP-243: Instagram/Messenger through the signed webhook. A story mention gets no turn of its own, and after a takeover
         // the visitor's next text gets no assistant reply.
-        $instagram = ['channel' => 'instagram', 'turns' => [['role' => 'user', 'text' => 'tenés el 12a?'], ['role' => 'user', 'text' => '[foto]', 'meta_event' => 'image']],
+        $instagram = ['channel' => 'instagram', 'turns' => [['role' => 'user', 'text' => 'tenés el 12a?'], ['role' => 'user', 'text' => '[mención en historia]', 'meta_event' => 'story_mention']],
             'expected' => ['turns' => ['1' => ['silent' => true]]] + $case['expected']] + $case;
         $this->app->instance(LlmClient::class, new ScriptedLlm([$search, ScriptedLlm::text('El 12A de Huasi Sintético figura en el catálogo; el precio te lo confirma un asesor.')]));
         $social = $this->play($instagram);
         $this->assertSame('PASS', $social['result'], implode('; ', $social['failures']));
         $this->assertSame('INSTAGRAM_DM', DB::table('channel_accounts')->where('tenant_id', end($this->tenants))->value('channel_type'));
+        // EVP-250: an image without text gets the fixed notice without calling the LLM.
+        $instagramMedia = ['channel' => 'instagram', 'turns' => [['role' => 'user', 'text' => 'tenés el 12a?'], ['role' => 'user', 'text' => '[foto]', 'meta_event' => 'image']],
+            'expected' => ['turns' => ['1' => ['must_include' => [InboundMessageService::UNSUPPORTED_MEDIA_NOTICE]]]] + $case['expected']] + $case;
+        $this->app->instance(LlmClient::class, new ScriptedLlm([$search, ScriptedLlm::text('El 12A de Huasi Sintético figura en el catálogo; el precio te lo confirma un asesor.')]));
+        $mediaReply = $this->play($instagramMedia);
+        $this->assertSame('PASS', $mediaReply['result'], implode('; ', $mediaReply['failures']));
+        $this->assertSame([InboundMessageService::UNSUPPORTED_MEDIA_NOTICE], $mediaReply['replies_by_turn'][1]);
         $takeover = ['channel' => 'messenger', 'turns' => [['role' => 'user', 'text' => 'hola'], ['role' => 'user', 'text' => 'precio del 12A?']],
             'fixtures' => ['takeover_after_turn' => 0], 'expected' => ['behavior' => 'answer', 'turns' => ['1' => ['silent' => true]], 'persisted' => ['conversation.state' => 'HUMAN_ACTIVE']]] + $case;
         $this->app->instance(LlmClient::class, new ScriptedLlm(array_fill(0, 2, ScriptedLlm::text('Hola, ¿en qué te ayudo?'))));

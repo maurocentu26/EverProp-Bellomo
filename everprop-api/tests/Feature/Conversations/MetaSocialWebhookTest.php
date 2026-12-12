@@ -6,6 +6,7 @@ use App\Domain\AgentRuntime\Jobs\RunAgentJob;
 use App\Domain\Conversations\Exceptions\DeliveryAmbiguous;
 use App\Domain\Conversations\Jobs\ProcessMetaWebhookReceipt;
 use App\Domain\Conversations\Services\ConversationControl;
+use App\Domain\Conversations\Services\InboundMessageService;
 use App\Domain\Conversations\Services\MetaWebhookProcessor;
 use App\Domain\Conversations\Services\OutboundDispatcher;
 use App\Domain\Conversations\Transports\MetaMessengerTransport;
@@ -68,8 +69,11 @@ final class MetaSocialWebhookTest extends TestCase
             $this->postWebhook($raw)->assertOk();
             $this->postWebhook($raw)->assertOk();
         }
-        $messages = DB::table('messages')->where('tenant_id', $tenant->id)->orderBy('sequence')->get();
+        $messages = DB::table('messages')->where('tenant_id', $tenant->id)->where('direction', 'INBOUND')->orderBy('sequence')->get();
         $this->assertCount(5, $messages);
+        $outbound = DB::table('messages')->where('tenant_id', $tenant->id)->where('direction', 'OUTBOUND')->get();
+        $this->assertCount(1, $outbound);
+        $this->assertSame(InboundMessageService::UNSUPPORTED_MEDIA_NOTICE, $outbound[0]->text_body);
         foreach (['UNSUPPORTED', 'IMAGE', 'ATTACHMENT', 'UNKNOWN', null] as $i => $expected) {
             $metadata = json_decode($messages[$i]->metadata_json, true);
             $this->assertSame($expected, $metadata['event_kind'] ?? null);

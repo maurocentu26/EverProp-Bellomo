@@ -28,6 +28,15 @@ final class InboundMessageService
      */
     public const HAS_TEXT_SQL = "text_body REGEXP '[^[:space:]]'";
 
+    /** Message types whose non-empty text_body triggers an assistant turn (WhatsApp captions share IMAGE/DOCUMENT). */
+    public const TEXT_TURN_TYPES = ['TEXT', 'IMAGE', 'DOCUMENT'];
+
+    /** EVP-250: fixed notice when a visitor sends audio, photo, video or document without text. */
+    public const UNSUPPORTED_MEDIA_NOTICE = 'Por acá no puedo escuchar audios ni ver fotos ni archivos. ¿Me escribís tu consulta en texto?';
+
+    /** @var list<string> */
+    private const MEDIA_TYPES = ['AUDIO', 'IMAGE', 'VIDEO', 'DOCUMENT'];
+
     /** EVP-242: channel types whose assistant mode the tenant admin sets one by one; the assistant never answers any other type. */
     public const AI_CHANNELS = ['WEB_CHAT', 'INSTAGRAM_DM', 'FACEBOOK_MESSENGER', 'WHATSAPP'];
 
@@ -37,6 +46,16 @@ final class InboundMessageService
     public static function hasText(?string $text): bool
     {
         return $text !== null && preg_match('/\S/', $text) === 1;
+    }
+
+    public function isFileWithoutText(InboundMessage $message): bool
+    {
+        if (self::hasText($message->text)) {
+            return false;
+        }
+
+        return in_array($message->type, self::MEDIA_TYPES, true)
+            || ($message->type === 'SYSTEM' && in_array($message->metadata['event_kind'] ?? null, self::MEDIA_TYPES, true));
     }
 
     public function __construct(private readonly ContactIdentityResolver $contacts) {}
@@ -80,11 +99,14 @@ final class InboundMessageService
             return ($this->existing($message) ?? throw new \RuntimeException('Inbound message dedupe failed.')) + ['replayed' => true];
         }
 
-        if ($ai && $message->type === 'TEXT' && self::hasText($message->text)) {
+        if ($ai && in_array($message->type, self::TEXT_TURN_TYPES, true) && self::hasText($message->text)) {
             // EVP-115: delayed so a burst ("hola" / "quería saber" / "precio") gets one turn: earlier turns see the
             // newer text and skip as superseded; the last one answers all of them.
             RunAgentJob::dispatch($message->tenantId, $result['conversation_id'], $result['sequence'])
                 ->delay(max(0, (int) config('agent.burst_window_seconds')));
+        } elseif ($ai && $this->isFileWithoutText($message)) {
+            // EVP-250: fixed notice without invoking the LLM; a failure after storing must not 500 the webhook.
+            rescue(fn () => $this->unsupportedMediaNotice($message->tenantId, $result['conversation_id'], (string) $result['message_id']));
         } elseif (! $ai) {
             // Assistant switched off (rollback) while this conversation was under bot control: nobody would
             // answer it and it would not show under "Esperan asesor". Hand it to a human. The message is already
@@ -238,6 +260,14 @@ final class InboundMessageService
             return;
         }
         $jobId = app(ConversationControl::class)->queueAwayNotice($tenantId, $conversationId, $hours->awayMessage($tenantId), $key);
+        if ($jobId !== null) {
+            DispatchOutboundJob::dispatch($tenantId, $jobId);
+        }
+    }
+
+    private function unsupportedMediaNotice(int $tenantId, int $conversationId, string $key): void
+    {
+        $jobId = app(ConversationControl::class)->queueBotNotice($tenantId, $conversationId, self::UNSUPPORTED_MEDIA_NOTICE, $key);
         if ($jobId !== null) {
             DispatchOutboundJob::dispatch($tenantId, $jobId);
         }
