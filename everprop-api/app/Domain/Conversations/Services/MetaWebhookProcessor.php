@@ -112,6 +112,10 @@ final class MetaWebhookProcessor
         foreach ($this->arrays($messaging) as $event) {
             $msg = is_array($event['message'] ?? null) ? $event['message'] : null;
             if ($msg === null) {
+                if (is_array($event['postback'] ?? null)) {
+                    $this->handleSocialPostback($object, $channelType, $accountId, $identityType, $prefix, $channel, $event, $event['postback']);
+                }
+
                 continue;
             }
             if (($msg['is_echo'] ?? false) === true) {
@@ -119,41 +123,148 @@ final class MetaWebhookProcessor
 
                 continue;
             }
-            $senderId = is_scalar($event['sender']['id'] ?? null) ? trim((string) $event['sender']['id']) : '';
-            $mid = is_scalar($msg['mid'] ?? null) ? trim((string) $msg['mid']) : '';
-            if ($senderId === $accountId) {
+            $senderId = $this->validSocialSender($event, $channelType, $accountId);
+            if ($senderId === null) {
                 continue;
             }
-            if ($senderId === '' || $mid === '' || preg_match('/\A[0-9A-Za-z_.-]{1,128}\z/', $senderId) !== 1) {
+            $mid = is_scalar($msg['mid'] ?? null) ? trim((string) $msg['mid']) : '';
+            if ($mid === '') {
                 DroppedMetaEvents::record('INCOMPLETE_EVENT', $channelType, $accountId);
 
                 continue;
             }
-            $text = is_string($msg['text'] ?? null) ? mb_substr($msg['text'], 0, 4096) : null;
-            $occurredAt = $this->socialTimestamp($event['timestamp'] ?? null);
+            $isQuickReply = is_array($msg['quick_reply'] ?? null);
+            $rawText = is_string($msg['text'] ?? null) ? $msg['text'] : null;
+            $text = $rawText !== null && (! $isQuickReply || trim($rawText) !== '')
+                ? mb_substr($rawText, 0, 4096)
+                : null;
+            $replyToMid = is_scalar($msg['reply_to']['mid'] ?? null) ? trim((string) $msg['reply_to']['mid']) : null;
 
-            $this->inbound->accept(new InboundMessage(
-                tenantId: (int) $channel->tenant_id,
-                channelAccountId: (int) $channel->id,
-                identityChannelType: $identityType,
-                senderProviderId: $senderId,
+            $this->acceptSocialInbound(
+                object: $object,
+                channel: $channel,
+                identityType: $identityType,
+                senderId: $senderId,
                 threadId: $prefix.$senderId,
                 providerMessageId: mb_substr($mid, 0, 191),
                 type: $text !== null ? 'TEXT' : 'SYSTEM',
                 text: $text,
-                media: null,
-                occurredAt: $occurredAt,
-                senderDisplayName: null,
-                senderPhoneE164: null,
-                metadata: array_filter([
-                    'native_object' => $object,
-                    'event_kind' => $text === null ? $this->socialEventKind($msg) : null,
-                    'reply_to_mid' => is_scalar($msg['reply_to']['mid'] ?? null) ? (string) $msg['reply_to']['mid'] : null,
-                ]),
-            ));
+                occurredAt: $this->socialTimestamp($event['timestamp'] ?? null),
+                eventKind: $text !== null ? ($isQuickReply ? 'INTERACTIVE' : null) : $this->socialEventKind($msg),
+                replyToMid: $replyToMid !== null && $replyToMid !== '' ? mb_substr($replyToMid, 0, 191) : null,
+            );
         }
 
         return true;
+    }
+
+    /**
+     * Validates an inbound social sender ID. Self-messages ($senderId === $accountId) are ignored silently;
+     * missing or malformed sender IDs are recorded as INCOMPLETE_EVENT.
+     *
+     * @param  array<string, mixed>  $event
+     */
+    private function validSocialSender(array $event, string $channelType, string $accountId): ?string
+    {
+        $senderId = is_scalar($event['sender']['id'] ?? null) ? trim((string) $event['sender']['id']) : '';
+        if ($senderId === $accountId) {
+            return null;
+        }
+        if ($senderId === '' || preg_match('/\A[0-9A-Za-z_.-]{1,128}\z/', $senderId) !== 1) {
+            DroppedMetaEvents::record('INCOMPLETE_EVENT', $channelType, $accountId);
+
+            return null;
+        }
+
+        return $senderId;
+    }
+
+    /**
+     * Handles a Meta Messenger/Instagram postback (ice breakers, "Empezar" / Get Started button, persistent menu).
+     * Accepts only `postback.title` as visitor text and discards `postback.payload` completely.
+     *
+     * @param  array<string, mixed>  $event
+     * @param  array<string, mixed>  $postback
+     */
+    private function handleSocialPostback(
+        string $object,
+        string $channelType,
+        string $accountId,
+        string $identityType,
+        string $prefix,
+        object $channel,
+        array $event,
+        array $postback,
+    ): void {
+        $senderId = $this->validSocialSender($event, $channelType, $accountId);
+        if ($senderId === null) {
+            return;
+        }
+
+        $title = is_string($postback['title'] ?? null) ? trim($postback['title']) : '';
+        if ($title === '') {
+            DroppedMetaEvents::record('INCOMPLETE_EVENT', $channelType, $accountId);
+
+            return;
+        }
+        $title = mb_substr($title, 0, 512);
+
+        $mid = is_scalar($postback['mid'] ?? null) ? trim((string) $postback['mid']) : '';
+        $providerMessageId = $mid !== ''
+            ? mb_substr($mid, 0, 191)
+            : 'pb:'.hash('sha256', $channel->tenant_id.'|'.$channel->id.'|'.$channelType.'|'.$accountId.'|'.$senderId.'|'.(is_scalar($event['timestamp'] ?? null) ? (string) $event['timestamp'] : '').'|'.$title.'|'.(is_scalar($postback['payload'] ?? null) ? (string) $postback['payload'] : ''));
+
+        $replyToMid = is_scalar($postback['reply_to']['mid'] ?? null)
+            ? trim((string) $postback['reply_to']['mid'])
+            : (is_scalar($event['reply_to']['mid'] ?? null) ? trim((string) $event['reply_to']['mid']) : null);
+
+        $this->acceptSocialInbound(
+            object: $object,
+            channel: $channel,
+            identityType: $identityType,
+            senderId: $senderId,
+            threadId: $prefix.$senderId,
+            providerMessageId: $providerMessageId,
+            type: 'TEXT',
+            text: $title,
+            occurredAt: $this->socialTimestamp($event['timestamp'] ?? null),
+            eventKind: 'INTERACTIVE',
+            replyToMid: $replyToMid !== null && $replyToMid !== '' ? mb_substr($replyToMid, 0, 191) : null,
+        );
+    }
+
+    private function acceptSocialInbound(
+        string $object,
+        object $channel,
+        string $identityType,
+        string $senderId,
+        string $threadId,
+        string $providerMessageId,
+        string $type,
+        ?string $text,
+        CarbonImmutable $occurredAt,
+        ?string $eventKind,
+        ?string $replyToMid,
+    ): void {
+        $this->inbound->accept(new InboundMessage(
+            tenantId: (int) $channel->tenant_id,
+            channelAccountId: (int) $channel->id,
+            identityChannelType: $identityType,
+            senderProviderId: $senderId,
+            threadId: $threadId,
+            providerMessageId: $providerMessageId,
+            type: $type,
+            text: $text,
+            media: null,
+            occurredAt: $occurredAt,
+            senderDisplayName: null,
+            senderPhoneE164: null,
+            metadata: array_filter([
+                'native_object' => $object,
+                'event_kind' => $eventKind,
+                'reply_to_mid' => $replyToMid,
+            ]),
+        ));
     }
 
     /**
@@ -319,7 +430,11 @@ final class MetaWebhookProcessor
             };
         }
 
-        return $attachments !== [] ? 'ATTACHMENT' : 'UNKNOWN';
+        if ($attachments !== []) {
+            return 'ATTACHMENT';
+        }
+
+        return is_array($message['quick_reply'] ?? null) ? 'INTERACTIVE' : 'UNKNOWN';
     }
 
     /** @param array<string, mixed> $message */
