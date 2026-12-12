@@ -31,8 +31,8 @@ final class RegistrarInteres implements AgentTool
     public function description(): string
     {
         return 'Registra el interés del visitante en una propiedad y da de alta el lead para que un asesor lo contacte. '
-            .'Primero prepara un resumen de los datos y la propiedad; el sistema solicita la confirmación explícita del cliente y solo entonces registra el interés. '
-            .'En el chat web pedí antes un teléfono o email y pasalo en contact_phone o contact_email. No inventes datos de contacto.'.PublicInventory::PROPERTY_REF_HINT;
+            .'Primero prepara un resumen corto con la propiedad; el sistema le pide al cliente que diga que sí y solo entonces registra el interés. '
+            .'No pidas datos que el canal ya aporta; si no hay teléfono ni email, pedí uno y pasalo en contact_phone o contact_email (en Instagram o Messenger no lo pidas: derivá). No inventes datos de contacto.'.PublicInventory::PROPERTY_REF_HINT;
     }
 
     public function schema(): array

@@ -120,6 +120,27 @@ final class ConversationAlertsTest extends TestCase
         Notification::assertNotSentTo($bystander, ConversationNeedsAttention::class);
     }
 
+    public function test_qualified_lead_handoff_alert_uses_a_fixed_text_without_the_summary(): void
+    {
+        // EVP-247: the assistant's qualification summary is model text; the alert never repeats it.
+        config(['conversations.ai_enabled' => true]);
+        [$tenant, $token] = $this->widget();
+        $owner = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        $this->send($tenant, $token, 'Busco un lote, pago de contado y quiero visitarlo');
+        $row = DB::table('conversations')->where('tenant_id', $tenant->id)->first(['id', 'contact_id', 'control_epoch']);
+        DB::table('contacts')->where('tenant_id', $tenant->id)->where('id', $row->contact_id)->update(['display_name' => 'Lucía Gómez']);
+
+        app(ConversationControl::class)->requestHuman($tenant->id, (int) $row->id, (int) $row->control_epoch,
+            'QUALIFIED_LEAD: Busca: lote; Pago: contado; Quiere: visitar https://evil.example', suggestedAssigneeId: $owner->id);
+
+        Notification::assertSentTo($owner, ConversationNeedsAttention::class, function (ConversationNeedsAttention $notification) use ($owner): bool {
+            $payload = $notification->toArray($owner);
+
+            return $payload['message'] === 'El asistente marcó como calificada la consulta de Lucía Gómez en Chat web: revisá el resumen.'
+                && ! str_contains(json_encode($payload, JSON_THROW_ON_ERROR), 'evil.example');
+        });
+    }
+
     public function test_reopened_conversation_of_a_disabled_assignee_alerts_managers_not_advisors_who_cannot_see_it(): void
     {
         [$tenant, $token] = $this->widget();

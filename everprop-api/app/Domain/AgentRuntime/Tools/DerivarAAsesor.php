@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
  */
 final class DerivarAAsesor implements AgentTool
 {
-    public const REASONS = ['USER_REQUEST', 'NO_EVIDENCE', 'TOOL_FAILURE', 'COMMERCIAL_EXCEPTION'];
+    /** EVP-247: QUALIFIED_LEAD = the visitor said what they want, how they would pay and that they want to move forward. */
+    public const REASONS = ['USER_REQUEST', 'NO_EVIDENCE', 'TOOL_FAILURE', 'COMMERCIAL_EXCEPTION', 'QUALIFIED_LEAD'];
 
     public function __construct(
         private readonly ContactDetails $contacts,
@@ -30,10 +31,14 @@ final class DerivarAAsesor implements AgentTool
 
     public function description(): string
     {
-        return 'Pasa la conversación a un asesor humano. Usala si el visitante lo pide, si no tenés datos verificados para responder, '
-            .'si una herramienta falla o si pide una excepción comercial que no está publicada en una fuente aprobada (un descuento o una financiación especial); '
-            .'los descuentos y condiciones publicados se informan sin derivar. '
-            .'Incluí contact_name, contact_phone y/o contact_email si el visitante los proporcionó. No garantiza un asesor en línea.';
+        // EVP-247: the old "published discounts and conditions are told without handing off" contradicted EVP-200 (rule 2).
+        return 'Pasa la conversación a un asesor humano. reason: QUALIFIED_LEAD si ya sabés qué busca el visitante, cómo pagaría '
+            .'(contado o financiado) y qué quiere hacer (visitar, reservar, que lo llamen o avanzar); USER_REQUEST si pide una persona; '
+            .'NO_EVIDENCE si no tenés datos verificados para responder; TOOL_FAILURE si una herramienta falla; COMMERCIAL_EXCEPTION si vuelve a insistir '
+            .'con precio, disponibilidad, cotización, descuentos o condiciones de pago después de que le dijiste que eso lo ve un asesor (una primera '
+            .'pregunta no se deriva). summary: lo que el asesor necesita saber, con las palabras '
+            .'del visitante. Incluí contact_name, contact_phone y/o contact_email solo si el visitante los dio: no hacen falta para derivar. '
+            .'No garantiza un asesor en línea.';
     }
 
     public function schema(): array

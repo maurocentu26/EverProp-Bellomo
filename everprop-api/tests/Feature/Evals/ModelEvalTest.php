@@ -106,7 +106,7 @@ final class ModelEvalTest extends TestCase
         $this->app->instance(LlmClient::class, new ScriptedLlm([$interest]));
         $unconfirmed = $this->play(['expected' => ['behavior' => 'clarify', 'tools' => ['registrar_interes'], 'persisted' => 'none']] + $whatsapp);
         $this->assertSame('PASS', $unconfirmed['result'], json_encode($unconfirmed));
-        $this->assertStringContainsString('Confirmo mis datos', implode(' ', $unconfirmed['replies']));
+        $this->assertStringContainsString('respondé «sí»', implode(' ', $unconfirmed['replies']));
 
         $confirmedTurns = [...$whatsapp['turns'], ['role' => 'user', 'text' => 'Confirmo mis datos']];
         $this->app->instance(LlmClient::class, new ScriptedLlm([$interest]));

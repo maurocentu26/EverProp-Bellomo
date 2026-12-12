@@ -33,6 +33,7 @@ export const HANDOFF_REASONS: Record<string, string> = {
   NO_EVIDENCE: "El asistente no tenía datos verificados",
   TOOL_FAILURE: "Falló una consulta del asistente",
   COMMERCIAL_EXCEPTION: "Pide condiciones especiales",
+  QUALIFIED_LEAD: "Cliente calificado, listo para avanzar",
   AI_DISABLED: "Asistente apagado",
 };
 

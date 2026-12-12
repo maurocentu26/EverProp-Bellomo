@@ -95,7 +95,7 @@ Gateway interno recibe contexto confiable {tenant, actor, conversation, run, epo
 | consultar_propiedad | property_id UUID | mismos campos más atributos públicos/fuentes, as_of. Eliminada/retirada/inaccesible devuelve NOT_FOUND. Leer vigente, no copia vectorial. |
 | registrar_interes | property_id UUID; interest_level enum LOW/MEDIUM/HIGH; notes string≤1000 opcional | {interest_id,lead_id,status:PERSISTED,replayed}. Contacto y lead se resuelven desde conversación; nunca acepta tenant ni lead arbitrario ni precio cotizado. CRM policy y visibilidad de propiedad; transacción con outbox. |
 | solicitar_visita | property_id UUID; preferred_slots array 1..3 de {start date-time,end date-time,timezone IANA}; note≤1000 opcional | {request_id,status:REQUESTED,confirmed:false}. Verifica futuro, zona y disponibilidad de propiedad. No invoca store actual que fija SCHEDULED como si calendario hubiera confirmado. |
-| derivar_a_asesor | reason enum USER_REQUEST/NO_EVIDENCE/TOOL_FAILURE/COMMERCIAL_EXCEPTION; summary string≤1500 | {handoff_id,state:WAITING_HUMAN,assigned_user_id:null o UUID}. Backend elige responsable/pool, incrementa epoch y cancela pendientes; no garantiza asesor online. |
+| derivar_a_asesor | reason enum USER_REQUEST/NO_EVIDENCE/TOOL_FAILURE/COMMERCIAL_EXCEPTION/QUALIFIED_LEAD (EVP-247); summary string≤1500 | {handoff_id,state:WAITING_HUMAN,assigned_user_id:null o UUID}. Backend elige responsable/pool, incrementa epoch y cancela pendientes; no garantiza asesor online. |
 
 Ejemplo de schema de escritura:
 

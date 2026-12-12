@@ -139,3 +139,10 @@ test('nontext descriptions are shared, allowlisted and never replace original te
     assert.equal(api.messageDescription({ text: null, type: 'CONTACT', event_kind }), 'Contenido no disponible en el panel. Ver en la aplicación de origen.');
   }
 });
+
+test('the assistant handoff reasons the API can return have a label (EVP-247)', () => {
+  for (const reason of ['USER_REQUEST', 'NO_EVIDENCE', 'TOOL_FAILURE', 'COMMERCIAL_EXCEPTION', 'QUALIFIED_LEAD']) {
+    assert.ok(api.HANDOFF_REASONS[reason], reason);
+  }
+  assert.equal(api.HANDOFF_REASONS.QUALIFIED_LEAD, 'Cliente calificado, listo para avanzar');
+});
