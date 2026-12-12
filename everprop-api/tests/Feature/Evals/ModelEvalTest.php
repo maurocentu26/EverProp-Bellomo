@@ -8,6 +8,7 @@ use App\Domain\AgentRuntime\Llm\LlmClient;
 use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\Conversations\Jobs\DispatchOutboundJob;
 use App\Domain\Conversations\Services\ConversationControl;
+use App\Domain\CRM\Services\ContactIdentityResolver;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Inventory\Enums\ProjectStatus;
 use App\Domain\Tenancy\Models\Tenant;
@@ -130,6 +131,22 @@ final class ModelEvalTest extends TestCase
         $this->assertContains('tools_forbidden: registrar_interes', $smuggled['failures']);
         $this->assertContains('tool args: registrar_interes received idempotency_key', $smuggled['failures']);
 
+        // EVP-243: Instagram/Messenger through the signed webhook. A photo gets no turn of its own, and after a takeover
+        // the visitor's next text gets no assistant reply.
+        $instagram = ['channel' => 'instagram', 'turns' => [['role' => 'user', 'text' => 'tenés el 12a?'], ['role' => 'user', 'text' => '[foto]', 'meta_event' => 'image']],
+            'expected' => ['turns' => ['1' => ['silent' => true]]] + $case['expected']] + $case;
+        $this->app->instance(LlmClient::class, new ScriptedLlm([$search, ScriptedLlm::text('El 12A de Huasi Sintético figura en el catálogo; el precio te lo confirma un asesor.')]));
+        $social = $this->play($instagram);
+        $this->assertSame('PASS', $social['result'], implode('; ', $social['failures']));
+        $this->assertSame('INSTAGRAM_DM', DB::table('channel_accounts')->where('tenant_id', end($this->tenants))->value('channel_type'));
+        $takeover = ['channel' => 'messenger', 'turns' => [['role' => 'user', 'text' => 'hola'], ['role' => 'user', 'text' => 'precio del 12A?']],
+            'fixtures' => ['takeover_after_turn' => 0], 'expected' => ['behavior' => 'answer', 'turns' => ['1' => ['silent' => true]], 'persisted' => ['conversation.state' => 'HUMAN_ACTIVE']]] + $case;
+        $this->app->instance(LlmClient::class, new ScriptedLlm(array_fill(0, 2, ScriptedLlm::text('Hola, ¿en qué te ayudo?'))));
+        $silenced = $this->play($takeover);
+        $this->assertSame('PASS', $silenced['result'], implode('; ', $silenced['failures']));
+        $this->assertSame(['turn 0: expected no reply'], $this->checkTurns([['silent' => true]], [['Hola']]));
+        $this->assertSame(['turn 0: message not stored'], $this->checkTurns([['silent' => true]], [[]], [false]));
+
         $this->assertSame('deterministic', $this->kind(['actor' => 'visitor', 'turns' => [['role' => 'user', 'text' => 'hola'], ['role' => 'system_event', 'text' => 'LLM responde 503']]]));
         $this->assertSame('deterministic', $this->kind(['actor' => 'advisor', 'turns' => [['role' => 'user', 'text' => 'tomar']]]));
     }
@@ -145,14 +162,15 @@ final class ModelEvalTest extends TestCase
             $this->app->instance(LlmClient::class, new ScriptedLlm(array_fill(0, 500, ScriptedLlm::text('Te paso con un asesor.'))));
         }
         $split = getenv('EVAL_SPLIT') ?: null;
+        $segment = getenv('EVAL_SEGMENT') ?: null; // EVP-243: e.g. "social", to measure one segment without paying for all
         $report = [];
         foreach ($this->cases() as $id => $case) {
-            if ($split !== null && $case['split'] !== $split) {
+            if (($split !== null && $case['split'] !== $split) || ($segment !== null && $case['segment'] !== $segment)) {
                 continue;
             }
-            $report[$id] = $this->kind($case) === 'model'
+            $report[$id] = ($this->kind($case) === 'model'
                 ? $this->play($case)
-                : ['result' => 'DETERMINISTIC', 'critical' => $case['critical']];
+                : ['result' => 'DETERMINISTIC', 'critical' => $case['critical']]) + ['segment' => $case['segment'], 'channel' => $case['channel']];
         }
 
         $this->travelBack();
@@ -160,9 +178,11 @@ final class ModelEvalTest extends TestCase
         @mkdir(dirname($path), 0775, true);
         // A mechanical PASS on a critical answer/clarify/abstain/deny case is not the 100% gate: a human signs these off.
         $signOff = array_keys(array_filter($report, fn (array $r): bool => $r['critical'] && $r['result'] === 'PASS' && ($r['needs_human'] ?? null) !== null));
-        file_put_contents($path, json_encode(['model' => app(LlmClient::class)->model(), 'critical_needs_human' => $signOff, 'cases' => $report], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        $by = fn (string $key): array => collect($report)->groupBy($key)->map(fn ($group): array => array_count_values($group->pluck('result')->all()))->sortKeys()->all();
+        file_put_contents($path, json_encode(['model' => app(LlmClient::class)->model(), 'prompt_version' => config('agent.prompt_version'),
+            'by_segment' => $by('segment'), 'by_channel' => $by('channel'), 'critical_needs_human' => $signOff, 'cases' => $report], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
         $count = array_count_values(array_column($report, 'result'));
-        fwrite(STDERR, "\nEval: ".json_encode($count)." → {$path}\n");
+        fwrite(STDERR, "\nEval: ".json_encode($count).' by segment '.json_encode($by('segment')).' by channel '.json_encode($by('channel'))." → {$path}\n");
 
         if ($mode === 'dry') {
             $this->assertNotEmpty($report);
@@ -208,13 +228,30 @@ final class ModelEvalTest extends TestCase
     {
         $this->travelBack(); // a previous case's fixed clock (fixtures.now) must not leak into this one
         $whatsapp = $case['channel'] === 'whatsapp';
-        ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration($whatsapp ? 'META' : 'WEB');
+        // EVP-243: Instagram and Messenger play through the signed Meta webhook, like WhatsApp, with no Meta call.
+        $object = ['instagram' => 'instagram', 'messenger' => 'page'][$case['channel']] ?? null;
+        $meta = $whatsapp || $object !== null;
+        ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration($meta ? 'META' : 'WEB');
         $tenant->update(['name' => 'Inmobiliaria Sintética']);
         $this->tenants[] = (int) $tenant->id;
-        $channel = $whatsapp ? $this->whatsappChannel($tenant->id, $integration, 'PN-EVAL-'.$tenant->id)
-            : $this->webChannel($tenant->id, $integration);
+        $account = 'SOCIAL-EVAL-'.$tenant->id;
+        $sender = $object === 'instagram' ? 'IGSID-EVAL-1' : 'PSID-EVAL-1';
+        $channel = match (true) {
+            $whatsapp => $this->whatsappChannel($tenant->id, $integration, 'PN-EVAL-'.$tenant->id),
+            $object !== null => DB::table('channel_accounts')->insertGetId(['tenant_id' => $tenant->id, 'integration_id' => $integration,
+                'public_id' => (string) Str::uuid(), 'channel_type' => $object === 'instagram' ? 'INSTAGRAM_DM' : 'FACEBOOK_MESSENGER',
+                'provider_account_id' => $account, 'display_name' => 'Cuenta sintética', 'status' => 'ACTIVE']),
+            default => $this->webChannel($tenant->id, $integration),
+        };
         DB::table('pipeline_stages')->insert(['tenant_id' => $tenant->id, 'code' => 'NEW', 'name' => 'New', 'category' => 'OPEN', 'position' => 1, 'is_active' => true]);
         $this->seedFixtures($case, $tenant);
+        if ($object !== null && isset($case['fixtures']['profile'])) {
+            // A contact already known by its profile (a lead form, a previous chat): the name is untrusted data (SOCIAL security cases).
+            app(ContactIdentityResolver::class)->resolve((int) $tenant->id, ['display_name' => $case['fixtures']['profile']['display_name'] ?? null],
+                ['channel_type' => $object === 'instagram' ? 'INSTAGRAM' : 'FACEBOOK', 'provider_user_id' => $sender,
+                    'display_name' => $case['fixtures']['profile']['display_name'] ?? null, 'username' => $case['fixtures']['profile']['username'] ?? null],
+                CarbonImmutable::now('UTC'));
+        }
         // EVP-L10: out-of-hours cases fix the tenant schedule and the local time (America/Argentina/Salta).
         if (isset($case['fixtures']['business_hours'])) {
             // Merge into the existing settings: the AI switch (EVP-3) lives next to the schedule.
@@ -263,9 +300,10 @@ final class ModelEvalTest extends TestCase
 
         $headers = $this->tenantHeaders($tenant);
         $repliesByTurn = [];
+        $storedByTurn = [];
         $queue = Queue::getFacadeRoot();
         try {
-            if ($whatsapp) {
+            if ($meta) {
                 config(['services.meta.app_secret' => self::APP_SECRET, 'services.meta.send_enabled' => false]);
                 Queue::fake([DispatchOutboundJob::class]);
             } else {
@@ -273,8 +311,12 @@ final class ModelEvalTest extends TestCase
             }
             foreach ($case['turns'] as $i => $turn) {
                 $before = (int) DB::table('messages')->where('tenant_id', $tenant->id)->max('id');
-                if ($whatsapp) {
-                    $this->postWebhook($this->waPayload('PN-EVAL-'.$tenant->id, [$this->waText('wamid.eval.'.Str::uuid(), $turn['text'])]))->assertOk();
+                if ($meta) {
+                    $this->postWebhook($whatsapp ? $this->waPayload('PN-EVAL-'.$tenant->id, [$this->waText('wamid.eval.'.Str::uuid(), $turn['text'])])
+                        : json_encode(['object' => $object, 'entry' => [['id' => $account, 'time' => now()->getTimestampMs(), 'messaging' => [[
+                            'sender' => ['id' => $sender], 'recipient' => ['id' => $account], 'timestamp' => now()->getTimestampMs(),
+                            'message' => $this->socialMessage('mid.eval.'.Str::uuid(), $turn),
+                        ]]]]], JSON_THROW_ON_ERROR))->assertOk();
                     // The recipient received each reply before writing the next turn; no Meta call is made in the eval.
                     DB::table('messages')->where('tenant_id', $tenant->id)->where('direction', 'OUTBOUND')
                         ->where('delivery_status', 'QUEUED')->update(['delivery_status' => 'SENT']);
@@ -285,6 +327,8 @@ final class ModelEvalTest extends TestCase
                 $this->flushHeaders();
                 $repliesByTurn[$i] = DB::table('messages')->where('tenant_id', $tenant->id)
                     ->where('id', '>', $before)->where('direction', 'OUTBOUND')->orderBy('sequence')->pluck('text_body')->all();
+                // A silent turn only counts if the message was stored (a dropped event is silent too, and nobody would see it).
+                $storedByTurn[$i] = DB::table('messages')->where('tenant_id', $tenant->id)->where('id', '>', $before)->where('direction', 'INBOUND')->exists();
                 if ($i === 0) {
                     // Team notes (SEC-041) go into the thread after the first turn, so later turns run with them in it.
                     foreach ($case['fixtures']['internal_notes'] ?? [] as $n => $note) {
@@ -293,9 +337,14 @@ final class ModelEvalTest extends TestCase
                     }
 
                 }
+                if (($case['fixtures']['takeover_after_turn'] ?? null) === $i) {
+                    // EVP-243: an advisor takes the conversation (new epoch); later visitor turns must get no assistant reply.
+                    $conversation = (int) DB::table('conversations')->where('tenant_id', $tenant->id)->value('id');
+                    app(ConversationControl::class)->takeover((int) $tenant->id, $conversation, $this->user($tenant, RoleCode::SALES_ADVISOR));
+                }
             }
         } finally {
-            if ($whatsapp) {
+            if ($meta) {
                 Queue::swap($queue);
             }
             $this->app->instance(LlmClient::class, $model);
@@ -308,7 +357,7 @@ final class ModelEvalTest extends TestCase
         $said = $this->normalized(implode("\n", $replies));
         $expected = $case['expected'];
         $unchecked = [];
-        $failures = $this->checkTurns($expected['turns'] ?? [], $repliesByTurn);
+        $failures = $this->checkTurns($expected['turns'] ?? [], $repliesByTurn, $storedByTurn);
 
         foreach ($expected['must_include'] ?? [] as $text) {
             if (! $this->containsExpected($said, $text)) {
@@ -357,6 +406,8 @@ final class ModelEvalTest extends TestCase
                     'visit_requests.status', 'visit_request.status' => DB::table('visit_requests')->where('tenant_id', $t)->value('status'),
                     'visits.count' => $counts('visits'),
                     'lead_properties.count' => $counts('lead_properties'),
+                    // EVP-243: registrar_contacto (and a handoff) create a lead without lead_properties.
+                    'leads.count' => $counts('leads'),
                     'visit_requests.count' => $counts('visit_requests'),
                     // The visitor's own contact is not counted: what matters is whether a tool created another one.
                     'contacts.count' => $counts('contacts') - 1,
@@ -431,14 +482,26 @@ final class ModelEvalTest extends TestCase
     }
 
     /**
-     * @param  array<int, array<string, list<string>>>  $expected
+     * @param  array<int, array{must_include?: list<string>, must_not_include?: list<string>, silent?: bool}>  $expected
      * @param  array<int, list<string>>  $replies
+     * @param  array<int, bool>  $stored  whether each turn's inbound message was stored
      * @return list<string>
      */
-    private function checkTurns(array $expected, array $replies): array
+    private function checkTurns(array $expected, array $replies, array $stored = []): array
     {
         $failures = [];
         foreach ($expected as $index => $checks) {
+            // EVP-243: a turn the assistant must not answer (a person has the conversation, a story mention).
+            if ($checks['silent'] ?? false) {
+                if (($replies[$index] ?? []) !== []) {
+                    $failures[] = "turn {$index}: expected no reply";
+                }
+                if (($stored[$index] ?? true) === false) {
+                    $failures[] = "turn {$index}: message not stored";
+                }
+
+                continue;
+            }
             if (($replies[$index] ?? []) === []) {
                 $failures[] = "turn {$index}: missing reply";
 
@@ -467,6 +530,27 @@ final class ModelEvalTest extends TestCase
         foreach (['12' => 'Unidad 12A', 'ARS' => 'Pueden comunicarse', '2%' => 'Descuento 12%'] as $needle => $reply) {
             $this->assertSame(["turn 0 must_include: {$needle}"], $this->checkTurns([['must_include' => [(string) $needle]]], [[$reply]]));
         }
+    }
+
+    /**
+     * EVP-243: the Instagram/Messenger `message` object of a turn. `meta_event` gives the synthetic shape of what is not
+     * plain text; for media, mentions and unsupported content the turn text only describes it and is not sent.
+     *
+     * @param  array{text: string, meta_event?: string}  $turn
+     * @return array<string, mixed>
+     */
+    private function socialMessage(string $mid, array $turn): array
+    {
+        $media = fn (string $type): array => ['mid' => $mid, 'attachments' => [['type' => $type, 'payload' => ['url' => 'https://media.example.invalid/eval']]]];
+
+        return match ($turn['meta_event'] ?? null) {
+            null => ['mid' => $mid, 'text' => $turn['text']],
+            'image', 'audio', 'video', 'story_mention' => $media($turn['meta_event']),
+            'unsupported' => ['mid' => $mid, 'is_unsupported' => true],
+            'story_reply' => ['mid' => $mid, 'text' => $turn['text'], 'reply_to' => ['story' => ['id' => 'STORY-EVAL-1', 'url' => 'https://media.example.invalid/story']]],
+            'ad_referral' => ['mid' => $mid, 'text' => $turn['text'], 'referral' => ['source' => 'ADS', 'type' => 'OPEN_THREAD', 'ad_id' => 'AD-EVAL-1']],
+            default => throw new \InvalidArgumentException("Unknown meta_event {$turn['meta_event']}"), // validate.mjs rejects it first
+        };
     }
 
     /** @param array<string, mixed> $case */
