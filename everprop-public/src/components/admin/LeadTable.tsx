@@ -157,26 +157,16 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
               }}
               className="lead-mobile-card cursor-pointer transition-colors hover:bg-muted/50"
             >
-              {/* Zona 1: Identidad + Estado + Menú ⋯ */}
+              {/* Zona 1: Identidad (Avatar + Nombre + Menú ⋯) */}
               <div className="lead-mobile-head">
-                <Avatar className="size-10 shrink-0 border border-slate-100 dark:border-slate-800">
+                <Avatar className="size-9 shrink-0 border border-slate-100 dark:border-slate-800">
                   <AvatarFallback className="bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300">
                     {getInitials(lead.name)}
                   </AvatarFallback>
                 </Avatar>
-                <div className="lead-mobile-identity">
-                  <Link href={`/admin/leads/${lead.id}`} className="lead-mobile-name">
-                    {lead.name}
-                  </Link>
-                  <div className="lead-mobile-badges">
-                    <LeadFollowUpStatus leadId={lead.id} companyId={lead.companyId} followUps={followUps} legacyUpdatedAt={lead.followUpUpdatedAt} compact />
-                    <LeadPortfolioBadge badge={leadPortfolioBadge(lead)} />
-                  </div>
-                  <p className="lead-mobile-origin">
-                    <span className="size-1.5 rounded-full bg-slate-400 dark:bg-slate-500 shrink-0" aria-hidden="true" />
-                    <span>Vía {lead.origin}</span>
-                  </p>
-                </div>
+                <Link href={`/admin/leads/${lead.id}`} className="lead-mobile-name">
+                  {lead.name}
+                </Link>
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     type="button"
@@ -211,6 +201,16 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
                     )}
                   </DropdownMenuContent>
                 </DropdownMenu>
+              </div>
+
+              {/* Zona 1b: Badges + Origen (ancho completo, debajo del nombre) */}
+              <div className="lead-mobile-meta-row">
+                <LeadFollowUpStatus leadId={lead.id} companyId={lead.companyId} followUps={followUps} legacyUpdatedAt={lead.followUpUpdatedAt} compact />
+                <LeadPortfolioBadge badge={leadPortfolioBadge(lead)} />
+                <span className="lead-mobile-origin">
+                  <span className="size-1.5 rounded-full bg-slate-400 dark:bg-slate-500 shrink-0" aria-hidden="true" />
+                  <span>Vía {lead.origin}</span>
+                </span>
               </div>
 
               {/* Zona 2: Interés + Precio */}

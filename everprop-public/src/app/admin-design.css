@@ -2091,6 +2091,7 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
 /* 7. Card Mobile Unificada de Lead (Dashboard Mi Día + Módulo Leads) */
 .day-mobile-more { display: none; }
 .day-property-box { display: contents; }
+.day-person-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .lead-more-trigger {
   display: inline-flex;
   align-items: center;
@@ -2135,27 +2136,43 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
 }
 .lead-mobile-head {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  min-width: 0;
-}
-.lead-mobile-identity {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
 }
 .lead-mobile-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0 !important;
   font-size: var(--panel-h3);
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.25;
   color: var(--panel-ink-primary);
   overflow-wrap: break-word;
+  word-break: normal;
 }
-.lead-mobile-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.lead-mobile-origin {
+.lead-mobile-meta-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  width: 100%;
+}
+.lead-mobile-meta-row [role="status"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.lead-mobile-meta-row [role="status"] > span {
+  font-size: var(--panel-tag-text) !important;
+  padding: var(--panel-tag-pad-y) var(--panel-tag-pad-x);
+  min-height: var(--panel-tag-min-h);
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.lead-mobile-origin {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: var(--panel-meta);
@@ -2183,6 +2200,7 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
 }
 .lead-mobile-stage {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 10px;
   min-width: 0;
@@ -2209,10 +2227,14 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
   min-height: var(--panel-control-h);
   width: 100%;
   min-width: 0;
-  gap: 8px;
+  padding-inline: 10px;
+  gap: 6px;
   border-radius: var(--panel-radius-pill);
   font-size: var(--panel-control-text);
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .lead-mobile-btn-primary {
   background: var(--panel-surface-inverse);
@@ -2238,28 +2260,48 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
   }
   .admin-workspace .mi-day.day-board .day-next-row {
     container-type: inline-size;
-    grid-template-columns: 40px minmax(0, 1fr);
-    gap: 12px;
+    grid-template-columns: 36px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px 10px;
     padding: var(--panel-pad-card);
     border: 1px solid var(--panel-border-subtle);
     border-radius: var(--panel-radius-lg);
     background: var(--panel-surface-card);
   }
   .admin-workspace .mi-day.day-board .day-avatar {
-    width: 40px;
-    height: 40px;
+    grid-column: 1;
+    grid-row: 1;
+    width: 36px;
+    height: 36px;
+    font-size: var(--panel-meta);
+  }
+  .admin-workspace .mi-day.day-board .day-person {
+    display: contents;
   }
   .admin-workspace .mi-day.day-board .day-person-head {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
     width: 100%;
-    align-items: flex-start;
-  }
-  .admin-workspace .mi-day.day-board .day-person-head > a {
-    flex: 1 1 0;
     min-width: 0;
   }
-  .admin-workspace .mi-day.day-board .day-person-head .day-chip {
-    order: 3;
-    flex-basis: auto;
+  .admin-workspace .mi-day.day-board .day-person-head > a {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+  .admin-workspace .mi-day.day-board .day-person-badges,
+  .admin-workspace .mi-day.day-board .day-property-box,
+  .admin-workspace .mi-day.day-board .day-meta,
+  .admin-workspace .mi-day.day-board .day-stage,
+  .admin-workspace .mi-day.day-board .day-row-actions {
+    grid-column: 1 / -1;
   }
   .admin-workspace .mi-day.day-board .day-property-box {
     display: flex;
@@ -2278,13 +2320,16 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
     flex: 1 1 100%;
   }
   .admin-workspace .mi-day.day-board .day-stage {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
     width: 100%;
+    margin-top: 0;
   }
   .admin-workspace .mi-day.day-board .day-stage select {
     flex: 1 1 0;
   }
   .admin-workspace .mi-day.day-board .day-row-actions {
-    grid-column: 1 / -1;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
@@ -2298,7 +2343,7 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
     display: none;
   }
 }
-@media (max-width: 340px) {
+@media (max-width: 380px) {
   html[data-panel-text-size="grande"] .lead-mobile-actions,
   html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-row-actions {
     grid-template-columns: minmax(0, 1fr);
