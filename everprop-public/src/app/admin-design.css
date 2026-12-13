@@ -1907,6 +1907,31 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
     font-size: clamp(11.5px, 18cqi, 13px);
   }
 }
+.day-mobile-all-filter {
+  display: none;
+}
+@media (width < 768px) {
+  .admin-workspace .mi-day.day-board .day-mobile-all-filter {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--panel-control-h);
+    margin-bottom: 12px;
+    padding: 8px 14px;
+    border: 1px solid var(--panel-border-default);
+    border-radius: var(--panel-radius-pill);
+    background: var(--card);
+    color: var(--foreground);
+    font-size: var(--panel-control-text);
+    font-weight: 650;
+  }
+  .admin-workspace .mi-day.day-board .day-mobile-all-filter[aria-pressed="true"] {
+    background: var(--panel-state-selected-bg);
+    color: var(--panel-state-selected-ink);
+    border: 2px solid var(--panel-state-selected-border);
+  }
+}
 
 /* 5. Container Queries en filas de leads (evita solapamiento CTA vs nombre) */
 .admin-workspace .day-next-row {
@@ -1940,6 +1965,12 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
   min-width: var(--panel-icon-btn-size);
   min-height: var(--panel-icon-btn-size);
   flex-shrink: 0;
+}
+.admin-workspace [data-state="collapsed"] nav[aria-label="Navegación administrativa"] a {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 0;
+  justify-content: center;
 }
 /* Botones de acciones en tablas */
 .admin-workspace .lead-actions-expanded {

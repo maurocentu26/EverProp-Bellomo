@@ -295,9 +295,11 @@ export default function AdvisorCockpit() {
   }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday, portfolioLeads]);
 
   const focusCount = (filter: FocusFilter) => filter === "portfolio" ? expiringPortfolio === null ? undefined : portfolioEntries.length : filter === "visits" ? visitsTotal : queueGroups[filter].length;
-  // Phones have no "Todos" chip: they open on the first light with contacts.
+  // Phones open once on the first light with contacts; tapping "Ver todos" keeps "all".
   useEffect(() => {
-    if (!isLoaded || activeQueueFilter !== "all" || !matchMedia("(max-width: 767.98px)").matches) return;
+    const track = document.getElementById("day-focus-track");
+    if (!isLoaded || activeQueueFilter !== "all" || track?.dataset.initialFilter || !matchMedia("(max-width: 767.98px)").matches) return;
+    if (track) track.dataset.initialFilter = "1";
     const first = FOCUS_ORDER.find(filter => (filter === "portfolio" ? portfolioEntries.length : filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
     if (first) setActiveQueueFilter(first);
   }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal, portfolioEntries, expiringPortfolio]);
@@ -502,6 +504,14 @@ export default function AdvisorCockpit() {
           { filter: "portfolio", count: expiringPortfolio === null ? undefined : portfolioEntries.length, one: "Cartera por vencer", many: "Cartera por vencer", color: "day-amber", Icon: Clock },
         ] as const).map(({ filter, count, one, many, color, Icon }, index) => <button key={filter} type="button" className={cn("day-traffic-card", color, count === 0 && "day-traffic-zero")} aria-pressed={activeQueueFilter === filter} onClick={() => selectQueueFilter(filter)}><Icon aria-hidden /><strong>{loadError ? "—" : count ?? "—"}</strong><span>{count === 1 ? one : many}</span><small aria-hidden>{focusCards[index].short}</small></button>)}
       </section>
+      <button
+        type="button"
+        className="day-mobile-all-filter"
+        aria-pressed={activeQueueFilter === "all"}
+        onClick={() => selectQueueFilter("all")}
+      >
+        Ver todos los leads ({queueGroups.all.length})
+      </button>
       <div id="day-focus-track" className="day-focus-track" onScroll={onFocusScroll} aria-label="Próximo contacto por semáforo" role="group">
         {focusCards.map(card => {
           const contact = card.lead ? contactFor(card.lead) : null;
