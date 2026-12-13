@@ -1286,4 +1286,77 @@ final class OutputGuardTest extends TestCase
         $this->assertSame($expected, (new OutputGuard)->check($reply, self::PRICES, $knowledge,
             allowedHosts: ['www.bellomo-sintetico.com.ar', 'bellomo-sintetico.com.ar'], financingAllowed: true));
     }
+
+    public function test_summary_only_project_and_zone_facts_back_overview_places_without_inflating_counts_or_codes(): void
+    {
+        $guard = new OutputGuard;
+        $locations = ['San Salvador de Jujuy', 'Palpalá', 'Alto Padilla', 'Yala', 'Tilcara'];
+        $facts = [
+            ['code' => '73-AP1-1', 'project' => 'Huasi Sintético', 'city' => 'San Salvador de Jujuy', 'category' => 'LOT'],
+            ['code' => '73-AP1-2', 'project' => 'Huasi Sintético', 'city' => 'San Salvador de Jujuy', 'category' => 'LOT'],
+            ['project' => 'Huasi Sintético', 'city' => 'San Salvador de Jujuy', 'neighborhood' => 'Reyes', 'category' => 'LOT', 'summary_only' => true],
+            ['project' => 'Las Colinas 2', 'city' => 'Palpalá', 'neighborhood' => 'Alto Padilla', 'category' => 'LOT', 'summary_only' => true],
+            ['city' => 'Yala', 'neighborhood' => null, 'category' => 'LOT', 'summary_only' => true],
+        ];
+
+        // Mentions project names (including numbers like "2"), cities and neighborhoods from summary_only rows cleanly.
+        $this->assertSame([], $guard->check(
+            'Trabajamos lotes en Huasi Sintético (San Salvador de Jujuy), Las Colinas 2 (Palpalá, Alto Padilla) y en Yala. Si querés, contame qué zona preferís.',
+            [],
+            [],
+            visitorMessages: ['Quería información sobre lotes!'],
+            facts: $facts,
+            inventoryChecked: true,
+            locations: $locations,
+        ));
+
+        // Summary_only rows must not inflate the item count (only 2 actual items exist, not 5).
+        $this->assertSame(['UNSUPPORTED_FACT'], $guard->check(
+            'Encontré 5 opciones.',
+            [],
+            [],
+            visitorMessages: ['Quería información sobre lotes!'],
+            facts: $facts,
+            inventoryChecked: true,
+            locations: $locations,
+        ));
+        $this->assertSame([], $guard->check(
+            'Encontré 2 opciones.',
+            [],
+            [],
+            visitorMessages: ['Quería información sobre lotes!'],
+            facts: $facts,
+            inventoryChecked: true,
+            locations: $locations,
+        ));
+
+        // Still blocks ungrounded unit codes, "disponible" and locations absent from facts.
+        $this->assertContains('UNSUPPORTED_UNIT', $guard->check(
+            'Te recomiendo el lote 99-Z en Palpalá.',
+            [],
+            [],
+            visitorMessages: ['Quería información sobre lotes!'],
+            facts: $facts,
+            inventoryChecked: true,
+            locations: $locations,
+        ));
+        $this->assertContains('UNSUPPORTED_AVAILABILITY', $guard->check(
+            'Tenemos lotes disponibles en Las Colinas 2.',
+            [],
+            [],
+            visitorMessages: ['Quería información sobre lotes!'],
+            facts: $facts,
+            inventoryChecked: true,
+            locations: $locations,
+        ));
+        $this->assertContains('UNSUPPORTED_LOCATION', $guard->check(
+            'También tenemos lotes en Tilcara.',
+            [],
+            [],
+            visitorMessages: ['Quería información sobre lotes!'],
+            facts: $facts,
+            inventoryChecked: true,
+            locations: $locations,
+        ));
+    }
 }

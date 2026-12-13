@@ -1662,6 +1662,84 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('AI_ACTIVE', $this->state($f3)->control_state);
     }
 
+    public function test_open_catalog_inquiry_shows_all_projects_and_zones_without_unit_codes_and_passes_output_guard(): void
+    {
+        $f = $this->fixture();
+        $t = (int) $f['tenant']->id;
+        $mkProject = function (string $name, string $city) use ($t): int {
+            $pid = (int) DB::table('projects')->insertGetId([
+                'tenant_id' => $t, 'public_id' => (string) Str::uuid(), 'name' => $name,
+                'project_type' => 'LAND_DEVELOPMENT', 'status' => 'UNDER_CONSTRUCTION',
+                'city' => $city, 'province' => 'Jujuy',
+            ]);
+            DB::table('project_landing')->insert([
+                'tenant_id' => $t, 'project_id' => $pid, 'slug' => 'evp255-'.$pid.'-'.Str::random(4),
+                'is_visible' => true, 'content' => '{}',
+            ]);
+
+            return $pid;
+        };
+        $huasi = $mkProject('Huasi Sintético', 'San Salvador de Jujuy');
+        $colinas = $mkProject('Colinas Sintético', 'Palpalá');
+        $pinar = $mkProject('Yala', 'Yala');
+
+        $recent = now()->toImmutable()->addMinute();
+        $older = $recent->subHours(3);
+        for ($i = 1; $i <= 6; $i++) {
+            DB::table('properties')->insert([
+                'tenant_id' => $t, 'project_id' => $huasi, 'public_id' => (string) Str::uuid(),
+                'code' => '73-AP1-'.$i, 'title' => 'Lote 73-AP1-'.$i, 'operation' => 'SALE', 'category' => 'LOT',
+                'status' => 'AVAILABLE', 'price' => '85000.00', 'currency_code' => 'USD',
+                'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy', 'neighborhood' => 'Reyes',
+                'updated_at' => $recent->subSeconds($i)->format('Y-m-d H:i:s.v'),
+            ]);
+        }
+        DB::table('properties')->insert([
+            'tenant_id' => $t, 'project_id' => $colinas, 'public_id' => (string) Str::uuid(),
+            'code' => '74-CP2-1', 'title' => 'Lote 74-CP2-1', 'operation' => 'SALE', 'category' => 'LOT',
+            'status' => 'AVAILABLE', 'price' => '14500000.00', 'currency_code' => 'ARS',
+            'city' => 'Palpalá', 'province' => 'Jujuy', 'neighborhood' => 'Alto Padilla',
+            'updated_at' => $older->format('Y-m-d H:i:s.v'),
+        ]);
+        DB::table('properties')->insert([
+            'tenant_id' => $t, 'project_id' => $pinar, 'public_id' => (string) Str::uuid(),
+            'code' => '75-YL-1', 'title' => 'Lote 75-YL-1', 'operation' => 'SALE', 'category' => 'LOT',
+            'status' => 'AVAILABLE', 'price' => '70000.00', 'currency_code' => 'USD',
+            'city' => 'Yala', 'province' => 'Jujuy', 'neighborhood' => 'Lozano',
+            'updated_at' => $older->format('Y-m-d H:i:s.v'),
+        ]);
+
+        $reply = 'Trabajamos lotes en Huasi Sintético (San Salvador de Jujuy, Reyes), Colinas Sintético (Palpalá, Alto Padilla) y en Yala (Lozano). Si querés, contame si preferís alguna zona o un presupuesto aproximado para orientarte mejor.';
+        $llm = $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
+            function (array $request) use ($reply) {
+                $data = ScriptedLlm::lastToolResult($request)['data'];
+                // The 5 items returned are all from Huasi, yet projects and zones expose Colinas and Yala too.
+                $this->assertSame(['Huasi Sintético'], array_values(array_unique(array_column($data['items'], 'project'))));
+                $this->assertSame(['Colinas Sintético', 'Huasi Sintético', 'Yala'], array_column($data['projects'], 'project'));
+                $this->assertContains('Alto Padilla', array_column($data['zones'], 'neighborhood'));
+
+                return ScriptedLlm::text($reply)($request);
+            },
+        ]);
+
+        $this->visitorSays($f, 'Quería información sobre lotes!');
+
+        $this->assertSame(['Quería información sobre lotes!', $reply], $this->visible($f));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame([], $this->trace($f)['guard']);
+        $this->assertCount(2, $llm->calls);
+
+        // An ungrounded unit code in a general reply is still blocked by OutputGuard.
+        $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
+            ScriptedLlm::text('Tenemos lotes en Colinas Sintético como el 99-FAKE.'),
+        ]);
+        $this->visitorSays($f, 'solo quería saber qué tienen');
+        $this->assertSame(['UNSUPPORTED_UNIT'], $this->trace($f)['guard']);
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+    }
+
     // ---- fixtures ------------------------------------------------------------------------
 
     /** @return array<string, mixed> */

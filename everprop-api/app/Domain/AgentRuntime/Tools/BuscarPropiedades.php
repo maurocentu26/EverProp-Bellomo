@@ -21,6 +21,7 @@ final class BuscarPropiedades implements AgentTool
             .'project (nombre de proyecto, ej. "Huasi" o "Colinas"), '
             .'query (texto libre por proyecto, título, ciudad o barrio), '
             .'city (solo ciudad), category, operation, project_id, unit_code (código exacto) o limit. '
+            .'Sin unit_code, devuelve también un resumen agrupado en projects y zones para responder consultas generales por proyecto o zona sin listar códigos internos. '
             .'No devuelve precios ni disponibilidad: figurar en el catálogo no confirma que esté disponible.';
     }
 
@@ -66,12 +67,18 @@ final class BuscarPropiedades implements AgentTool
             ->when(isset($arguments['unit_code']), fn ($q) => $q->where('p.code', trim($arguments['unit_code'])));
 
         $limit = $arguments['limit'] ?? 5;
-        $rows = $query->orderByDesc('p.updated_at')->orderBy('p.id')->limit($limit + 1)->get($this->inventory->columns());
+        $rows = (clone $query)->orderByDesc('p.updated_at')->orderBy('p.id')->limit($limit + 1)->get($this->inventory->columns());
 
-        return [
+        $result = [
             'items' => $rows->take($limit)->map(fn ($p) => $this->inventory->summary($p))->values()->all(),
             'more_results' => $rows->count() > $limit, // pagination only, never stock
         ];
+
+        if (! isset($arguments['unit_code'])) {
+            $result += $this->inventory->catalogueSummary($query);
+        }
+
+        return $result;
     }
 
     /** @return list<string> */
