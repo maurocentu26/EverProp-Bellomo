@@ -1797,29 +1797,40 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
 .admin-workspace .mi-day.day-board .day-traffic-card {
   container: kpi-card / inline-size;
   display: grid;
-  grid-template-rows: auto auto 1fr;
-  align-content: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-content: space-between;
+  align-items: start;
   justify-items: start;
   height: 100%;
-  min-height: 112px;
-  padding: var(--panel-pad-compact);
+  min-height: 0;
+  padding: 14px 16px;
   border-radius: var(--panel-radius-md);
-  gap: var(--panel-gap-xs);
+  gap: 8px 10px;
+}
+.admin-workspace .mi-day.day-board .day-traffic-card > svg {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  opacity: .85;
 }
 .admin-workspace .mi-day.day-board .day-traffic-card strong {
-  font-size: var(--panel-kpi-count);
+  grid-column: 1;
+  grid-row: 1;
+  font-size: clamp(22px, 16cqi, 34px);
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traffic-card strong {
+  font-size: clamp(24px, 17cqi, 38px);
+}
 .admin-workspace .mi-day.day-board .day-traffic-card > span {
-  font-size: var(--panel-kpi-label);
-  line-height: 1.25;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: calc(2 * 1.25em);
+  grid-column: 1 / -1;
+  grid-row: 2;
+  font-size: var(--panel-body-sm);
+  line-height: 1.3;
+  min-height: 0;
 }
 .admin-workspace .mi-day.day-board .day-traffic-card > small {
   font-size: var(--panel-kpi-label);
@@ -1828,6 +1839,12 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (width >= 768px) {
+  .admin-workspace .mi-day.day-board .day-heading-actions label {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
 }
 .admin-workspace :is(.stats-kpis, .collections-summary) {
   container: kpi-grid / inline-size;
@@ -1861,23 +1878,33 @@ html:not(.dark) .mi-day .day-traffic-card.day-green { background: #d9f1e3; color
     gap: 6px;
   }
   .admin-workspace .mi-day.day-board .day-traffic-card {
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
     justify-items: center;
     align-content: center;
-    min-height: 58px;
-    padding: 6px 4px;
+    min-height: 56px;
+    padding: 6px 2px;
+    gap: 3px;
     border-radius: var(--panel-radius-md);
   }
+  .admin-workspace .mi-day.day-board .day-traffic-card > :is(svg, span) {
+    display: none;
+  }
   .admin-workspace .mi-day.day-board .day-traffic-card strong {
+    grid-column: 1;
+    grid-row: 1;
     font-size: clamp(16px, 24cqi, 22px);
     line-height: 1;
   }
   .admin-workspace .mi-day.day-board .day-traffic-card > small {
-    font-size: 11.5px;
+    display: block;
+    font-size: clamp(10.5px, 17cqi, 12px);
+    letter-spacing: -.01em;
+    padding-inline: 1px;
     line-height: 1.2;
   }
   html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traffic-card > small {
-    font-size: 12.5px;
+    font-size: clamp(11.5px, 18cqi, 13px);
   }
 }
 

@@ -18,7 +18,10 @@ Fuera de alcance: rediseño de la landing pública, cambios de API/backend o nue
 - `everprop-public/src/app/admin-design.css:1728-1997` — Capa unificada de sistema de diseño sobre `.admin-workspace`:
   - Tipografía normalizada por rol (`h1`–`h3`, cuerpo, tablas, `th`, metadatos, navegación) eliminando valores fijos incompatibles.
   - Tags/badges/chips unificados con `--panel-tag-*`.
-  - Container Queries `kpi-grid` / `kpi-card` / `lead-row` (`admin-design.css:1798-1908`) para escalar conteos e importes (`$ 12.450.000`, negativos, porcentajes) con `tabular-nums`, alinear alturas de tarjetas KPI (`align-items: stretch` y `-webkit-line-clamp: 2`), y apilar acciones de `.day-next-row` antes de que el botón *Ver cliente* pise el nombre del lead.
+  - Container Queries `kpi-grid` / `kpi-card` / `lead-row` (`admin-design.css:1791-1935`):
+    - En **desktop (`>= 768px`)**, cada `.day-traffic-card` usa grilla compacta de 2 columnas (`strong` arriba a la izquierda, `svg` arriba a la derecha, `> span` a todo el ancho abajo) eliminando alturas muertas sin sacrificar igualdad entre tarjetas, y `.day-heading-actions label` mantiene `flex-wrap: nowrap; white-space: nowrap;` para que `"Asesor"` quede en línea con su `<select>`.
+    - En **mobile (`< 768px`)**, `.day-traffic-card > :is(svg, span)` conserva `display: none` para mostrar únicamente cifra + etiqueta corta (`<small>`) escalada por `cqi` sin truncar `"Vencidos"`.
+    - En `.collections-summary` y `.stats-kpi`, las cifras usan `tabular-nums`, `white-space: nowrap` y escala por contenedor; en `.day-next-row` se apilan las acciones antes de que el botón *Ver cliente* pise el nombre del lead.
   - Reglas WCAG 2.2 AA por tipo de control (`admin-design.css:1910-1997`): icon buttons (`40/44px`), acciones de tabla (`36/40px`, `gap: 8px`), checkboxes/radios (`20/22px` con `<label>` `44px`), paginación, selects (`min-width: max-content`, `padding-inline: 12px 34px`, `min-width: 0`, `flex-wrap`, `:disabled`, `[aria-invalid="true"]`) y `scroll-margin-block` (`2.4.11`).
 - `everprop-public/src/app/admin-catalog.css:2-215` — Consumo de `--panel-*` en agenda, cobranzas, inventario y configuración, con `container-type: inline-size` y altura uniforme en `.collections-summary`.
 - `everprop-public/src/app/panel-text-size.css:1-180` — Ajuste del modo Grande a escala `115%` (`--panel-scale: 1.15`), removiendo multiplicadores heredados de `52.8px` que desbordaban cajas KPI.
@@ -32,9 +35,9 @@ Fuera de alcance: rediseño de la landing pública, cambios de API/backend o nue
 
 ## 4. Cómo se verificó
 Comandos ejecutados después de la última edición en `everprop-public`:
-- `node --test tests/panel-design-system.test.mjs tests/qa-ux-ui-regression.test.mjs tests/mi-day-conformity.test.mjs tests/knowledge-redesign.test.mjs tests/lots-matrix-redesign.test.mjs tests/projects-redesign.test.mjs tests/settings-redesign.test.mjs tests/stats-redesign.test.mjs`: **55 tests pasados, 0 fallas** (incluye verificación matemática de contraste ≥ 4.5:1 en Light/Dark y ≥ 3:1 en bordes fuertes).
-- `npm run build` (`next build` + TypeScript): **compilación exitosa sin errores**, 39/39 rutas generadas.
-- Corrida completa de `tests/*.test.mjs`: **49 de 52 archivos en `EXIT=0`**. Los 3 archivos con `EXIT=1` (`assistant-trace.test.mjs`, `collections-redesign.test.mjs`, `conversation-workspace.test.mjs`) ya fallaban exactamente igual en el baseline limpio de `origin/develop` por mocks previos (`useDashboardMode`, `useTheme`).
+- `node --test tests/panel-design-system.test.mjs tests/qa-ux-ui-regression.test.mjs tests/mi-day-conformity.test.mjs`: **21 tests pasados, 0 fallas** (tras el ajuste del semáforo mobile y header/KPIs desktop).
+- `npm run build` (`next build` + TypeScript): **compilación exitosa sin errores**, 39/39 rutas generadas (tras el ajuste final).
+- Corrida previa de todas las suites CSS (`8` archivos, **55 tests pasados**) y corrida completa de `tests/*.test.mjs`: **49 de 52 archivos en `EXIT=0`**. Los 3 archivos con `EXIT=1` (`assistant-trace.test.mjs`, `collections-redesign.test.mjs`, `conversation-workspace.test.mjs`) ya fallaban exactamente igual en el baseline limpio de `origin/develop` por mocks previos (`useDashboardMode`, `useTheme`).
 
 ## 5. Pendientes y riesgos
 - **Pendiente de QA visual interactivo en navegador:** esta entrega fue verificada por análisis estático, cálculo automático de contraste AA, tests unitarios/contrato y build de producción; queda pendiente recorrer manualmente en navegador (local o staging) la matriz de QA de [panel-design-system-spec.md](file:///C:/Users/usuario/.gemini/antigravity/brain/6f0f713c-c0cb-4767-84f5-c018868401ef/panel-design-system-spec.md) en `320px`, `375px`, `768px`, `960px` split+sidebar, `1920px` y zoom `200%` (Chica/Grande × Light/Dark).

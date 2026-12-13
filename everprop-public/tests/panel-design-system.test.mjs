@@ -72,7 +72,8 @@ test('EVP-257: stylesheets enforce Container Queries, uniform KPI heights, selec
   assert.match(designCss, /container:\s*kpi-card\s*\/\s*inline-size;/);
   assert.match(designCss, /@container kpi-card \(max-width: 140px\)/);
   assert.match(designCss, /@container lead-row \(max-width: 540px\)/);
-  assert.match(designCss, /-webkit-line-clamp:\s*2;/);
+  assert.match(designCss, /\.admin-workspace \.mi-day\.day-board \.day-traffic-card > :is\(svg, span\) \{\s*display:\s*none;/);
+  assert.match(designCss, /\.admin-workspace \.mi-day\.day-board \.day-heading-actions label \{\s*flex-wrap:\s*nowrap;/);
 
   // Controls: icon buttons, table actions, modal close, checkboxes/radios, pagination, selects
   assert.match(designCss, /min-width:\s*var\(--panel-icon-btn-size\)/);
