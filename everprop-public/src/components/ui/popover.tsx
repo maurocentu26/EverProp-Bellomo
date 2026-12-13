@@ -27,10 +27,11 @@ function PopoverContent({
         side={side}
         align={align}
         sideOffset={sideOffset}
+        collisionPadding={12}
       >
         <PopoverPrimitive.Popup
           className={cn(
-            "z-50 rounded-lg border border-border bg-popover text-popover-foreground shadow-md outline-none",
+            "z-50 max-h-[min(24rem,calc(var(--available-height,100dvh)-16px))] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover text-popover-foreground shadow-md outline-none",
             className,
           )}
           {...props}

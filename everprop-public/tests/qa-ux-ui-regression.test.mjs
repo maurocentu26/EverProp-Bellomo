@@ -4,24 +4,28 @@ import fs from 'node:fs';
 
 const read = (relativePath) => fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 
-test('EVP-104 (UI-01, UI-02, UI-03): unified typography scale, 1.2x Grande factor and >=44px/52px touch targets', () => {
+test('EVP-104 (UI-01, UI-02, UI-03): unified typography tokens, 115% Grande scale and >=40px/44px touch targets', () => {
+  const tokensCss = read('../src/app/panel-tokens.css');
   const designCss = read('../src/app/admin-design.css');
   const catalogCss = read('../src/app/admin-catalog.css');
   const textSizeCss = read('../src/app/panel-text-size.css');
 
-  // UI-01: Root workspace uses 17px body text and unified --panel-h1 (34px desktop, 28px mobile)
-  assert.match(designCss, /--panel-scale:\s*1;\s*--panel-text:\s*calc\(17px \* var\(--panel-scale\)\);\s*--panel-meta:\s*calc\(15px \* var\(--panel-scale\)\);\s*--panel-h1:\s*calc\(34px \* var\(--panel-scale\)\)/);
+  // UI-01: Root workspace uses unified --panel-body (15px Chica) and --panel-h1 tokens
+  assert.match(tokensCss, /--panel-scale:\s*1;/);
+  assert.match(tokensCss, /--panel-body:\s*15px;/);
+  assert.match(tokensCss, /--panel-h1:\s*clamp\(24px, 1\.8vw, 28px\);/);
   assert.match(designCss, /\.admin-workspace h1 \{ font-size: var\(--panel-h1\)/);
   assert.match(designCss, /\.admin-workspace \.admin-topbar :is\(button, a, input, \[data-slot="button"\]\) \{ font-size: var\(--panel-text\); min-height: 44px; \}/);
 
-  // UI-02: Grande mode sets --panel-scale: 1.2 (20.4px body, 40.8px desktop H1, 33.6px mobile H1) and includes .knowledge-view
-  assert.match(textSizeCss, /html\[data-panel-text-size="grande"\] \.admin-workspace \{ --panel-scale: 1\.2; --day-text: 20\.4px; --agenda-text: 20\.4px; --conversation-text: 20\.4px; font-size: 20\.4px; \}/);
-  assert.match(catalogCss, /html\[data-panel-text-size="grande"\] :is\(\.mi-agenda,\.collections-view,\.collections-dialog,\.inventory-view,\.settings-view,\.knowledge-view,\.stats-view\) \{ font-size: 20\.4px; \}/);
+  // UI-02: Grande mode sets 115% root rem scale and --panel-scale: 1.15 across views including .knowledge-view
+  assert.match(textSizeCss, /html\[data-panel-text-size="grande"\] \{ font-size: 115%; \}/);
+  assert.match(tokensCss, /html\[data-panel-text-size="grande"\] \.admin-workspace \{[\s\S]*--panel-scale:\s*1\.15;/);
+  assert.match(catalogCss, /html\[data-panel-text-size="grande"\] :is\(\.mi-agenda,\.collections-view,\.collections-dialog,\.inventory-view,\.settings-view,\.knowledge-view,\.stats-view\) \{ font-size: var\(--panel-body\); \}/);
   assert.match(designCss, /\.mi-day\.day-board \.day-heading h1 \{ font-size: var\(--panel-h1\)/);
 
-  // UI-03: Touch targets >= 44px desktop and >= 52px mobile
-  assert.match(designCss, /\.admin-workspace \[data-slot="button"\] \{ min-height: 44px;/);
-  assert.match(designCss, /min-height: 52px;/);
+  // UI-03: Touch targets >= 40px/44px desktop and >= 44px/48px mobile
+  assert.match(designCss, /\.admin-workspace \[data-slot="button"\] \{ min-height: var\(--panel-control-h\);/);
+  assert.match(tokensCss, /--panel-control-h:\s*44px;/);
   assert.match(read('../src/components/theme/PanelTextSize.tsx'), /min-h-11 min-w-11/);
   assert.match(read('../src/components/admin/AdminMenuAccount.tsx'), /min-h-11 min-w-11/);
   assert.match(read('../src/components/admin/navbar/GlobalSearch.tsx'), /min-h-11/);
@@ -125,9 +129,9 @@ test('EVP-105: tamaños Chica y Grande, textos fijos sin achicarse y botones com
   assert.match(settings, /Chica o Grande/);
   assert.match(preference, /export type PanelTextSize = "actual" \| "grande"/);
 
-  // Los textos chicos fijos son detalle y le ganan a la regla de compatibilidad de Grande.
-  assert.match(textSizeCss, /html body \.mi-day :is\(\[class~="text-\[8px\]"\][^)]*\) \{ font-size: var\(--panel-meta, 15px\); \}/);
-  assert.match(textSizeCss, /font-size: calc\(var\(--highlight-size\) \* 1\.2\)/);
+  // Los textos chicos fijos son detalle y usan el token normalizado --panel-meta.
+  assert.match(textSizeCss, /html body \.mi-day :is\(\[class~="text-\[8px\]"\][^)]*\) \{ font-size: var\(--panel-meta\); \}/);
+  assert.match(textSizeCss, /font-size: calc\(var\(--highlight-size\) \* var\(--panel-scale\)\)/);
   assert.match(textSizeCss, /\.stats-table table \{ min-width: 0; \}/);
   assert.match(textSizeCss, /\.admin-workspace table th \{ font-size: var\(--panel-meta\); \}/);
 

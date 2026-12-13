@@ -1,0 +1,264 @@
+/* ==========================================================================
+   EverProp Admin Panel — Design Tokens Semánticos (USWDS + WCAG 2.2 AA)
+   Fuente única de verdad para modos Chica (actual) y Grande (grande),
+   en temas Light y Dark.
+   ========================================================================== */
+
+.admin-workspace {
+  /* ------------------------------------------------------------------------
+     1. Superficies, Tinta y Bordes (Light)
+     ------------------------------------------------------------------------ */
+  --panel-surface-canvas: #f3f5f7;
+  --panel-surface-card: #ffffff;
+  --panel-surface-subtle: #edf1f5;
+  --panel-surface-elevated: #ffffff;
+  --panel-surface-sidebar: #ffffff;
+  --panel-surface-inverse: #0f172a;
+
+  --panel-ink-primary: #192b3c;
+  --panel-ink-secondary: #334155;
+  --panel-ink-muted: #526273;
+  --panel-ink-inverse: #ffffff;
+  --panel-ink-link: #1d4ed8;
+
+  --panel-border-subtle: #e2e8f0;
+  --panel-border-default: #c7d1dc;
+  --panel-border-strong: #788799;
+  --panel-border-focus: #1d4ed8;
+
+  /* ------------------------------------------------------------------------
+     2. Estados Interactivos (Light)
+     ------------------------------------------------------------------------ */
+  --panel-state-hover-bg: #e8eef4;
+  --panel-state-active-bg: #dce5ef;
+  --panel-state-selected-bg: #dbeafe;
+  --panel-state-selected-ink: #1e3a8a;
+  --panel-state-selected-border: #1d4ed8;
+  --panel-state-disabled-bg: #f1f5f9;
+  --panel-state-disabled-ink: #64748b;
+  --panel-state-disabled-border: #cbd5e1;
+  --panel-state-readonly-bg: #f8fafc;
+  --panel-state-readonly-border: #cbd5e1;
+  --panel-focus-ring: 0 0 0 2px var(--panel-surface-card), 0 0 0 4px var(--panel-border-focus);
+
+  /* ------------------------------------------------------------------------
+     3. Estados Semánticos (Light)
+     ------------------------------------------------------------------------ */
+  --panel-neutral-bg: #edf1f5;
+  --panel-neutral-ink: #334155;
+  --panel-neutral-border: #cbd5e1;
+  --panel-neutral-solid: #475569;
+
+  --panel-info-bg: #dbeafe;
+  --panel-info-ink: #1e40af;
+  --panel-info-border: #60a5fa;
+  --panel-info-solid: #1d4ed8;
+
+  --panel-success-bg: #d9f1e3;
+  --panel-success-ink: #14663f;
+  --panel-success-border: #34d399;
+  --panel-success-solid: #15803d;
+
+  --panel-warning-bg: #fef3c7;
+  --panel-warning-ink: #854d0e;
+  --panel-warning-border: #d97706;
+  --panel-warning-solid: #b45309;
+
+  --panel-danger-bg: #ffe4e6;
+  --panel-danger-ink: #9f1239;
+  --panel-danger-border: #e11d48;
+  --panel-danger-solid: #be123c;
+
+  --panel-accent-bg: #f3e8ff;
+  --panel-accent-ink: #6b21a8;
+  --panel-accent-border: #a855f7;
+  --panel-accent-solid: #7e22ce;
+
+  /* ------------------------------------------------------------------------
+     4. Tipografía Normalizada — Chica (actual)
+     ------------------------------------------------------------------------ */
+  --panel-scale: 1;
+  --panel-h1: clamp(24px, 1.8vw, 28px);
+  --panel-h2: 18px;
+  --panel-h3: 16px;
+  --panel-body: 15px;
+  --panel-body-sm: 14px;
+  --panel-meta: 12.5px;
+  --panel-control-text: 14px;
+  --panel-tag-text: 12px;
+
+  /* Alias de compatibilidad entre hojas del panel */
+  --panel-text: var(--panel-body);
+  --day-text: var(--panel-body);
+  --agenda-text: var(--panel-body);
+  --conversation-text: var(--panel-body);
+
+  /* ------------------------------------------------------------------------
+     5. Tags, Indicadores (KPIs), Boxes y Controles — Chica
+     ------------------------------------------------------------------------ */
+  --panel-tag-pad-y: 4px;
+  --panel-tag-pad-x: 10px;
+  --panel-tag-min-h: 26px;
+  --panel-tag-gap: 6px;
+
+  --panel-kpi-hero: clamp(28px, 14cqi, 44px);
+  --panel-kpi-count: clamp(18px, 18cqi, 28px);
+  --panel-kpi-amount: clamp(17px, 9.5cqi, 28px);
+  --panel-kpi-label: 12px;
+
+  --panel-radius-sm: 8px;
+  --panel-radius-md: 12px;
+  --panel-radius-lg: 18px;
+  --panel-radius-pill: 999px;
+
+  --panel-pad-card: 20px;
+  --panel-pad-compact: 14px 12px;
+  --panel-pad-dialog: 24px;
+
+  --panel-gap-xs: 6px;
+  --panel-gap-sm: 10px;
+  --panel-gap-md: 16px;
+  --panel-gap-lg: 24px;
+
+  --panel-control-h: 40px;
+  --panel-icon-btn-size: 40px;
+  --panel-table-action-h: 36px;
+  --panel-check-size: 20px;
+
+  /* Mapeo hacia variables heredadas de shadcn/admin */
+  --background: var(--panel-surface-canvas);
+  --card: var(--panel-surface-card);
+  --foreground: var(--panel-ink-primary);
+  --card-foreground: var(--panel-ink-primary);
+  --border: var(--panel-border-default);
+  --input: var(--panel-border-strong);
+  --muted: var(--panel-surface-subtle);
+  --muted-foreground: var(--panel-ink-muted);
+  --primary: #00375c;
+  --ring: var(--panel-border-focus);
+  --sidebar: var(--panel-surface-sidebar);
+  --sidebar-foreground: #293e51;
+  --sidebar-border: var(--panel-border-subtle);
+  --sidebar-accent: #e8eff5;
+
+  font-size: var(--panel-body);
+  line-height: 1.5;
+}
+
+/* ==========================================================================
+   Tema Dark
+   ========================================================================== */
+.dark .admin-workspace {
+  --panel-surface-canvas: #0c1420;
+  --panel-surface-card: #152130;
+  --panel-surface-subtle: #1c2b3c;
+  --panel-surface-elevated: #192738;
+  --panel-surface-sidebar: #111c29;
+  --panel-surface-inverse: #09111c;
+
+  --panel-ink-primary: #e9eff5;
+  --panel-ink-secondary: #cbd5e1;
+  --panel-ink-muted: #9fb0c2;
+  --panel-ink-inverse: #f8fafc;
+  --panel-ink-link: #7db8ff;
+
+  --panel-border-subtle: #243447;
+  --panel-border-default: #35485e;
+  --panel-border-strong: #6a829c;
+  --panel-border-focus: #8fc5f0;
+
+  --panel-state-hover-bg: #223449;
+  --panel-state-active-bg: #2b415a;
+  --panel-state-selected-bg: #1e3a5f;
+  --panel-state-selected-ink: #dbeafe;
+  --panel-state-selected-border: #60a5fa;
+  --panel-state-disabled-bg: #162231;
+  --panel-state-disabled-ink: #7c8ea3;
+  --panel-state-disabled-border: #2c3d52;
+  --panel-state-readonly-bg: #111b28;
+  --panel-state-readonly-border: #334155;
+
+  --panel-neutral-bg: #1e293b;
+  --panel-neutral-ink: #cbd5e1;
+  --panel-neutral-border: #64748b;
+  --panel-neutral-solid: #475569;
+
+  --panel-info-bg: #172e50;
+  --panel-info-ink: #bfdbfe;
+  --panel-info-border: #3b82f6;
+  --panel-info-solid: #2563eb;
+
+  --panel-success-bg: #133827;
+  --panel-success-ink: #bbf7d0;
+  --panel-success-border: #22c55e;
+  --panel-success-solid: #15803d;
+
+  --panel-warning-bg: #3d2910;
+  --panel-warning-ink: #fde68a;
+  --panel-warning-border: #f59e0b;
+  --panel-warning-solid: #b45309;
+
+  --panel-danger-bg: #4c172b;
+  --panel-danger-ink: #fecdd3;
+  --panel-danger-border: #f43f5e;
+  --panel-danger-solid: #be123c;
+
+  --panel-accent-bg: #34224b;
+  --panel-accent-ink: #e9d5ff;
+  --panel-accent-border: #a855f7;
+  --panel-accent-solid: #7e22ce;
+
+  --primary: #8fc5f0;
+  --primary-foreground: #102333;
+  --sidebar-foreground: #d4e0ea;
+  --sidebar-accent: #21364a;
+}
+
+/* ==========================================================================
+   Modo Grande (html[data-panel-text-size="grande"])
+   ========================================================================== */
+html[data-panel-text-size="grande"] .admin-workspace {
+  --panel-scale: 1.15;
+  --panel-h1: clamp(27px, 2vw, 32px);
+  --panel-h2: 21px;
+  --panel-h3: 18px;
+  --panel-body: 17.5px;
+  --panel-body-sm: 16px;
+  --panel-meta: 14.5px;
+  --panel-control-text: 16px;
+  --panel-tag-text: 13.5px;
+
+  --panel-tag-pad-y: 5px;
+  --panel-tag-pad-x: 12px;
+  --panel-tag-min-h: 30px;
+
+  --panel-kpi-hero: clamp(30px, 15cqi, 48px);
+  --panel-kpi-count: clamp(20px, 19cqi, 32px);
+  --panel-kpi-amount: clamp(18px, 10cqi, 32px);
+  --panel-kpi-label: 13.5px;
+
+  --panel-control-h: 44px;
+  --panel-icon-btn-size: 44px;
+  --panel-table-action-h: 40px;
+  --panel-check-size: 22px;
+}
+
+/* ==========================================================================
+   Adaptación Mobile (< 768px) — Mantiene padding compacto y targets ≥ 44px
+   ========================================================================== */
+@media (max-width: 767.98px) {
+  .admin-workspace {
+    --panel-h1: 22px;
+    --panel-pad-card: 16px;
+    --panel-pad-compact: 10px 8px;
+    --panel-pad-dialog: 20px;
+    --panel-control-h: 44px;
+    --panel-icon-btn-size: 44px;
+  }
+
+  html[data-panel-text-size="grande"] .admin-workspace {
+    --panel-h1: 25px;
+    --panel-control-h: 48px;
+    --panel-icon-btn-size: 44px;
+  }
+}

@@ -6,7 +6,7 @@ import { useCollections } from "@/hooks/use-collections";
 
 import { useState, useEffect, useMemo, type UIEvent } from "react";
 import Link from "next/link";
-import { ArrowRight, AlertCircle, Clock, UserPlus, CalendarDays, ClipboardCheck, HelpCircle, MessageCircle, Phone, Plus, Search } from "lucide-react";
+import { ArrowRight, AlertCircle, Clock, UserPlus, CalendarDays, ClipboardCheck, Eye, HelpCircle, MessageCircle, MoreHorizontal, Phone, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { 
   type Lead, 
@@ -49,6 +49,7 @@ import { AdvisorDayGuide } from "@/components/admin/advisor/AdvisorDayGuide";
 import { MONTH_BALANCE_EVENT, QuickActionsMenu, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
 import { leadInitials } from "@/lib/advisor-day-guide";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { inventoryPriceLabel } from "@/lib/inventory-labels";
 import { getLeadFollowUps, parseArgentinaDate } from "@/lib/lead-follow-up";
 import { cn } from "@/lib/utils";
@@ -295,9 +296,11 @@ export default function AdvisorCockpit() {
   }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday, portfolioLeads]);
 
   const focusCount = (filter: FocusFilter) => filter === "portfolio" ? expiringPortfolio === null ? undefined : portfolioEntries.length : filter === "visits" ? visitsTotal : queueGroups[filter].length;
-  // Phones have no "Todos" chip: they open on the first light with contacts.
+  // Phones open once on the first light with contacts; tapping "Ver todos" keeps "all".
   useEffect(() => {
-    if (!isLoaded || activeQueueFilter !== "all" || !matchMedia("(max-width: 767.98px)").matches) return;
+    const track = document.getElementById("day-focus-track");
+    if (!isLoaded || activeQueueFilter !== "all" || track?.dataset.initialFilter || !matchMedia("(max-width: 767.98px)").matches) return;
+    if (track) track.dataset.initialFilter = "1";
     const first = FOCUS_ORDER.find(filter => (filter === "portfolio" ? portfolioEntries.length : filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
     if (first) setActiveQueueFilter(first);
   }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal, portfolioEntries, expiringPortfolio]);
@@ -502,6 +505,14 @@ export default function AdvisorCockpit() {
           { filter: "portfolio", count: expiringPortfolio === null ? undefined : portfolioEntries.length, one: "Cartera por vencer", many: "Cartera por vencer", color: "day-amber", Icon: Clock },
         ] as const).map(({ filter, count, one, many, color, Icon }, index) => <button key={filter} type="button" className={cn("day-traffic-card", color, count === 0 && "day-traffic-zero")} aria-pressed={activeQueueFilter === filter} onClick={() => selectQueueFilter(filter)}><Icon aria-hidden /><strong>{loadError ? "—" : count ?? "—"}</strong><span>{count === 1 ? one : many}</span><small aria-hidden>{focusCards[index].short}</small></button>)}
       </section>
+      <button
+        type="button"
+        className="day-mobile-all-filter"
+        aria-pressed={activeQueueFilter === "all"}
+        onClick={() => selectQueueFilter("all")}
+      >
+        Ver todos los leads ({queueGroups.all.length})
+      </button>
       <div id="day-focus-track" className="day-focus-track" onScroll={onFocusScroll} aria-label="Próximo contacto por semáforo" role="group">
         {focusCards.map(card => {
           const contact = card.lead ? contactFor(card.lead) : null;
@@ -542,13 +553,12 @@ export default function AdvisorCockpit() {
               ].find(value => value && !Number.isNaN(parseArgentinaDate(value).getTime()));
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
-                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" /><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
-                  {propertyIds.length > 1 && <div className="day-property-pills" role="group" aria-label={`Inmuebles de ${lead.name}`}>{propertyIds.map(id => {
-                    const pillProperty = properties.find(entry => entry.id === id);
-                    const pillInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
-                    const pillProject = projects.find(entry => entry.id === (pillProperty?.projectId || pillInterest?.projectId || lead.projectId));
-                    return <button key={id} type="button" aria-pressed={id === propertyId} onClick={() => setSelectedProperties(previous => ({ ...previous, [lead.id]: id }))}><InterestText parts={interestParts(pillProperty, pillInterest, pillProject)} /></button>;
-                  })}</div>}
+                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><DropdownMenu><DropdownMenuTrigger type="button" className="day-mobile-more lead-more-trigger" aria-label={`Más acciones para ${lead.name}`}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={6} className="lead-more-menu"><DropdownMenuItem onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden="true" />Registrar resultado</DropdownMenuItem><DropdownMenuItem render={<Link href={`/admin/leads/${lead.id}`} />}><Eye aria-hidden="true" />Ver ficha</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div><div className="day-person-badges"><span className={cn("day-chip", color)}>{status}</span><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} /></div><div className="day-property-box"><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{propertyIds.length > 1 && <label className="day-property-select"><span>Inmueble ({propertyIds.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={propertyId} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{propertyIds.map(id => {
+                    const optionProperty = properties.find(entry => entry.id === id);
+                    const optionInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
+                    const optionProject = projects.find(entry => entry.id === (optionProperty?.projectId || optionInterest?.projectId || lead.projectId));
+                    return <option key={id} value={id}>{interestLabel(optionProperty, optionInterest, optionProject)}</option>;
+                  })}</select></label>}</div>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
                   <label className="day-stage">Etapa<select value={interest?.status || lead.stage} onChange={event => void handleStageChange(lead.id, event.target.value as Lead["stage"], propertyId)}>{STAGE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label></div>
                 <div className="day-row-actions">
                   {contactActions(lead, phone, message)}
