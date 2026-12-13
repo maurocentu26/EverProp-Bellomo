@@ -228,6 +228,58 @@ final class OutputGuard
     }
 
     /**
+     * EVP-256: unit codes are technical data the assistant never names, wherever the model saw them (this turn's tools,
+     * the history, a description). $codes are the tenant's codes: this turn's facts plus the inventory rows matching
+     * codeCandidates(). A code passes only when it repeats the visitor's LAST message. Both sides are read with
+     * codeFold(), so "73 – AP1 – 1" or "12 a" is still "73-AP1-1" / "12A". ponytail: only codes with a letter, '-' or '/'
+     * (73-AP1-1, L-101, 12A); a bare number ("12") reads like any other number ("a 12 cuadras"), so for those the model
+     * not receiving codes is the only barrier.
+     *
+     * @param  list<string>  $codes
+     */
+    public function namesUnitCode(string $text, array $codes, string $lastVisitorMessage): bool
+    {
+        $broken = $this->broken;
+        $visitor = $this->codeFold($lastVisitorMessage);
+        $this->broken = $broken; // the visitor's own malformed text must not block every later turn
+        $text = $this->codeFold($text);
+        $named = array_any($codes, fn (string $code): bool => ($code = $this->codeFold(trim($code))) !== ''
+            && $this->ok(preg_match('/[\p{L}\-\/]/u', $code)) === 1 && $this->hasWord($text, $code) && ! $this->hasWord($visitor, $code));
+        $broken = $this->broken;
+        $this->broken = false;
+
+        return $named || $broken; // a failed regex fails closed
+    }
+
+    /**
+     * EVP-256: tokens of the reply shaped like a unit code (folded: "73-AP1-1", "12A", "AP8", "L-101"), to look up in the
+     * tenant's inventory. Never a decision by itself: only a match with a real code of the tenant is a violation.
+     *
+     * @return list<string>
+     */
+    public function codeCandidates(string $text): array
+    {
+        $tokens = array_column($this->matches('/(?<![\p{L}\p{N}])(?=[\p{L}\p{N}\-\/]*\p{N})[\p{L}\p{N}]++(?:[\-\/][\p{L}\p{N}]++)*+(?![\p{L}\p{N}])/u', $this->codeFold($text)), 0);
+        $this->broken = false;
+
+        return array_values(array_unique(array_filter(array_column($tokens, 0),
+            fn (string $t): bool => mb_strlen($t) <= 80 && $this->ok(preg_match('/[\p{L}\-\/]/u', $t)) === 1)));
+    }
+
+    /**
+     * NFKC text with every dash as '-', no spaces around '-' or '/', and "12 A" joined to "12A" (EVP-256). Only an
+     * upper-case letter joins: "de 9 a 12 a la tarde" keeps its preposition.
+     */
+    private function codeFold(string $text): string
+    {
+        $text = $this->canonical($text);
+        $text = $this->ok(preg_replace('/[\p{Pd}\x{2212}]/u', '-', $text)) ?? $text;
+        $text = $this->ok(preg_replace('/(?<=[\p{L}\p{N}])\s*+([\-\/])\s*+(?=[\p{L}\p{N}])/u', '$1', $text)) ?? $text;
+
+        return $this->ok(preg_replace('/(?<![\p{L}\p{N}])(\d++)\s++([A-Z])(?![\p{L}\p{N}])/u', '$1$2', $text)) ?? $text;
+    }
+
+    /**
      * EVP-200: digits of every number that reads as a price in a sentence with a price word: 4 to 8 digits or with
      * thousands separators, or followed by a scale ("85 mil", "85 lucas"). Years, phones (runs next to '-' or longer
      * than 8 digits), surfaces and other units stay out. ponytail: lexical; "Sí, ese es el precio" relies on evals.

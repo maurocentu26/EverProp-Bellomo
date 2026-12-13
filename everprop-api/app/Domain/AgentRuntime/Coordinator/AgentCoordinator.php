@@ -268,7 +268,7 @@ final class AgentCoordinator
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
             }
-            $json = json_encode($envelope, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            $json = json_encode($this->withoutUnitCodes($envelope), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
             $this->collectFacts($use['name'], is_array($use['input'] ?? null) ? $use['input'] : [], $envelope, $trace);
             if ($use['name'] === 'solicitar_visita' && $envelope['ok']) {
                 $trace['visit_requested'] = true;
@@ -384,6 +384,38 @@ final class AgentCoordinator
     }
 
     /**
+     * EVP-256: unit codes are technical data the assistant never names, so the model never receives them, nor a title
+     * that carries one ("Lote L-101"). The server keeps both (facts for the OutputGuard, stored tool results); a code
+     * the visitor writes still reaches the tools.
+     *
+     * @param  array<string, mixed>  $envelope
+     * @return array<string, mixed>
+     */
+    private function withoutUnitCodes(array $envelope): array
+    {
+        $strip = function (array $item): array {
+            $code = trim((string) ($item['code'] ?? ''));
+            $title = (string) ($item['title'] ?? '');
+            // Spelled with other dashes or spaces ("Lote 12 A") too, as the guard reads it.
+            if ($code !== '' && (str_contains(mb_strtolower($title), mb_strtolower($code)) || $this->guard->namesUnitCode($title, [$code], ''))) {
+                unset($item['title']);
+            }
+            unset($item['code']);
+
+            return $item;
+        };
+        if (! is_array($envelope['data'] ?? null)) {
+            return $envelope;
+        }
+        $envelope['data'] = $strip($envelope['data']);
+        if (is_array($envelope['data']['items'] ?? null)) {
+            $envelope['data']['items'] = array_map(fn (mixed $item): mixed => is_array($item) ? $strip($item) : $item, $envelope['data']['items']);
+        }
+
+        return $envelope;
+    }
+
+    /**
      * EVP-192: the property facts the inventory tools returned this turn are evidence for the OutputGuard (counts,
      * surface, code, place, category and the listing text). An inventory answer (items, an empty list or NOT_FOUND)
      * also lets the reply say a unit is not available, and a unit code asked for and not found (NOT_FOUND, or a search
@@ -494,10 +526,12 @@ final class AgentCoordinator
             // EVP-192: the summary's "Propiedad" line is server data (title and code), whatever turn the property came from.
             // It backs the code and title only, never availability (the unit may have been sold since).
             $propertyId = app(ContactConfirmation::class)->pendingPropertyId($context);
-            $property = $propertyId === null ? null : DB::table('properties')->where('tenant_id', $context->tenantId)
-                ->where('public_id', $propertyId)->first(['code', 'title']);
+            // EVP-256: the line shows the project (ContactConfirmation), so its name backs the line too.
+            $property = $propertyId === null ? null : DB::table('properties as p')
+                ->leftJoin('projects as pr', fn ($j) => $j->on('pr.id', '=', 'p.project_id')->on('pr.tenant_id', '=', 'p.tenant_id')->whereNull('pr.deleted_at'))
+                ->where('p.tenant_id', $context->tenantId)->where('p.public_id', $propertyId)->first(['p.code', 'p.title', 'pr.name as project']);
             if ($property !== null) {
-                $facts[] = ['code' => $property->code, 'description' => $property->title, 'summary_only' => true];
+                $facts[] = ['code' => $property->code, 'description' => $property->title, 'project' => $property->project, 'summary_only' => true];
             }
             // The contact summary is built by the server (notes and name already without marks) and goes out byte for
             // byte so bind() finds it. Only its "Consulta" value repeats the visitor's request: there, and only with
@@ -521,6 +555,13 @@ final class AgentCoordinator
             $text = mb_substr($clean, 0, (int) config('agent.reply_max_chars'));
             $unknown = $unknown || $this->guard->leftover($text, $sources);
             $violations = $check($text);
+        }
+        // EVP-256: this turn's codes and any code of the tenant the reply spells (history, descriptions), from the live table.
+        $candidates = $this->guard->codeCandidates($text);
+        $codes = [...array_filter(array_map(fn (array $f): string => trim((string) ($f['code'] ?? '')), $facts)),
+            ...($candidates === [] ? [] : DB::table('properties')->where('tenant_id', $context->tenantId)->whereIn('code', $candidates)->pluck('code')->all())];
+        if ($this->guard->namesUnitCode($text, array_map('strval', $codes), (string) (last($visitor) ?: ''))) {
+            $violations[] = 'UNIT_CODE';
         }
 
         return [$text, array_values(array_unique($unknown ? [...$violations, 'UNKNOWN_SOURCE'] : $violations))];

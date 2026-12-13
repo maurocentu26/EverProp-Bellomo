@@ -637,6 +637,28 @@ final class OutputGuardTest extends TestCase
             inventoryChecked: $checked, locations: self::LOCATIONS, financingAllowed: true));
     }
 
+    /** EVP-256: a unit code the inventory returned is never named, unless the reply only repeats the visitor's words. */
+    public function test_unit_codes_from_the_inventory_are_never_named(): void
+    {
+        $guard = new OutputGuard;
+        $codes = ['138-LOC-53', '12', '12A'];
+        $names = fn (string $reply, string $visitor = ''): bool => $guard->namesUnitCode($reply, $codes, $visitor);
+
+        $this->assertTrue($names('En Chijra hay locales en Galería Norte 2: 138-LOC-53.'));
+        $this->assertTrue($names('Tenemos el 138-loc-53 en Chijra.'), 'case-insensitive');
+        $this->assertTrue($names('Tenemos el １３８-LOC-53 en Chijra.'), 'full-width digits are read after NFKC');
+        $this->assertTrue($names('Tenemos el 138 – LOC – 53 y el 138‑LOC‑53.'), 'other dashes and spaces');
+        $this->assertTrue($names('El lote 12 A queda en Reyes.'), '"12 A" is 12A');
+        $this->assertFalse($names('En Chijra hay locales en Galería Norte 2.'));
+        $this->assertFalse($names('Sobre el 138-LOC-53, un asesor te pasa los detalles.', 'me interesa el 138-loc-53'), 'the visitor just named it');
+        $this->assertFalse($names('El barrio está a 12 cuadras del centro.'), 'a bare number is not read as a code');
+        $this->assertFalse($names('Atendemos de 9 a 12 a la mañana.'), 'a lower-case preposition never joins');
+        $this->assertFalse($names('Hay locales en el 138-LOC-530.'), 'whole tokens only');
+
+        // Candidates are looked up in the tenant's inventory (history, descriptions); a candidate alone decides nothing.
+        $this->assertSame(['73-AP1-1', '12A'], $guard->codeCandidates('El 73 – AP1 – 1 y el 12 A, a 12 cuadras, de 9 a 18.'));
+    }
+
     /**
      * EVP-192 llm-security-reviewer findings (B1–B2, A1–A4, M1–M5, L2): each bypass now fails, each false positive passes.
      *

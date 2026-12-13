@@ -59,7 +59,9 @@ final class AgentTurnTest extends TestCase
             function (array $request) use ($reply) {
                 // EVP-200: the tool gives the model neither the price nor the availability of the unit.
                 $item = ScriptedLlm::lastToolResult($request)['data']['items'][0];
-                $this->assertSame('L-101', $item['code']);
+                // EVP-256: nor its unit code (technical data the assistant never names).
+                $this->assertArrayNotHasKey('code', $item);
+                $this->assertArrayHasKey('id', $item);
                 $this->assertArrayNotHasKey('price', $item);
                 $this->assertArrayNotHasKey('availability', $item);
                 $this->assertStringNotContainsString('85000', json_encode($request, JSON_THROW_ON_ERROR));
@@ -79,6 +81,59 @@ final class AgentTurnTest extends TestCase
         $this->assertCount(2, $llm->calls);
         $this->assertSame(['derivar_a_asesor'], $llm->calls[1]['tools']);
         $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+    }
+
+    public function test_a_reply_never_names_a_unit_code_the_visitor_did_not_write(): void
+    {
+        $f = $this->fixture();
+        $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', []),
+            function (array $request) {
+                // EVP-256: the model gets the units without their codes; the server keeps them for the guard.
+                $items = ScriptedLlm::lastToolResult($request)['data']['items'];
+                $this->assertNotSame([], $items);
+                $this->assertSame([], array_filter($items, fn (array $item): bool => array_key_exists('code', $item)));
+                $this->assertStringNotContainsString('L-10', json_encode($items, JSON_THROW_ON_ERROR), 'nor a title carrying a code');
+
+                return ScriptedLlm::text('Tenemos propiedades en el catálogo, por ejemplo el L-101.')($request);
+            },
+        ]);
+
+        $this->visitorSays($f, '¿Qué propiedades tienen?');
+
+        $this->assertStringNotContainsString('L-101', last($this->visible($f)));
+        $trace = json_decode((string) DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->value('trace_json'), true);
+        $this->assertContains('UNIT_CODE', $trace['guard']);
+    }
+
+    public function test_a_unit_code_from_the_history_is_caught_without_an_inventory_call(): void
+    {
+        // EVP-256 review: no tool ran this turn, but the reply spells a code of the tenant (seen in an older turn).
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::text('El L – 102 también te puede interesar.')]);
+
+        $this->visitorSays($f, '¿y el otro que me dijiste?');
+
+        $this->assertStringNotContainsString('102', last($this->visible($f)));
+        $this->assertContains('UNIT_CODE', $this->trace($f)['guard']);
+    }
+
+    public function test_the_interest_summary_names_the_project_and_never_the_code(): void
+    {
+        $f = $this->fixture();
+        $project = (int) DB::table('projects')->insertGetId(['tenant_id' => $f['tenant']->id, 'public_id' => (string) Str::uuid(),
+            'name' => 'Loteo Sintético', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+        DB::table('project_landing')->insert(['tenant_id' => $f['tenant']->id, 'project_id' => $project,
+            'slug' => 'evp256-'.$project.'-'.Str::random(4), 'is_visible' => true, 'content' => '{}']); // the web chat shows published projects only
+        DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project]);
+        $this->llm([ScriptedLlm::tool('registrar_interes', fn () => ['property_id' => $f['priced'], 'interest_level' => 'HIGH', 'contact_phone' => '+5493885550000'])]);
+
+        $this->visitorSays($f, 'Me interesa ese, mi cel es 3885550000');
+
+        $summary = (string) last($this->visible($f));
+        $this->assertStringContainsString('Propiedad: "Loteo Sintético"', $summary);
+        $this->assertStringNotContainsString('L-101', $summary);
+        $this->assertSame([], $this->trace($f)['guard']);
     }
 
     public function test_inventory_lookup_can_end_in_a_persisted_handoff_without_a_third_model_call(): void
@@ -720,8 +775,9 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'Me interesa el primero que me mostraste, mi cel es 3885550000');
 
         $summary = (string) last($this->visible($f));
-        $this->assertStringContainsString('Propiedad: ', $summary);
-        $this->assertStringContainsString('L-101', $summary);
+        // EVP-256: its title carries the code ("Lote L-101") and it has no project, so the line names neither.
+        $this->assertStringContainsString('Propiedad: "la propiedad que consultaste"', $summary);
+        $this->assertStringNotContainsString('L-101', $summary);
         $this->assertStringNotContainsString('Otro Tenant', $summary, 'the other tenant has the same code');
         $this->assertSame([], $this->trace($f)['guard']);
     }
@@ -1024,7 +1080,7 @@ final class AgentTurnTest extends TestCase
     public function test_the_summary_never_shows_invisible_characters_of_names_or_property_titles(): void
     {
         $f = $this->fixture();
-        DB::table('properties')->where('public_id', $f['priced'])->update(['title' => "Lote\u{200B} L-101"]);
+        DB::table('properties')->where('public_id', $f['priced'])->update(['title' => "Lote\u{200B} Norte"]);
         $this->llm([ScriptedLlm::tool('registrar_interes', ['unit_code' => 'L-101', 'interest_level' => 'HIGH',
             'contact_name' => "Ana \u{202E}Prueba", 'contact_phone' => '+54 9 388 555-1234'])]);
 
@@ -1032,7 +1088,8 @@ final class AgentTurnTest extends TestCase
 
         $summary = last($this->visible($f));
         $this->assertStringContainsString('Nombre: "Ana Prueba"', $summary);
-        $this->assertStringContainsString('Propiedad: "Lote L-101 (L-101)"', $summary);
+        $this->assertStringContainsString('Propiedad: "Lote Norte"', $summary, 'EVP-256: the title only, no "(code)"');
+        $this->assertStringNotContainsString('L-101', $summary);
         $this->assertStringNotContainsString("\u{202E}", $summary);
         $this->assertStringNotContainsString("\u{200B}", $summary);
     }
@@ -1046,7 +1103,8 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'Anotame en el L-101, mi cel es 388 555-1234');
 
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
-        $this->assertSame(['UNSUPPORTED_FACT', 'UNSUPPORTED_UNIT', 'UNSUPPORTED_AVAILABILITY'], $this->trace($f)['guard']);
+        // EVP-256: "L-102" is a code of the tenant, so UNIT_CODE as well.
+        $this->assertSame(['UNSUPPORTED_FACT', 'UNSUPPORTED_UNIT', 'UNSUPPORTED_AVAILABILITY', 'UNIT_CODE'], $this->trace($f)['guard']);
 
         $f2 = $this->fixture();
         $this->llm([ScriptedLlm::tool('registrar_interes', ['unit_code' => 'L-101', 'interest_level' => 'HIGH',
@@ -1614,13 +1672,15 @@ final class AgentTurnTest extends TestCase
 
         // EVP-254: neighborhood returned in summary() populates $trace['facts'] via collectFacts(),
         // allowing OutputGuard to pass a reply naming that neighborhood even when the visitor did not mention it.
-        $reply = 'Encontré el lote L-101 en el barrio Los Arenales. El precio y la disponibilidad te los confirma un asesor.';
+        $reply = 'Encontré lotes en el barrio Los Arenales. El precio y la disponibilidad te los confirma un asesor.';
         $this->llm([
             ScriptedLlm::tool('buscar_propiedades', ['neighborhood' => 'Los Arenales']),
             function (array $request) use ($reply) {
                 $items = ScriptedLlm::lastToolResult($request)['data']['items'];
                 $this->assertCount(1, $items);
-                $this->assertSame('L-101', $items[0]['code']);
+                // EVP-256: neither the code nor a title that carries it ("Lote L-101") reaches the model.
+                $this->assertArrayNotHasKey('code', $items[0]);
+                $this->assertArrayNotHasKey('title', $items[0]);
                 $this->assertSame('Los Arenales', $items[0]['neighborhood']);
 
                 return ScriptedLlm::text($reply)($request);
