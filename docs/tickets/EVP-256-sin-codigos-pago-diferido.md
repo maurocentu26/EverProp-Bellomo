@@ -1,6 +1,6 @@
 # EVP-256 — Asistente IA: nunca nombrar códigos de unidad y preguntar por el pago solo con interés concreto
 
-Rama `ticket/EVP-256-sin-codigos-pago-diferido` · commits: pendiente · fecha 2026-12-13 · Claude (Opus 5.5) con Mauro Centurión
+Rama `ticket/EVP-256-sin-codigos-pago-diferido` · commits `afd535c`… · fecha 2026-12-13 · Claude (Opus 5.5) con Mauro Centurión
 
 ## 1. Qué pedía el ticket
 
