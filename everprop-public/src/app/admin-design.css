@@ -2043,12 +2043,32 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
   max-width: 100%;
   flex-wrap: wrap;
 }
-.admin-workspace .mi-day.day-board .day-stage select {
+.admin-workspace .mi-day.day-board .day-stage select,
+.admin-workspace .mi-day.day-board .day-property-select select {
   min-height: var(--panel-control-h);
   min-width: max-content;
   max-width: 100%;
   padding-inline: 12px 34px;
+  border-radius: var(--panel-radius-pill);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
   font-size: var(--panel-control-text);
+  font-weight: 600;
+}
+.admin-workspace .mi-day.day-board .day-property-select {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 4px;
+  font-weight: 650;
+}
+.admin-workspace .mi-day.day-board .day-property-select > span {
+  font-size: var(--panel-meta);
+  color: var(--muted-foreground);
 }
 .admin-workspace :is(input, select, textarea, button):disabled {
   background-color: var(--panel-state-disabled-bg);

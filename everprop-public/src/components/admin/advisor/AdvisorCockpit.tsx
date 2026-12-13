@@ -553,12 +553,12 @@ export default function AdvisorCockpit() {
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
                 <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" /><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
-                  {propertyIds.length > 1 && <div className="day-property-pills" role="group" aria-label={`Inmuebles de ${lead.name}`}>{propertyIds.map(id => {
-                    const pillProperty = properties.find(entry => entry.id === id);
-                    const pillInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
-                    const pillProject = projects.find(entry => entry.id === (pillProperty?.projectId || pillInterest?.projectId || lead.projectId));
-                    return <button key={id} type="button" aria-pressed={id === propertyId} onClick={() => setSelectedProperties(previous => ({ ...previous, [lead.id]: id }))}><InterestText parts={interestParts(pillProperty, pillInterest, pillProject)} /></button>;
-                  })}</div>}
+                  {propertyIds.length > 1 && <label className="day-property-select"><span>Inmueble ({propertyIds.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={propertyId} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{propertyIds.map(id => {
+                    const optionProperty = properties.find(entry => entry.id === id);
+                    const optionInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
+                    const optionProject = projects.find(entry => entry.id === (optionProperty?.projectId || optionInterest?.projectId || lead.projectId));
+                    return <option key={id} value={id}>{interestLabel(optionProperty, optionInterest, optionProject)}</option>;
+                  })}</select></label>}
                   <label className="day-stage">Etapa<select value={interest?.status || lead.stage} onChange={event => void handleStageChange(lead.id, event.target.value as Lead["stage"], propertyId)}>{STAGE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label></div>
                 <div className="day-row-actions">
                   {contactActions(lead, phone, message)}
