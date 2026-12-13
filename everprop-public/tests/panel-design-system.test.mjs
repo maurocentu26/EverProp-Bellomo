@@ -77,6 +77,7 @@ test('EVP-257: stylesheets enforce Container Queries, uniform KPI heights, selec
   assert.match(designCss, /\.admin-workspace \[data-state="collapsed"\] nav\[aria-label="Navegación administrativa"\] a \{\s*width:\s*100%;\s*min-width:\s*0;/);
   assert.match(designCss, /\.day-mobile-all-filter/);
   assert.match(read('../src/components/admin/advisor/AdvisorCockpit.tsx'), /day-mobile-all-filter/);
+  assert.doesNotMatch(read('../src/components/sidebar/Sidebar.tsx'), /SidebarRail/);
 
   // Controls: icon buttons, table actions, modal close, checkboxes/radios, pagination, selects
   assert.match(designCss, /min-width:\s*var\(--panel-icon-btn-size\)/);
