@@ -91,6 +91,7 @@ final class PublicInventory
             'category' => $p->category,
             // EVP-200: no price and no availability reach the model; an advisor confirms both.
             'city' => $p->city,
+            'neighborhood' => $p->neighborhood,
             'project' => $p->project_name,
             'as_of' => CarbonImmutable::now('UTC')->toIso8601String(),
             'version' => (int) $p->version,
@@ -102,7 +103,6 @@ final class PublicInventory
     {
         return $this->summary($p) + [
             'province' => $p->province,
-            'neighborhood' => $p->neighborhood,
             'bedrooms' => $p->bedrooms === null ? null : (int) $p->bedrooms,
             'bathrooms' => $p->bathrooms === null ? null : (int) $p->bathrooms,
             'area_m2' => $p->area_m2 === null ? null : (string) $p->area_m2,
