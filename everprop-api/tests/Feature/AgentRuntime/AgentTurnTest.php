@@ -1606,6 +1606,62 @@ final class AgentTurnTest extends TestCase
             $at('OUTBOUND', '2026-11-12 17:00:00.000')]);
     }
 
+    public function test_buscar_propiedades_neighborhood_populates_facts_for_output_guard_and_empty_search_abstains(): void
+    {
+        $f = $this->fixture();
+        DB::table('properties')->where('public_id', $f['priced'])->update(['neighborhood' => 'Los Arenales']);
+        DB::table('properties')->where('public_id', $f['no_price'])->update(['neighborhood' => 'Alto Padilla']);
+
+        // EVP-254: neighborhood returned in summary() populates $trace['facts'] via collectFacts(),
+        // allowing OutputGuard to pass a reply naming that neighborhood even when the visitor did not mention it.
+        $reply = 'Encontré el lote L-101 en el barrio Los Arenales. El precio y la disponibilidad te los confirma un asesor.';
+        $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['neighborhood' => 'Los Arenales']),
+            function (array $request) use ($reply) {
+                $items = ScriptedLlm::lastToolResult($request)['data']['items'];
+                $this->assertCount(1, $items);
+                $this->assertSame('L-101', $items[0]['code']);
+                $this->assertSame('Los Arenales', $items[0]['neighborhood']);
+
+                return ScriptedLlm::text($reply)($request);
+            },
+        ]);
+        $this->visitorSays($f, '¿Qué lotes tienen en el proyecto?');
+        $this->assertSame(['¿Qué lotes tienen en el proyecto?', $reply], $this->visible($f));
+        $this->assertSame([], $this->trace($f)['guard']);
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+
+        // An unreturned tenant neighborhood (Alto Padilla) is still blocked by OutputGuard.
+        $f2 = $this->fixture();
+        DB::table('properties')->where('public_id', $f2['priced'])->update(['neighborhood' => 'Los Arenales']);
+        DB::table('properties')->where('public_id', $f2['no_price'])->update(['neighborhood' => 'Alto Padilla']);
+        $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['neighborhood' => 'Los Arenales']),
+            ScriptedLlm::text('También podés ver opciones en Alto Padilla.'),
+        ]);
+        $this->visitorSays($f2, '¿Qué lotes tienen en Los Arenales?');
+        $this->assertSame(['UNSUPPORTED_LOCATION'], $this->trace($f2)['guard']);
+        $this->assertSame('WAITING_HUMAN', $this->state($f2)->control_state);
+
+        // Empty search rule: prompt instructs not claiming non-existence, and an honest abstention passes OutputGuard.
+        $f3 = $this->fixture();
+        $abstain = 'No figuran publicaciones ni registros bajo el nombre Loteo Mirador en el catálogo actual. ¿Querés que consultemos otras zonas o que te pase con un asesor?';
+        $llm = $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['location' => 'Loteo Mirador']),
+            function (array $request) use ($abstain) {
+                $this->assertSame([], ScriptedLlm::lastToolResult($request)['data']['items']);
+                $this->assertStringContainsString('nunca digas que ese proyecto o barrio no existe', $request['system']);
+
+                return ScriptedLlm::text($abstain)($request);
+            },
+        ]);
+        $this->visitorSays($f3, '¿Tienen lotes en Loteo Mirador?');
+        $this->assertCount(2, $llm->calls);
+        $this->assertSame(['¿Tienen lotes en Loteo Mirador?', $abstain], $this->visible($f3));
+        $this->assertSame([], $this->trace($f3)['guard']);
+        $this->assertSame('AI_ACTIVE', $this->state($f3)->control_state);
+    }
+
     public function test_open_catalog_inquiry_shows_all_projects_and_zones_without_unit_codes_and_passes_output_guard(): void
     {
         $f = $this->fixture();

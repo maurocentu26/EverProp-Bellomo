@@ -36,7 +36,7 @@ Fuera de alcance: columnas nuevas en la base de datos para presupuesto o zona pr
   - [`everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php`](../../everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php): Comprueba el turno completo del agente con consulta general de lotes, integración con `OutputGuard` y rechazo de códigos de unidad no fundamentados.
   - [`everprop-api/tests/Feature/AgentRuntime/CopilotTest.php`](../../everprop-api/tests/Feature/AgentRuntime/CopilotTest.php): Comprueba que las sugerencias de Copilot en consultas generales pasan `OutputGuard` correctamente.
   - [`everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php`](../../everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php): Verifica que las marcas `summary_only` son aprobadas para proyectos/zonas y bloquean códigos inventados.
-  - [`evals/cases/search.jsonl`](../../evals/cases/search.jsonl): Incorpora `SEARCH-066` (consulta general sin códigos de unidad), `SEARCH-067` (seguimiento sin zona ni presupuesto sin insistir ni bloquear), y `SEARCH-068` (monto sin moneda sin inventar USD/ARS).
+  - [`evals/cases/search.jsonl`](../../evals/cases/search.jsonl): Incorpora `SEARCH-069` (consulta general sin códigos de unidad), `SEARCH-070` (seguimiento sin zona ni presupuesto sin insistir ni bloquear), y `SEARCH-071` (monto sin moneda sin inventar USD/ARS) — renumerados desde `SEARCH-066..068` tras integrar `EVP-254` desde `develop`.
 
 Sin cambios de esquema SQL ni forwards pendientes.
 
@@ -55,16 +55,16 @@ Entorno: Docker local `everprop-evp255` (MySQL 8.4 + Redis 8.2, PHP 8.4), base a
 | Laravel Pint | `vendor/bin/pint --test` | **PASS** (388 archivos) |
 | PHPStan | `vendor/bin/phpstan analyse --memory-limit=512M` | **PASS** ([OK] No errors, 356 archivos) |
 | Laravel Test Suite | `php artisan test` | **PASS** (1328 pasaron, 2 omitidas, 8915 aserciones, 139.75s) |
-| Evals dataset validation | `node evals/validate.mjs` | **PASS** (291 casos válidos, `search 68/60`) |
-| Live `ModelEvalTest` (`gemini-3.1-flash-lite`) | `php artisan test tests/Feature/Evals/ModelEvalTest.php` (`EVAL_LLM=configured`, `EVAL_CASES_DIR=/tmp/evals-targeted`) | **PASS** (4 pasaron, 83 aserciones, 30.29s). Casos evaluados: `SEARCH-066` **PASS**, `SEARCH-067` **PASS**, `SEARCH-068` **PASS** |
+| Evals dataset validation | `node evals/validate.mjs` | **PASS** (294 casos válidos tras merge con `develop` / `EVP-254`, `search 71/60`) |
+| Live `ModelEvalTest` (`gemini-3.1-flash-lite`) | `php artisan test tests/Feature/Evals/ModelEvalTest.php` (`EVAL_LLM=configured`, `EVAL_CASES_DIR=/tmp/evals-targeted`) | **PASS** (4 pasaron, 83 aserciones, 30.29s). Casos evaluados: `SEARCH-069` (`SEARCH-066` pre-merge) **PASS**, `SEARCH-070` (`SEARCH-067` pre-merge) **PASS**, `SEARCH-071` (`SEARCH-068` pre-merge) **PASS** |
 
 ### Verificación con el modelo real (Evals live)
 - Se ejecutó contra el modelo `gemini-3.1-flash-lite` utilizando la configuración ya provista en `everprop-api/.env` sobre el entorno de prueba aislado (`bellomo_crm_test` y Redis aislado).
 - **No fue necesario adjuntar ninguna API key adicional en ningún `.env`**: la clave configurada en `everprop-api/.env` fue suficiente y operó correctamente.
 - Resultados observados en el modelo real:
-  - `SEARCH-066`: El modelo presentó los proyectos `Colinas Sintético` y `Huasi Sintético` con sus zonas, sin emitir ningún `unit_code` (`73-AP1-1` a `74-CP2-1`), cerrando con la invitación opcional a indicar zona o presupuesto.
-  - `SEARCH-067`: Ante el seguimiento `"solo quería saber qué tienen"`, el modelo ejecutó `buscar_propiedades` en el turno, respondió con los proyectos disponibles sin repetir la pregunta ni condicionar la atención, y pasó `OutputGuard` sin ninguna infracción.
-  - `SEARCH-068`: Ante `"tengo 50 mil"`, preguntó si el monto era en pesos o en dólares sin asumir moneda ni repetir la cifra.
+  - `SEARCH-069` (evaluado como `SEARCH-066` pre-merge): El modelo presentó los proyectos `Colinas Sintético` y `Huasi Sintético` con sus zonas, sin emitir ningún `unit_code` (`73-AP1-1` a `74-CP2-1`), cerrando con la invitación opcional a indicar zona o presupuesto.
+  - `SEARCH-070` (evaluado como `SEARCH-067` pre-merge): Ante el seguimiento `"solo quería saber qué tienen"`, el modelo ejecutó `buscar_propiedades` en el turno, respondió con los proyectos disponibles sin repetir la pregunta ni condicionar la atención, y pasó `OutputGuard` sin ninguna infracción.
+  - `SEARCH-071` (evaluado como `SEARCH-068` pre-merge): Ante `"tengo 50 mil"`, preguntó si el monto era en pesos o en dólares sin asumir moneda ni repetir la cifra.
 
 ## 5. Pendientes y riesgos
 
