@@ -2,6 +2,8 @@
 
 namespace App\Domain\AgentRuntime\Tools;
 
+use Illuminate\Database\Query\Builder;
+
 final class BuscarPropiedades implements AgentTool
 {
     public function __construct(private readonly PublicInventory $inventory) {}
@@ -14,8 +16,11 @@ final class BuscarPropiedades implements AgentTool
     public function description(): string
     {
         return 'Busca propiedades publicadas en el catálogo actual. Usala antes de mencionar cualquier propiedad. '
-            .'Filtrá por project (nombre de proyecto, ej. "Huasi" o "Colinas"), query (texto libre por proyecto, título, ciudad o barrio), '
-            .'city (solo ciudad), category, operation o unit_code (código exacto). '
+            .'Filtrá por neighborhood (barrio o zona específica, ej. "Los Arenales", "Chijra"), '
+            .'location (búsqueda unificada por ciudad, barrio o nombre de proyecto/loteo), '
+            .'project (nombre de proyecto, ej. "Huasi" o "Colinas"), '
+            .'query (texto libre por proyecto, título, ciudad o barrio), '
+            .'city (solo ciudad), category, operation, project_id, unit_code (código exacto) o limit. '
             .'No devuelve precios ni disponibilidad: figurar en el catálogo no confirma que esté disponible.';
     }
 
@@ -27,7 +32,9 @@ final class BuscarPropiedades implements AgentTool
                 'operation' => ['type' => 'string', 'enum' => ['SALE', 'RENT']],
                 'category' => ['type' => 'string', 'enum' => ['LOT', 'GARAGE', 'LOCAL', 'TRADITIONAL', 'APARTMENT', 'HOUSE']],
                 'city' => ['type' => 'string', 'maxLength' => 160, 'minLength' => 2],
+                'neighborhood' => ['type' => 'string', 'maxLength' => 160, 'minLength' => 2],
                 'project' => ['type' => 'string', 'maxLength' => 160, 'minLength' => 2],
+                'location' => ['type' => 'string', 'maxLength' => 160, 'minLength' => 2],
                 'query' => ['type' => 'string', 'maxLength' => 160, 'minLength' => 2],
                 'project_id' => ['type' => 'string', 'format' => 'uuid'],
                 'unit_code' => ['type' => 'string', 'maxLength' => 80, 'minLength' => 1],
@@ -46,16 +53,13 @@ final class BuscarPropiedades implements AgentTool
         $query = $this->inventory->query($context->tenantId, $context->channelType === 'WEB_CHAT')
             ->when(isset($arguments['operation']), fn ($q) => $q->where('p.operation', $arguments['operation']))
             ->when(isset($arguments['category']), fn ($q) => $q->where('p.category', $arguments['category']))
-            ->when(isset($arguments['city']), fn ($q) => $q->where('p.city', 'like', '%'.addcslashes(trim($arguments['city']), '%_\\').'%'))
-            ->when(isset($arguments['project']), fn ($q) => $q->where('pr.name', 'like', '%'.addcslashes(trim($arguments['project']), '%_\\').'%'))
+            ->when(isset($arguments['city']), fn ($q) => $this->whereLikeAny($q, ['p.city'], $this->needles((string) $arguments['city'])))
+            ->when(isset($arguments['neighborhood']), fn ($q) => $this->whereLikeAny($q, ['p.neighborhood'], $this->needles((string) $arguments['neighborhood'])))
+            ->when(isset($arguments['project']), fn ($q) => $this->whereLikeAny($q, ['pr.name'], $this->needles((string) $arguments['project'])))
+            ->when(isset($arguments['location']), fn ($q) => $this->whereLikeAny($q, ['pr.name', 'p.city', 'p.neighborhood'], $this->needles((string) $arguments['location'])))
             ->when(isset($arguments['query']), function ($q) use ($arguments): void {
-                $needle = '%'.addcslashes(trim($arguments['query']), '%_\\').'%';
                 // EVP-200: never match against description or price/status fields (would act as a price/financing oracle).
-                $q->where(fn ($sub) => $sub
-                    ->where('pr.name', 'like', $needle)
-                    ->orWhere('p.title', 'like', $needle)
-                    ->orWhere('p.city', 'like', $needle)
-                    ->orWhere('p.neighborhood', 'like', $needle));
+                $this->whereLikeAny($q, ['pr.name', 'p.title', 'p.city', 'p.neighborhood'], $this->needles((string) $arguments['query']));
             })
             ->when(isset($arguments['project_id']), fn ($q) => $q->where('pr.public_id', $arguments['project_id']))
             // EVP-200: no budget filter: which units fit an amount would reveal their prices.
@@ -68,5 +72,56 @@ final class BuscarPropiedades implements AgentTool
             'items' => $rows->take($limit)->map(fn ($p) => $this->inventory->summary($p))->values()->all(),
             'more_results' => $rows->count() > $limit, // pagination only, never stock
         ];
+    }
+
+    /** @return list<string> */
+    private function needles(string $raw): array
+    {
+        $collapsed = (string) preg_replace('/\s+/u', ' ', trim($raw));
+        if ($collapsed === '') {
+            return [];
+        }
+
+        // Strip generic prefixes before NFKC so U+00BA ('º') is not folded into ASCII 'o' first.
+        $candidates = [$collapsed];
+        $stripped = trim((string) preg_replace('/^(?:barrio\s+|zona\s+|loteo\s+|b[°º]\.?\s*|b\.\s*)/iu', '', $collapsed));
+        if ($stripped !== $collapsed) {
+            $candidates[] = $stripped;
+        }
+
+        $needles = [];
+        foreach ($candidates as $candidate) {
+            $normalized = \Normalizer::normalize($candidate, \Normalizer::FORM_KC);
+            $clean = (string) preg_replace('/\s+/u', ' ', trim($normalized === false ? $candidate : $normalized));
+            if ($clean === '' || ($candidate !== $collapsed && mb_strlen($clean) < 2)) {
+                continue;
+            }
+            $needles[] = '%'.addcslashes($clean, '%_\\').'%';
+        }
+
+        return array_values(array_unique($needles));
+    }
+
+    /**
+     * @param  list<string>  $columns
+     * @param  list<string>  $needles
+     */
+    private function whereLikeAny(Builder $q, array $columns, array $needles): void
+    {
+        if ($needles === []) {
+            $q->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $q->where(function ($sub) use ($columns, $needles): void {
+            $first = true;
+            foreach ($needles as $needle) {
+                foreach ($columns as $column) {
+                    $first ? $sub->where($column, 'like', $needle) : $sub->orWhere($column, 'like', $needle);
+                    $first = false;
+                }
+            }
+        });
     }
 }
