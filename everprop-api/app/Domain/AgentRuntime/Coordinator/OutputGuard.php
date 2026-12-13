@@ -798,7 +798,8 @@ final class OutputGuard
         }
         $lastVisitorCodes = array_values(array_unique($lastVisitorCodes));
         $asked = $this->askedKindFromMessages(array_slice($visitorMessages, -3));
-        $base = [...$visitorNumbers, ...$this->numberTokens(implode("\n", $allowed)), (string) count($facts)];
+        $itemCount = count(array_filter($facts, static fn (array $f): bool => ! ($f['summary_only'] ?? false)));
+        $base = [...$visitorNumbers, ...$this->numberTokens(implode("\n", $allowed)), (string) $itemCount];
         $digitRuns = function (string $src): array {
             $runs = [];
             foreach ($this->matches('/(?<![\p{L}\p{N}])\d(?:[ \-.\/]?+\d)++(?![\p{L}\p{N}])/u', $src) as $m) {

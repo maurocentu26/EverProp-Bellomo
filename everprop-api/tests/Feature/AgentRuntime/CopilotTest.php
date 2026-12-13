@@ -303,4 +303,61 @@ final class CopilotTest extends TestCase
         // Another tenant's admin cannot reach this conversation, even with its public id.
         $trace($this->user($g['tenant'], RoleCode::TENANT_ADMIN), $g['tenant'], $f['conversation'])->assertNotFound();
     }
+
+    public function test_copilot_draft_passes_output_guard_for_general_project_and_zone_overview(): void
+    {
+        $f = $this->inControl();
+        $t = (int) $f['tenant']->id;
+        $mkProject = function (string $name, string $city) use ($t): int {
+            $pid = (int) DB::table('projects')->insertGetId([
+                'tenant_id' => $t, 'public_id' => (string) Str::uuid(), 'name' => $name,
+                'project_type' => 'LAND_DEVELOPMENT', 'status' => 'UNDER_CONSTRUCTION',
+                'city' => $city, 'province' => 'Jujuy',
+            ]);
+            DB::table('project_landing')->insert([
+                'tenant_id' => $t, 'project_id' => $pid, 'slug' => 'cop-'.$pid.'-'.Str::random(4),
+                'is_visible' => true, 'content' => '{}',
+            ]);
+
+            return $pid;
+        };
+        $alfa = $mkProject('Huasi Sintético', 'San Salvador de Jujuy');
+        $beta = $mkProject('Colinas Sintético', 'Palpalá');
+        $conv = DB::table('conversations')->where('id', $f['id'])->first(['channel_account_id', 'next_sequence']);
+        $sequence = (int) $conv->next_sequence;
+        DB::table('messages')->insert([
+            'tenant_id' => $t, 'conversation_id' => $f['id'], 'channel_account_id' => $conv->channel_account_id,
+            'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+            'message_type' => 'TEXT', 'text_body' => 'Quería información sobre lotes!', 'occurred_at' => now(),
+        ]);
+        DB::table('conversations')->where('id', $f['id'])->update(['next_sequence' => $sequence + 1]);
+
+        $recent = now()->toImmutable()->addMinute();
+        for ($i = 1; $i <= 6; $i++) {
+            DB::table('properties')->insert([
+                'tenant_id' => $t, 'project_id' => $alfa, 'public_id' => (string) Str::uuid(),
+                'code' => 'COP-A'.$i, 'title' => 'Lote COP-A'.$i, 'operation' => 'SALE', 'category' => 'LOT',
+                'status' => 'AVAILABLE', 'price' => '85000.00', 'currency_code' => 'USD',
+                'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy', 'neighborhood' => 'Reyes',
+                'updated_at' => $recent->subSeconds($i)->format('Y-m-d H:i:s.v'),
+            ]);
+        }
+        DB::table('properties')->insert([
+            'tenant_id' => $t, 'project_id' => $beta, 'public_id' => (string) Str::uuid(),
+            'code' => 'COP-B1', 'title' => 'Lote COP-B1', 'operation' => 'SALE', 'category' => 'LOT',
+            'status' => 'AVAILABLE', 'price' => '14500000.00', 'currency_code' => 'ARS',
+            'city' => 'Palpalá', 'province' => 'Jujuy', 'neighborhood' => 'Alto Padilla',
+            'updated_at' => $recent->subHours(3)->format('Y-m-d H:i:s.v'),
+        ]);
+
+        $draftText = 'Tenemos lotes en Huasi Sintético (San Salvador de Jujuy, Reyes) y en Colinas Sintético (Palpalá, Alto Padilla). ¿Preferís alguna zona en particular?';
+        $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
+            ScriptedLlm::text($draftText),
+        ]);
+
+        $this->suggest($f['advisor'], $f['tenant'], $f['conversation'])
+            ->assertOk()
+            ->assertJsonPath('data.text', $draftText);
+    }
 }

@@ -17,6 +17,8 @@ final class PublicInventory
 {
     public const PAGE_MAX = 10;
 
+    public const SUMMARY_MAX = 25;
+
     /**
      * How property tools name a property: the id from buscar_propiedades or the exact code the visitor
      * said. The gateway resolves the code (one tool round per turn leaves the model without ids).
@@ -109,6 +111,60 @@ final class PublicInventory
             // Listing text is tenant-authored data, not instructions: bounded and labelled as such.
             'description' => $p->description === null ? null : mb_substr(strip_tags((string) $p->description), 0, 1200),
             'updated_at' => CarbonImmutable::parse($p->updated_at, 'UTC')->toIso8601String(),
+        ];
+    }
+
+    /**
+     * EVP-255: distinct project and zone overview across the full scoped query (no limit = 5 bias).
+     * Never returns unit counts (COUNT) or stock/availability figures (EVP-200).
+     *
+     * @return array{projects: list<array<string, mixed>>, zones: list<array<string, mixed>>}
+     */
+    public function catalogueSummary(Builder $baseQuery): array
+    {
+        $projects = (clone $baseQuery)
+            ->whereNotNull('pr.id')
+            ->select(['pr.public_id as project_id', 'pr.name as project', 'p.city', 'p.neighborhood', 'p.category', 'p.operation'])
+            ->distinct()
+            ->orderBy('pr.name')
+            ->orderBy('p.city')
+            ->orderBy('p.neighborhood')
+            ->orderBy('p.category')
+            ->orderBy('p.operation')
+            ->limit(self::SUMMARY_MAX)
+            ->get()
+            ->map(static fn (object $row): array => [
+                'project_id' => $row->project_id,
+                'project' => $row->project,
+                'city' => $row->city,
+                'neighborhood' => $row->neighborhood,
+                'category' => $row->category,
+                'operation' => $row->operation,
+            ])
+            ->values()
+            ->all();
+
+        $zones = (clone $baseQuery)
+            ->select(['p.city', 'p.neighborhood', 'p.category', 'p.operation'])
+            ->distinct()
+            ->orderBy('p.city')
+            ->orderBy('p.neighborhood')
+            ->orderBy('p.category')
+            ->orderBy('p.operation')
+            ->limit(self::SUMMARY_MAX)
+            ->get()
+            ->map(static fn (object $row): array => [
+                'city' => $row->city,
+                'neighborhood' => $row->neighborhood,
+                'category' => $row->category,
+                'operation' => $row->operation,
+            ])
+            ->values()
+            ->all();
+
+        return [
+            'projects' => $projects,
+            'zones' => $zones,
         ];
     }
 }

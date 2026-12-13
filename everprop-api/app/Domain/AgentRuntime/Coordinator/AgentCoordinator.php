@@ -416,6 +416,17 @@ final class AgentCoordinator
                     'neighborhood', 'project', 'category', 'description']));
             }
         }
+        // EVP-255: grouped project/zone rows back location/project names across the full scoped search without exposing unit codes.
+        foreach (['projects', 'zones'] as $group) {
+            if (! is_array($data[$group] ?? null)) {
+                continue;
+            }
+            foreach ($data[$group] as $summary) {
+                if (is_array($summary)) {
+                    $trace['facts'][] = array_intersect_key($summary, array_flip(['project', 'city', 'neighborhood', 'category'])) + ['summary_only' => true];
+                }
+            }
+        }
     }
 
     /**
