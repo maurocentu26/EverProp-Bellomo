@@ -110,8 +110,20 @@ final class ContactConfirmation
                 };
                 $summary .= "\n\n";
                 if (isset($arguments['property_id'])) {
-                    $property = DB::table('properties')->where('tenant_id', $context->tenantId)->where('public_id', $arguments['property_id'])->first(['code', 'title']);
-                    $visible['Propiedad'] = ($property->title ?? '').' ('.($property->code ?? $arguments['property_id']).')';
+                    // EVP-256: never the unit code (technical data, not for the lead): the project, else a title that does
+                    // not carry the code ("Lote L-101" does), else a neutral phrase.
+                    $property = DB::table('properties as p')
+                        ->leftJoin('projects as pr', fn ($j) => $j->on('pr.id', '=', 'p.project_id')->on('pr.tenant_id', '=', 'p.tenant_id')->whereNull('pr.deleted_at'))
+                        ->where('p.tenant_id', $context->tenantId)->where('p.public_id', $arguments['property_id'])
+                        ->first(['p.code', 'p.title', 'pr.name as project']);
+                    $title = trim((string) ($property->title ?? ''));
+                    $code = trim((string) ($property->code ?? ''));
+                    $visible['Propiedad'] = match (true) {
+                        trim((string) ($property->project ?? '')) !== '' => trim((string) $property->project),
+                        $title !== '' && ($code === '' || (! str_contains(mb_strtolower($title), mb_strtolower($code))
+                            && ! app(OutputGuard::class)->namesUnitCode($title, [$code], ''))) => $title,
+                        default => 'la propiedad que consultaste',
+                    };
                     // EVP-247: interest_level (HIGH/MEDIUM/LOW) is the model's internal estimate, not something the visitor said.
                 }
                 if (trim($arguments['notes'] ?? '') !== '') {
