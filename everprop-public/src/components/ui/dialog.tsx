@@ -71,10 +71,10 @@ function DialogContent({
               <Button
                 variant="ghost"
                 className={cn(
-                  "absolute top-2 right-2",
+                  "absolute top-3 right-3 size-11",
                   fullScreen && "top-[max(1rem,env(safe-area-inset-top))] right-4 z-20 size-12 rounded-xl border border-slate-200 bg-white/90 shadow-sm backdrop-blur hover:bg-slate-100 sm:right-6",
                 )}
-                size={fullScreen ? "icon" : "icon-sm"}
+                size="icon"
               />
             }
           >
@@ -92,7 +92,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className={cn("flex flex-col gap-2 pr-12", className)}
       {...props}
     />
   )

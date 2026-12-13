@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./panel-tokens.css";
 import "./admin-design.css";
 import "./admin-catalog.css";
 import "./panel-text-size.css";
