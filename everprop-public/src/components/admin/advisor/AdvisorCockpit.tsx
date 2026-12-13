@@ -6,7 +6,7 @@ import { useCollections } from "@/hooks/use-collections";
 
 import { useState, useEffect, useMemo, type UIEvent } from "react";
 import Link from "next/link";
-import { ArrowRight, AlertCircle, Clock, UserPlus, CalendarDays, ClipboardCheck, HelpCircle, MessageCircle, Phone, Plus, Search } from "lucide-react";
+import { ArrowRight, AlertCircle, Clock, UserPlus, CalendarDays, ClipboardCheck, Eye, HelpCircle, MessageCircle, MoreHorizontal, Phone, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { 
   type Lead, 
@@ -49,6 +49,7 @@ import { AdvisorDayGuide } from "@/components/admin/advisor/AdvisorDayGuide";
 import { MONTH_BALANCE_EVENT, QuickActionsMenu, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
 import { leadInitials } from "@/lib/advisor-day-guide";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { inventoryPriceLabel } from "@/lib/inventory-labels";
 import { getLeadFollowUps, parseArgentinaDate } from "@/lib/lead-follow-up";
 import { cn } from "@/lib/utils";
@@ -552,13 +553,12 @@ export default function AdvisorCockpit() {
               ].find(value => value && !Number.isNaN(parseArgentinaDate(value).getTime()));
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
-                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" /><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
-                  {propertyIds.length > 1 && <label className="day-property-select"><span>Inmueble ({propertyIds.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={propertyId} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{propertyIds.map(id => {
+                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span><DropdownMenu><DropdownMenuTrigger type="button" className="day-mobile-more lead-more-trigger" aria-label={`Más acciones para ${lead.name}`}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={6} className="lead-more-menu"><DropdownMenuItem onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden="true" />Registrar resultado</DropdownMenuItem><DropdownMenuItem render={<Link href={`/admin/leads/${lead.id}`} />}><Eye aria-hidden="true" />Ver ficha</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" /><div className="day-property-box"><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{propertyIds.length > 1 && <label className="day-property-select"><span>Inmueble ({propertyIds.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={propertyId} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{propertyIds.map(id => {
                     const optionProperty = properties.find(entry => entry.id === id);
                     const optionInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
                     const optionProject = projects.find(entry => entry.id === (optionProperty?.projectId || optionInterest?.projectId || lead.projectId));
                     return <option key={id} value={id}>{interestLabel(optionProperty, optionInterest, optionProject)}</option>;
-                  })}</select></label>}
+                  })}</select></label>}</div>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
                   <label className="day-stage">Etapa<select value={interest?.status || lead.stage} onChange={event => void handleStageChange(lead.id, event.target.value as Lead["stage"], propertyId)}>{STAGE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label></div>
                 <div className="day-row-actions">
                   {contactActions(lead, phone, message)}

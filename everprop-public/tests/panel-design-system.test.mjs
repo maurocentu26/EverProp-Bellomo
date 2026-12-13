@@ -78,6 +78,9 @@ test('EVP-257: stylesheets enforce Container Queries, uniform KPI heights, selec
   assert.match(designCss, /\.day-mobile-all-filter/);
   assert.match(read('../src/components/admin/advisor/AdvisorCockpit.tsx'), /day-mobile-all-filter/);
   assert.doesNotMatch(read('../src/components/sidebar/Sidebar.tsx'), /SidebarRail/);
+  assert.match(read('../src/components/admin/LeadTable.tsx'), /lead-mobile-card[\s\S]*lead-more-trigger[\s\S]*lead-mobile-interest[\s\S]*lead-mobile-stage[\s\S]*lead-mobile-actions/);
+  assert.match(read('../src/components/admin/advisor/AdvisorCockpit.tsx'), /day-mobile-more[\s\S]*day-property-box/);
+  assert.match(designCss, /\.lead-mobile-card[\s\S]*\.day-property-box/);
 
   // Controls: icon buttons, table actions, modal close, checkboxes/radios, pagination, selects
   assert.match(designCss, /min-width:\s*var\(--panel-icon-btn-size\)/);
