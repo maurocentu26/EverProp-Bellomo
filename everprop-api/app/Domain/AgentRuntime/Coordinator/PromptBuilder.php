@@ -63,6 +63,18 @@ final class PromptBuilder
         DRAFT : '');
     }
 
+    /** The initial prompt still names tools no longer offered after a lookup. */
+    public function finalPhase(bool $handoffAllowed): string
+    {
+        return <<<'PHASE'
+        Fase final de este turno: las consultas o acciones anteriores ya terminaron. Respondé con sus resultados verificados o pedí una aclaración.
+        No invoques solicitar_visita, registrar_contacto, registrar_interes, buscar_propiedades ni consultar_propiedad en esta fase, aunque una regla anterior los indique. Si consultaste por un proyecto y el cliente no eligió una publicación, no elijas una unidad por el cliente: pedí que precise qué publicación le interesa, sin escribir códigos internos.
+        No afirmes una acción que no esté respaldada por los resultados de este turno.
+        PHASE.($handoffAllowed
+            ? "\nLa única herramienta disponible es derivar_a_asesor; usala solo si corresponde según las reglas anteriores. Si no hace falta un asesor, respondé en texto."
+            : "\nNo hay herramientas disponibles: respondé solo en texto.");
+    }
+
     /*
      * Fixed notices (never model-written). $back is BusinessHours::backPhrase(): set only outside business hours, so
      * the visitor knows when a person answers instead of expecting someone right away (EVP-L10).
