@@ -38,7 +38,7 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
     '@/hooks/use-current-session': { useCurrentSession: () => ({ user: { id: 'u', name: 'Nombre Completo', role: 'ADVISOR' } }) },
     '@/lib/dashboard-context': { useDashboardMode: () => ({ globalSelectedAgentId: 'all' }) }, '@/hooks/use-lead-advisors': { useLeadAdvisors: () => ({ advisors: [] }) },
     '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
-    '@/components/admin/LeadFollowUpEditor': {}, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
+    '@/components/admin/LeadFollowUpEditor': {}, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/DiscardReasonDialog': { useDiscardReasonPrompt: () => ({ askDiscardReason: async () => null, discardReasonDialog: null }) }, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
     '@/lib/portfolio-api': { leadPortfolioBadge: () => null }, '@/components/admin/LeadPortfolioBadge': { LeadPortfolioBadge: () => null },
     '@/lib/advisor-day-guide': { leadInitials: name => name[0] }, '@/components/ui/button': {}, '@/lib/utils': { cn: (...parts) => parts.join(' ') }, '@/lib/inventory-labels': load('src/lib/inventory-labels.ts'),
   });

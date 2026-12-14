@@ -68,7 +68,7 @@ final class CommercialStatisticsTest extends TestCase
         $this->travel(1)->hours();
         $this->patchJson('/api/v1/admin/leads/'.$lead, ['stage' => 'WON', 'notes' => 'Same stage'])->assertOk();
         $this->assertSame($row->won_at, DB::table('leads')->where('tenant_id', $tenant->id)->where('public_id', $lead)->value('won_at'));
-        $this->patchJson('/api/v1/admin/leads/'.$lead, ['stage' => 'LOST'])->assertOk();
+        $this->patchJson('/api/v1/admin/leads/'.$lead, ['stage' => 'LOST', 'lost_reason' => 'COMPETITOR'])->assertOk(); // EVP-235: a discard carries its reason
         $row = DB::table('leads')->where('tenant_id', $tenant->id)->where('public_id', $lead)->first();
         $this->assertNull($row->won_at);
         $this->assertNotNull($row->lost_at);

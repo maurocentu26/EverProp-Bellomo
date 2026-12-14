@@ -129,7 +129,7 @@ final class PortfolioTest extends TestCase
         $events = DB::table('audit_logs')->where('tenant_id', $tenant->id)->where('action_code', 'PORTFOLIO_WON')->get();
         self::assertCount(1, $events);
         self::assertSame($newOwner->public_id, json_decode($events[0]->after_json, true)['holder_public_id']);
-        $this->putJson("/api/v1/admin/leads/{$uuid}", ['stage' => 'CUSTOM_LOST'])->assertOk();
+        $this->putJson("/api/v1/admin/leads/{$uuid}", ['stage' => 'CUSTOM_LOST', 'lost_reason' => 'COMPETITOR'])->assertOk(); // EVP-235
         $this->getJson("/api/v1/admin/leads/{$uuid}/portfolio")->assertOk()->assertJsonPath('data.entry', null)->assertJsonPath('data.eligibility.reason', 'LEAD_CLOSED');
         $this->getJson('/api/v1/admin/leads?in_portfolio=1')->assertOk()->assertJsonCount(0, 'data');
         foreach (['ADDED', 'RENEWED', 'TRANSFERRED', 'WON', 'REMOVED'] as $event) {

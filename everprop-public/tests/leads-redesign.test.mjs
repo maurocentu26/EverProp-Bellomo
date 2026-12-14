@@ -9,6 +9,7 @@ const source = fs.readFileSync(new URL('../src/components/admin/NewLeadForm.tsx'
 // EVP-180: the real profile helpers (pure, no runtime imports), so the optional "Datos del cliente" block is exercised too.
 const profileLib = { exports: {}, Date };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/lead-extended-profile.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, profileLib);
+const discardReasons = (() => { const context = { exports: {} }; vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/lead-discard-reason.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context); return context.exports; })();
 function formView({ fail = false, dirty = false } = {}) {
   const state = [], calls = [], errors = [];
   let cursor = 0, values = { name: 'Cliente ejemplo', phone: '3415550100', email: '', origin: 'WhatsApp', stage: 'new', priority: 'NORMAL', budget: '1200', currency: 'USD', notes: 'Consultar lote', agentId: 'a1' };
@@ -33,6 +34,7 @@ function formView({ fail = false, dirty = false } = {}) {
     '@/lib/lead-interests': { isProjectUnit: () => false },
     '@/lib/lead-extended-profile': profileLib.exports,
     '@/lib/everprop-api': { createEverpropLead: async data => { calls.push(['save', data]); if (fail) throw Error('Sin conexión'); return { id: 'created' }; } },
+    '@/lib/lead-discard-reason': discardReasons,
   };
   const context = { exports: {}, console: { error: () => {} }, Date, crypto: { randomUUID: () => "new-lead" }, require: name => dependencies[name] || components };
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, context);
@@ -109,6 +111,32 @@ test('EVP-69 validates contact, reviews every value, cancels without writing and
   assert.equal(view.calls.filter(call => call[0] === 'save').length, 1);
   assert.equal(view.calls[0][1].name, 'Cliente ejemplo');
   assert.equal(view.calls[0][1].phone, '3415550100');
+});
+
+test('EVP-235 creating a discarded lead asks for the reason before the review and sends it', async () => {
+  const view = formView();
+  const fields = () => view.find(view.render(), node => node.type === 'DiscardReasonFields');
+  const review = () => view.find(view.render(), node => node.type === 'Dialog' && node.props.open);
+  assert.equal(fields(), undefined, 'no reason for a new lead');
+  view.setValues({ stage: 'discarded' });
+  assert.ok(fields(), 'Descartado shows the reasons');
+
+  view.submit();
+  assert.equal(review(), undefined);
+  assert.equal(fields().props.error, 'Elegí el motivo del descarte.');
+  fields().props.onChange({ code: 'OTHER', detail: '  ' });
+  view.submit();
+  assert.equal(review(), undefined);
+  assert.equal(fields().props.error, 'Escribí el motivo del descarte.');
+
+  fields().props.onChange({ code: 'OTHER', detail: 'Se mudó a Salta' });
+  view.submit();
+  assert.ok(view.text(review()).includes('Otro: Se mudó a Salta'), 'the review shows the reason');
+  await view.button('Confirmar y guardar').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  const saved = view.calls.find(call => call[0] === 'save')[1];
+  assert.equal(saved.stage, 'LOST');
+  assert.deepEqual({ ...saved.lostReason }, { code: 'OTHER', detail: 'Se mudó a Salta' });
 });
 
 test('EVP-69 API failure leaves the review and draft available for retry', async () => {
