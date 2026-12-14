@@ -6,6 +6,7 @@ import { PanelTextSizeControl } from "@/components/theme/PanelTextSize";
 import { PushPreferences } from "@/components/admin/PushPreferences";
 import { WhatsAppConnect } from "@/components/admin/WhatsAppConnect";
 import { InstagramConnect } from "@/components/admin/InstagramConnect";
+import { MessengerConnect } from "@/components/admin/MessengerConnect";
 import { AiSettings } from "@/components/admin/AiSettings";
 import { BusinessHoursSettings } from "@/components/admin/BusinessHoursSettings";
 import { PortfolioSettings } from "@/components/admin/PortfolioSettings";
@@ -26,6 +27,7 @@ export default function SettingsPage() {
     <PushPreferences />
     <WhatsAppConnect />
     <InstagramConnect />
+    <MessengerConnect />
     <AiSettings />
     <BusinessHoursSettings />
     <PortfolioSettings />

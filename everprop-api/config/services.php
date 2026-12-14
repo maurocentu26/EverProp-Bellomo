@@ -88,6 +88,11 @@ return [
         'app_id' => env('META_APP_ID'),
         'embedded_signup_config_id' => env('META_EMBEDDED_SIGNUP_CONFIG_ID'),
         'onboarding_enabled' => (bool) env('META_ONBOARDING_ENABLED', false),
+        // EVP-245: Messenger Page connection (Facebook Login for Business, same app_id/app_secret); off until X04.
+        'messenger_onboarding_enabled' => (bool) env('META_MESSENGER_ONBOARDING_ENABLED', false),
+        'messenger_login_config_id' => env('META_MESSENGER_LOGIN_CONFIG_ID'),
+        'messenger_redirect_uri' => env('META_MESSENGER_REDIRECT_URI'),
+        'messenger_redirect_uris' => json_decode((string) env('META_MESSENGER_REDIRECT_URIS_JSON', '{}'), true),
     ],
 
     'webhooks' => [
