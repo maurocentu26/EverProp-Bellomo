@@ -1130,7 +1130,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
                     errors={profileErrors}
                     disabled={isSubmitting}
                     createdAt={isEditing ? activeLead?.createdAt : undefined}
-                    lockDocumentNumber={mapApiProfile(activeLead?.profile).personal.documentNumber.trim() !== ""}
+                    lockDocumentNumber={/\d/.test(mapApiProfile(activeLead?.profile).personal.documentNumber)}
                   />
                 </div>
               )}

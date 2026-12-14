@@ -346,4 +346,88 @@ final class LeadExtendedProfileTest extends TestCase
         $this->patchJson('/api/v1/admin/leads/'.$lead, ['name' => 'Nombre Asesor'])->assertOk();
         $this->assertSame('30123456', $this->getJson('/api/v1/admin/leads/'.$lead)->json('data.profile.personal.documentNumber'));
     }
+
+    /**
+     * EVP-262 review: a closed (WON/LOST) lead used to skip the "lead of another advisor" check, so an advisor could reach the
+     * contact another advisor follows: read its sensitive profile, probe its DNI (422 vs 201) or type its first one.
+     */
+    public function test_advisor_cannot_reach_another_advisors_contact_through_a_closed_lead(): void
+    {
+        $tenant = $this->tenant();
+        foreach (['WON', 'LOST'] as $i => $code) {
+            DB::table('pipeline_stages')->insert(['tenant_id' => $tenant->id, 'code' => $code, 'name' => $code, 'category' => $code, 'position' => $i + 2]);
+        }
+        $admin = $this->user($tenant, RoleCode::TENANT_ADMIN);
+        $ana = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        $beto = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        $phone = '+5491155550015';
+        $this->as($tenant, $admin)->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'agent_id' => $ana->public_id,
+            'profile' => ['personal' => ['documentNumber' => '30123456']]])->assertCreated();
+        $contactId = DB::table('contacts')->where('tenant_id', $tenant->id)->where('phone_e164', $phone)->value('id');
+        $stored = DB::table('contacts')->where('id', $contactId)->value('profile_json');
+
+        // Same answer whatever DNI is sent, or none: no oracle, no lead, nothing written.
+        foreach (['LOST', 'WON'] as $stage) {
+            foreach ([['documentNumber' => '99888777'], ['documentNumber' => '30123456'], null] as $personal) {
+                $this->as($tenant, $beto)->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'Ajeno', 'stage' => $stage]
+                    + ($personal === null ? [] : ['profile' => ['personal' => $personal]]))
+                    ->assertStatus(409)->assertJsonPath('error.code', 'LEAD_OF_ANOTHER_ADVISOR')->assertDontSee('30123456');
+            }
+        }
+        $this->assertSame(1, DB::table('leads')->where('contact_id', $contactId)->count());
+        $this->assertSame($stored, DB::table('contacts')->where('id', $contactId)->value('profile_json'));
+
+        // The advisor who follows the contact and the admin can still register a closed lead, as before.
+        $this->as($tenant, $ana)->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'stage' => 'LOST'])->assertCreated();
+        $this->as($tenant, $admin)->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'stage' => 'WON'])->assertCreated();
+        // The 422 never echoes the stored DNI.
+        $this->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'stage' => 'LOST', 'profile' => ['personal' => ['documentNumber' => '99888777']]])
+            ->assertUnprocessable()->assertJsonValidationErrors('profile.personal.documentNumber')->assertDontSee('30123456');
+    }
+
+    /** EVP-262 review: the DNI lock of one tenant's contact never reaches another tenant's contact with the same phone. */
+    public function test_document_number_lock_is_per_tenant_on_create(): void
+    {
+        $a = $this->tenant();
+        $b = $this->tenant();
+        $phone = '+5491155550016';
+        $this->as($b, $this->user($b, RoleCode::TENANT_ADMIN))->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'En B',
+            'profile' => ['personal' => ['documentNumber' => '30123456']]])->assertCreated();
+        $inB = fn () => DB::table('contacts')->where('tenant_id', $b->id)->where('phone_e164', $phone)->value('profile_json');
+        $before = $inB();
+
+        $lead = $this->as($a, $this->user($a, RoleCode::TENANT_ADMIN))->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'En A',
+            'profile' => ['personal' => ['documentNumber' => '99888777']]])->assertCreated()->json('data.id');
+        $this->assertSame('99888777', $this->getJson('/api/v1/admin/leads/'.$lead)->json('data.profile.personal.documentNumber'));
+        $this->assertSame($before, $inB());
+    }
+
+    /** EVP-262 review: the edit form always sends the name, so it takes what the create form accepts (200, like contacts.display_name). */
+    public function test_name_edit_accepts_what_create_accepts(): void
+    {
+        $tenant = $this->tenant();
+        $long = str_repeat('Apellido ', 22).'Final'; // 203 chars, trimmed to 200 below
+        $long = mb_substr($long, 0, 200);
+        $lead = $this->as($tenant, $this->user($tenant, RoleCode::TENANT_ADMIN))->postJson('/api/v1/admin/leads', ['phone' => '+5491155550017', 'name' => $long])
+            ->assertCreated()->json('data.id');
+
+        $this->patchJson('/api/v1/admin/leads/'.$lead, ['name' => $long, 'notes' => 'Guardar sin tocar el nombre'])->assertOk();
+        $row = DB::table('leads')->join('contacts', 'contacts.id', '=', 'leads.contact_id')->where('leads.public_id', $lead)->first(['contacts.display_name', 'contacts.first_name']);
+        $this->assertSame(trim($long), $row->display_name);
+        $this->assertLessThanOrEqual(120, mb_strlen((string) $row->first_name));
+        $this->patchJson('/api/v1/admin/leads/'.$lead, ['name' => str_repeat('x', 201)])->assertUnprocessable()->assertJsonValidationErrors('name');
+    }
+
+    /** EVP-262 review: a stored value without digits ("S/D") is not a DNI, so it does not lock the field. */
+    public function test_document_number_without_digits_does_not_lock(): void
+    {
+        $tenant = $this->tenant();
+        $lead = $this->as($tenant, $this->user($tenant, RoleCode::TENANT_ADMIN))->postJson('/api/v1/admin/leads', ['phone' => '+5491155550018', 'name' => 'Sin dato',
+            'profile' => ['personal' => ['documentNumber' => 'S/D']]])->assertCreated()->json('data.id');
+
+        $this->patchJson('/api/v1/admin/leads/'.$lead, ['profile' => ['personal' => ['documentNumber' => '30.123.456']]])->assertOk();
+        $this->assertSame('30.123.456', $this->getJson('/api/v1/admin/leads/'.$lead)->json('data.profile.personal.documentNumber'));
+        $this->patchJson('/api/v1/admin/leads/'.$lead, ['profile' => ['personal' => ['documentNumber' => 'S/D']]])
+            ->assertUnprocessable()->assertJsonValidationErrors('profile.personal.documentNumber');
+    }
 }

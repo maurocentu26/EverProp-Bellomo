@@ -193,6 +193,7 @@ test('EVP-262 the lead form locks the DNI only when the lead already has one sto
   assert.equal(section(editingLead('30.123.456')).props.lockDocumentNumber, true);
   assert.equal(section(editingLead('  ')).props.lockDocumentNumber, false);
   assert.equal(section(editingLead(null)).props.lockDocumentNumber, false);
+  assert.equal(section(editingLead('S/D')).props.lockDocumentNumber, false); // no digits: not a DNI yet, like the API
 });
 
 test('EVP-262 "completar ficha" in the drawer does not disable the name', () => {

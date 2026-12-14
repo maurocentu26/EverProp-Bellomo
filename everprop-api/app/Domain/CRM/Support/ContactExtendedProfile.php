@@ -123,6 +123,7 @@ final class ContactExtendedProfile
     /**
      * EVP-262: once stored, the contact's DNI never changes nor goes away. Returns the patch without a resent DNI
      * (same digits in any format, so the stored value stays as typed), or null when the patch would change or clear it.
+     * A stored value without digits ("S/D") is not a DNI yet, so it does not lock the field.
      * ponytail: letters are ignored by normalizeDocument, so a resent alphanumeric document with the same digits is
      * dropped instead of rejected; the stored value never changes either way. A correction flow is another ticket.
      *
@@ -131,7 +132,7 @@ final class ContactExtendedProfile
      */
     public static function keepDocument(mixed $json, array $patch): ?array
     {
-        $stored = trim((string) (self::decode($json)[self::KEY]['personal']['documentNumber'] ?? ''));
+        $stored = self::normalizeDocument((string) (self::decode($json)[self::KEY]['personal']['documentNumber'] ?? ''));
         if ($stored === '' || ! array_key_exists('personal', $patch)) {
             return $patch;
         }
@@ -141,9 +142,8 @@ final class ContactExtendedProfile
         if (! array_key_exists('documentNumber', $patch['personal'])) {
             return $patch;
         }
-        $sent = trim((string) $patch['personal']['documentNumber']);
-        if ($sent === '' || self::normalizeDocument($sent) !== self::normalizeDocument($stored)) {
-            return null;
+        if (self::normalizeDocument((string) $patch['personal']['documentNumber']) !== $stored) {
+            return null; // also "", spaces and null: they would clear it
         }
         unset($patch['personal']['documentNumber']);
 

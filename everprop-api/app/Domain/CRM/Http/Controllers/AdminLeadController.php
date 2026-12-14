@@ -287,8 +287,13 @@ final class AdminLeadController extends Controller
                 return DB::transaction(function () use ($tenantId, $validated, $title, $user, $contact, $stageCode, $openLead, $replayKey) {
                     $now = Carbon::now('UTC');
 
-                    // 1. Contact: the one resolved by its PHONE identity; its open lead is reused
-                    if (! in_array($stageCode, ['WON', 'LOST'], true) && ($existing = $openLead()) !== null) {
+                    // 1. Contact: the one resolved by its PHONE identity; its open lead is reused. A closed (WON/LOST) lead is
+                    // registered apart, except by an advisor when another advisor follows the contact: it would read and write
+                    // that contact's sensitive profile (EVP-262 review), so existingLead() answers LEAD_OF_ANOTHER_ADVISOR.
+                    $existing = $openLead();
+                    $closed = in_array($stageCode, ['WON', 'LOST'], true);
+                    if ($existing !== null && (! $closed || ($user->role() === RoleCode::SALES_ADVISOR
+                        && (int) DB::table('leads')->where('tenant_id', $tenantId)->where('id', $existing)->value('assigned_user_id') !== (int) $user->id))) {
                         $this->rememberReplay($replayKey, $existing);
 
                         return $this->existingLead($user, $tenantId, $existing);
@@ -574,7 +579,7 @@ final class AdminLeadController extends Controller
                 $tenantId = $this->tenantContext->id();
 
                 $validated = $request->validate([
-                    'name' => 'sometimes|required|string|max:160', // EVP-262: editable, never blank once sent
+                    'name' => 'sometimes|required|string|max:200', // EVP-262: editable, never blank once sent; same max as create
                     'email' => 'nullable|email|max:320',
                     'phone' => 'nullable|string|max:40',
                     'source_channel' => 'nullable|string|in:WHATSAPP,WEB_FORM,PORTAL,REFERRAL,INSTAGRAM,MANUAL',
@@ -635,7 +640,7 @@ final class AdminLeadController extends Controller
                 }
 
                 if (isset($validated['name'])) {
-                    $contactUpdates['first_name'] = $validated['name'];
+                    $contactUpdates['first_name'] = mb_substr($validated['name'], 0, 120); // ponytail: keeps the full name as before, cut to the column
                     $contactUpdates['display_name'] = $validated['name'];
                     $updates['title'] = 'Interés: '.$validated['name'];
                 }
