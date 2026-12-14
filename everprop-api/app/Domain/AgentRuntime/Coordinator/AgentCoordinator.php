@@ -110,6 +110,9 @@ final class AgentCoordinator
                 $text = $this->converse($context, (string) $conversation->channel_type, $trace, $usage);
             }
             [$text, $violations] = $this->screen($text, $context, $trace);
+            if ($confirmed === null && $violations === []) {
+                $text = $this->qualified($context, $text, $trace);
+            }
             if ($text === '' || $violations !== []) {
                 $trace['guard'] = $violations === [] ? ['EMPTY_REPLY'] : $violations;
                 $context->handoff ??= ['reason' => 'NO_EVIDENCE', 'summary' => 'Respuesta descartada por control de salida.'];
@@ -565,6 +568,27 @@ final class AgentCoordinator
         }
 
         return [$text, array_values(array_unique($unknown ? [...$violations, 'UNKNOWN_SOURCE'] : $violations))];
+    }
+
+    /**
+     * EVP-258: the assistant's own reply asks the payment question at most once, alone and only after concrete interest
+     * (OutputGuard::withoutExtraPaymentQuestion). Runs after screen() passed the whole reply, so a cut sentence never hides a
+     * violation; it only removes text. Copilot drafts never come through run().
+     *
+     * @param  array<string, mixed>  $trace
+     */
+    private function qualified(ToolContext $context, string $text, array &$trace): string
+    {
+        if ($text === '') {
+            return $text;
+        }
+        $earlier = array_column(array_filter($this->history($context), static fn (array $turn): bool => $turn['role'] === 'assistant'), 'content');
+        $kept = $this->guard->withoutExtraPaymentQuestion($text, $earlier, $this->visitorMessages($context));
+        if ($kept !== $text) {
+            $trace['adjusted'][] = 'PAYMENT_QUESTION';
+        }
+
+        return $kept;
     }
 
     /** Not truncated here: screen() cuts after removing citation marks, so a mark is never cut open. */
