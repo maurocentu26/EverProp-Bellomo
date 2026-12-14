@@ -632,7 +632,8 @@ final class AdminConversationController extends Controller
                 'heading' => $chunks[$s]->heading, 'excerpt' => mb_substr((string) $chunks[$s]->body, 0, 600)] : ['id' => $s, 'document' => null],
                 array_values($traces[$r->id]['sources'] ?? [])),
             'tools' => array_map(fn ($t) => ['name' => $t['name'] ?? null, 'ok' => (bool) ($t['ok'] ?? false), 'code' => $t['code'] ?? null,
-                'replayed' => (bool) ($t['replayed'] ?? false)], array_values($traces[$r->id]['tools'] ?? [])),
+                'replayed' => (bool) ($t['replayed'] ?? false), 'reason' => is_string($t['reason'] ?? null) ? $t['reason'] : null],
+                array_values($traces[$r->id]['tools'] ?? [])),
             'executions' => ($tools[$r->id] ?? collect())->map(fn ($t) => ['name' => $t->tool_name, 'status' => $t->status])->values()->all(),
             // Codes only: anything that is not a CODE_LIKE string never leaves the server.
             'guard' => array_values(array_filter((array) ($traces[$r->id]['guard'] ?? []), fn ($g) => is_string($g) && preg_match('/^[A-Z0-9_]{1,64}$/', $g) === 1)),

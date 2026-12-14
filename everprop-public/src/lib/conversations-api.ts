@@ -375,7 +375,7 @@ export type AssistantRun = {
   mode: "AUTO" | "COPILOT"; decision: string; status: string; error_code: string | null;
   question: { sequence: number; text: string | null } | null; reply: { sequence: number; text: string | null } | null;
   sources: { id: string; document: string | null; heading?: string | null; excerpt?: string }[];
-  tools: { name: string | null; ok: boolean; code: string | null; replayed: boolean }[];
+  tools: { name: string | null; ok: boolean; code: string | null; replayed: boolean; reason?: string | null }[];
   guard: string[];
   model: { provider: string | null; name: string | null; prompt_version: string | null };
   usage: { calls: number; input_tokens: number | null; output_tokens: number | null; cost: string | null; currency: string | null; latency_ms: number | null };

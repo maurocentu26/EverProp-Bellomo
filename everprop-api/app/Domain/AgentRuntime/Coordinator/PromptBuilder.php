@@ -65,6 +65,12 @@ final class PromptBuilder
             : "Te paso con un asesor del equipo. Ahora estamos fuera del horario de atención: te responde por este mismo chat {$back}.";
     }
 
+    /** EVP-259: the lookup could not run in this turn; the visitor's next message gets a fresh one. */
+    public function retryNotice(): string
+    {
+        return 'No pude consultarlo bien en el catálogo. ¿Me lo repetís con el nombre del proyecto o la zona?';
+    }
+
     public function unavailableNotice(?string $back = null): string
     {
         return $back === null
