@@ -806,7 +806,7 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'Anotame en el L-101, mi cel es 388 555-1234');
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
         $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
-        $this->assertStringStartsWith('¿Anoto tu consulta así? Te escribimos a este número.', last($this->visible($f)));
+        $this->assertStringStartsWith('¿Anoto tu consulta así? Te contactamos a este número.', last($this->visible($f)));
         $this->assertStringNotContainsString('Correo:', last($this->visible($f)));
         // EVP-247: interest_level is the model's internal estimate; it is confirmed with the snapshot but not shown.
         $this->assertStringNotContainsString('Interés:', last($this->visible($f)));
@@ -851,7 +851,7 @@ final class AgentTurnTest extends TestCase
         $this->assertStringContainsString('first@example.test', last($this->visible($f)));
         $this->visitorSays($f, 'Mi correo correcto es second@example.test y mi teléfono es +54 9 388 555-1234');
         $summary = last($this->visible($f));
-        $this->assertStringStartsWith('¿Anoto tu consulta así? Te escribimos a este número o mail.', $summary);
+        $this->assertStringStartsWith('¿Anoto tu consulta así? Te contactamos a este número o mail.', $summary);
         $this->assertStringContainsString('Teléfono:', $summary);
         $this->assertStringContainsString('second@example.test', $summary);
         $this->assertStringNotContainsString('first@example.test', $summary);

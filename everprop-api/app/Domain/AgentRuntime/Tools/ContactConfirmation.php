@@ -138,8 +138,8 @@ final class ContactConfirmation
                 // EVP-247: short and informal; the confirmation itself (a plain "yes" decided here) does not change.
                 $summary = match (true) {
                     // The "yes" confirms every line below (request and property too), so the question names the request.
-                    isset($visible['Teléfono'], $visible['Correo']) => '¿Anoto tu consulta así? Te escribimos a este número o mail.',
-                    isset($visible['Teléfono']) => '¿Anoto tu consulta así? Te escribimos a este número.',
+                    isset($visible['Teléfono'], $visible['Correo']) => '¿Anoto tu consulta así? Te contactamos a este número o mail.',
+                    isset($visible['Teléfono']) => '¿Anoto tu consulta así? Te contactamos a este número.',
                     isset($visible['Correo']) => '¿Anoto tu consulta así? Te escribimos a este mail.',
                     default => '¿Anoto tu consulta así?',
                 };
