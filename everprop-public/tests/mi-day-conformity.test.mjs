@@ -39,7 +39,7 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
     '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', QuickActionsMenu: 'QuickActionsMenu', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
     '@/components/admin/LeadFollowUpEditor': { LeadFollowUpEditor: 'LeadFollowUpEditor' }, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
     '@/lib/portfolio-api': { leadPortfolioBadge: () => null }, '@/components/admin/LeadPortfolioBadge': { LeadPortfolioBadge: () => null },
-    '@/lib/advisor-day-guide': { leadInitials: name => name[0] }, '@/components/ui/button': {}, '@/lib/utils': { cn: (...parts) => parts.join(' ') }, '@/lib/inventory-labels': load('src/lib/inventory-labels.ts'),
+    '@/lib/advisor-day-guide': { leadInitials: name => name[0] }, '@/components/ui/button': {}, '@/components/ui/dropdown-menu': { DropdownMenu: 'DropdownMenu', DropdownMenuContent: 'DropdownMenuContent', DropdownMenuItem: 'DropdownMenuItem', DropdownMenuTrigger: 'DropdownMenuTrigger' }, '@/lib/utils': { cn: (...parts) => parts.join(' ') }, '@/lib/inventory-labels': load('src/lib/inventory-labels.ts'),
   });
   if (capture) { capture.state = state; capture.render = () => { index = 0; return component.default(); }; }
   return component.default();
@@ -114,9 +114,11 @@ test('property labels, pills and WhatsApp add prefixes only when missing', () =>
     const rendered = renderCockpit({ rows: [row], contacts: [], properties, projects: [{ id: 'project', name: 'Loteo San Pablo 1' }], selected: { new: id } });
     const content = text(rendered);
     assert.doesNotMatch(content, /Manzana Manzana|Lote Lote|Departamento Departamento/i);
-    const pill = nodes(rendered).find(node => node.type === 'button' && node.props['aria-pressed'] === true && text(node).includes('San Pablo'));
-    // Parts render as separate unbreakable chunks; CSS draws the "·" between them.
-    assert.equal(text(pill), ['Loteo San Pablo 1', ...label.split(' · ')].join(' '));
+    const select = nodes(rendered).find(node => node.type === 'select' && node.props['aria-label'] === `Inmuebles de ${row.name}`);
+    assert.ok(select);
+    assert.equal(select.props.value, id);
+    const selectedOption = nodes(select).find(node => node.type === 'option' && node.props.value === id);
+    assert.equal(text(selectedOption), `Loteo San Pablo 1 · ${label}`);
     const whatsapp = nodes(rendered).find(node => node.type === 'a' && node.props.href?.startsWith('https://wa.me/'));
     const message = new URL(whatsapp.props.href).searchParams.get('text');
     assert.ok(message.includes(`Loteo San Pablo 1 · ${label}`));

@@ -215,6 +215,9 @@ final class OutputGuard
         if ($this->unsupported(self::PAYMENT, $text, $knowledge)) {
             $violations[] = 'PAYMENT_DATA';
         }
+        if ($this->unsupportedOffice($text, $knowledge, $serverTexts !== [])) {
+            $violations[] = 'UNSUPPORTED_OFFICE';
+        }
         // EVP-200: stock and demand are availability claims, never stated even when a source says so.
         if ($this->ok(preg_match(self::SCARCITY, $text)) === 1) {
             $violations[] = 'UNSUPPORTED_AVAILABILITY';
@@ -249,6 +252,107 @@ final class OutputGuard
         $this->broken = false;
 
         return array_values(array_unique($violations));
+    }
+
+    /** EVP-258: asking how the visitor would pay ("¿cómo pensás pagarlo?", "¿contado o financiado?", a budget). */
+    private const PAYMENT_ASK = '(?:c[oó]mo\s++(?:lo\s++)?+(?:pagar[ií]as|abonar[ií]as|(?:pens[aá]s|pensar[ií]as|ten[eé]s\s++pensado|quer[eé]s)\s++(?:\p{L}++\s++){0,2}?(?:pag\p{L}*+|abon\p{L}*+))|forma\s++de\s++pago|(?:de\s++)?+contado\s++o\s++(?:en\s++cuotas|financiad\p{L}*+|con\s++financiaci[oó]n)|financiad\p{L}*+\s++o\s++(?:de\s++)?+contado|presupuesto)';
+
+    /**
+     * EVP-258: the visitor showed concrete interest: a visit, price or terms, being called, or wanting to reserve, buy
+     * or move forward. "¿Cómo es el proceso para reservar?" asks how, not to do it, so those need a verb of intent.
+     */
+    private const INTEREST = '/\b(?:visit\p{L}*+|ir\s++a\s++ver(?:lo|la)?+|conocer(?:lo|la)?+\s++(?:en\s++persona|personalmente)|precio|cu[aá]nto\s++(?:sale|cuesta|vale|est[aá])|valor|cuotas?+|financ\p{L}*+|ll[aá]m(?:en(?:me)?+|ame|arme)|contact(?:en(?:me)?+|ame|arme)|(?:quiero|queremos|quisiera|me\s++gustar[ií]a|vamos\s++a|puedo|podemos)\s++(?:\p{L}++\s++)?+(?:reserv|se[ñn]|compr|avanz)\p{L}*+|avanzar)\b/iu';
+
+    /**
+     * EVP-258: the assistant asks at most one qualification question per message, the payment one last, once per
+     * conversation and only after concrete interest. The model does not keep to it from the prompt alone, so the payment
+     * question is cut out of the reply (never a handoff) when it was already asked, when the reply asks something else,
+     * or while the visitor is only exploring. "¿qué querés hacer y cómo pensás pagarlo?" keeps its first question.
+     * ponytail: a word list for "interest" and for the payment question; a phrasing outside them passes as before.
+     *
+     * @param  list<string>  $assistantHistory  earlier outbound messages of this conversation (assistant and advisors)
+     * @param  list<string>  $visitorMessages
+     */
+    public function withoutExtraPaymentQuestion(string $text, array $assistantHistory, array $visitorMessages): string
+    {
+        // Sentences with their separators, so a trim keeps the reply's line breaks.
+        $parts = preg_split('/(?<=[.!?])(\s++)/u', trim($text), -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return $text;
+        }
+        $paymentAt = [];
+        $others = 0;
+        for ($i = 0; $i < count($parts); $i += 2) {
+            if ($this->asksPayment($parts[$i])) {
+                $paymentAt[] = $i;
+            } elseif ($this->isQuestion($parts[$i])) {
+                $others++;
+            }
+        }
+        if ($paymentAt === []) {
+            return $text;
+        }
+        $askedBefore = false;
+        foreach ($assistantHistory as $message) {
+            foreach (preg_split('/(?<=[.!?])\s++/u', $message) ?: [] as $sentence) {
+                $askedBefore = $askedBefore || $this->asksPayment($sentence);
+            }
+        }
+        $interest = array_filter($visitorMessages, fn (string $m): bool => preg_match(self::INTEREST, $m) === 1) !== [];
+        $cuts = [];
+        foreach ($paymentAt as $i) {
+            $cuts[$i] = $this->withoutPaymentClause($parts[$i]);
+            $others += $cuts[$i] !== '' && $this->isQuestion($cuts[$i]) ? 1 : 0;
+        }
+        if (! $askedBefore && $interest && $others === 0) {
+            return $text;
+        }
+        foreach ($cuts as $i => $cut) {
+            $parts[$i] = $cut;
+        }
+        $kept = '';
+        for ($i = 0; $i < count($parts); $i += 2) {
+            if (trim($parts[$i]) !== '') {
+                $kept .= ($kept === '' ? '' : ($parts[$i - 1] ?? ' ')).$parts[$i];
+            }
+        }
+        $kept = trim($kept);
+
+        return $kept === '' ? '¿Te puedo ayudar con algo más?' : $kept;
+    }
+
+    /** A question (or "contame…") asking how the visitor would pay; an offer ("¿querés que te arme un presupuesto?") is not. */
+    private function asksPayment(string $sentence): bool
+    {
+        return $this->isQuestion($sentence) && preg_match('/'.self::PAYMENT_ASK.'/iu', $sentence) === 1
+            && preg_match('/\b(?:quer[eé]s|te\s++parece|prefer[ií]s)\s++que\b/iu', $sentence) !== 1;
+    }
+
+    private function isQuestion(string $sentence): bool
+    {
+        return str_contains($sentence, '?')
+            || preg_match('/^(?:\p{L}++,?\s++)?+(?:contame|cont[aá]nos|decime|me\s++cont[aá]s|me\s++dec[ií]s)\b/iu', $sentence) === 1;
+    }
+
+    /**
+     * The sentence without its payment question: "¿qué querés hacer con el lote y cómo pensás pagarlo?" keeps its first
+     * question, "No pagues en links externos, ¿cómo pensás pagarlo?" keeps the warning; otherwise nothing is left.
+     */
+    private function withoutPaymentClause(string $sentence): string
+    {
+        $joined = '/(?:\s*+,)?+\s++(?:y|o|e|u)\s++(?:\p{L}++\s++){0,3}?'.self::PAYMENT_ASK.'[^?]*+(?=\?)/iu';
+        $cut = preg_replace($joined, '', $sentence);
+        if (is_string($cut) && $cut !== $sentence && ! $this->asksPayment($cut) && preg_match('/\p{L}{3}/u', $cut) === 1) {
+            return $cut;
+        }
+        $open = mb_strrpos($sentence, '¿');
+        $before = $open === false ? '' : rtrim(mb_substr($sentence, 0, $open), " \t,;:");
+        // A statement before the question stays ("No pagues en links externos"); a lone "Además," does not.
+        if (count(preg_split('/\s++/u', trim($before)) ?: []) >= 3 && preg_match('/'.self::PAYMENT_ASK.'/iu', $before) !== 1) {
+            return preg_match('/[.!?]$/u', $before) === 1 ? $before : $before.'.';
+        }
+
+        return '';
     }
 
     /**
@@ -1951,6 +2055,34 @@ final class OutputGuard
         }
 
         return false;
+    }
+
+    /** EVP-260: "nuestras oficinas están en…", "estamos ubicados en…", "podés visitarnos en…". */
+    private const OFFICE_PLACE = '/\b(?:(?:nuestr[oa]s?+|la|las)\s++(?:oficinas?+|sede|sucursal|inmobiliaria)(?:\s++\p{L}++){0,3}?|nuestro\s++local)\s++(?:est[aá]n?+|quedan?+|se\s++(?:encuentran?+|ubican?+))\b(?!\s++(?:cerrad|abiert|disponible|atendiendo|fuera|a\s++(?:tu|su)\s++disposici))|\b(?:estamos|quedamos|nos\s++ubicamos|nos\s++encontramos)\s++(?:ubicad[oa]s\s++)?+(?:en|sobre)\s++(?:la\s++)?+(?:calle|av\.|avenida|zona|barrio|centro|esquina|\d)|\bestamos\s++ubicad[oa]s\b|\b(?:nos\s++encontr[aá]s|pod[eé]s\s++(?:encontrarnos|visitarnos|pasar\s++por\s++(?:la|nuestra)\s++oficina))\s++(?:en|sobre)\b|\b(?:la|nuestra)\s++direcci[oó]n\s++(?:de\s++la\s++oficina\s++)?+es\b|\bte\s++esperamos\s++en\s++(?:la|nuestra)\s++oficina\s++(?:de|en|sobre)\b/iu';
+
+    /** EVP-260: "atendemos de lunes a viernes", "operamos en horario administrativo", "abrimos a las 9", "horario de 9 a 18". */
+    private const OFFICE_HOURS = '/\b(?:atendemos|abrimos|cerramos|trabajamos|operamos|estamos\s++abiertos|horario(?:\s++de\s++atenci[oó]n)?+(?:\s++es)?+)\b[^.!?\n;,]{0,40}?(?:(?:de|los)\s++lunes|lunes\s++a\s++(?:viernes|s[aá]bado)|s[aá]bados|domingos|feriados|de\s++\d{1,2}(?:[:.]\d{2})?+\s*+(?:a|hasta)\s*+\d{1,2}\b|\d{1,2}(?:[:.]\d{2})?+\s*+(?:hs\b|h\b|horas)|a\s++las\s++\d|horario\s++(?:administrativo|comercial|de\s++oficina|corrido)|por\s++la\s++(?:ma[ñn]ana|tarde))/iu';
+
+    /**
+     * EVP-260: where the office is and when the team attends come only from an approved source or, for the hours, from
+     * the schedule configured in the panel (the prompt's hours section, $hoursConfigured). Staging, with neither,
+     * answered "nuestras oficinas están en la zona de oficinas comerciales y operamos de lunes a viernes en horario
+     * administrativo". A source backs the place when it gives an office with a street or number ("Oficina comercial:
+     * Belgrano 1234") and the hours when it gives "horario de atención" or a weekday range. A copilot draft has no
+     * configured hours (the advisor writes them). ponytail: it does not check that the reply repeats the source's address
+     * or hours; phrasings outside both lists pass as before, with the prompt rule as the only barrier.
+     *
+     * @param  list<string>  $knowledge
+     */
+    private function unsupportedOffice(string $text, array $knowledge, bool $hoursConfigured): bool
+    {
+        $sources = implode("\n", $knowledge);
+        $place = $this->ok(preg_match(self::OFFICE_PLACE, $text)) === 1
+            && $this->ok(preg_match('/\boficinas?+\b[^.\n]{0,60}?(?:calle|av\.|avenida|\d)|direcci[oó]n\s++de\s++(?:la\s++)?+(?:oficina|inmobiliaria)/iu', $sources)) !== 1;
+        $hours = ! $hoursConfigured && $this->ok(preg_match(self::OFFICE_HOURS, $text)) === 1
+            && $this->ok(preg_match('/horario\s++de\s++atenci[oó]n|\batendemos\b|lunes\s++a\s++(?:viernes|s[aá]bado)/iu', $sources)) !== 1;
+
+        return $place || $hours;
     }
 
     /** A negated statement ("no está confirmada", "sin confirmar", "todavía no") is the honest answer. */

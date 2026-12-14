@@ -53,7 +53,7 @@ Fuera de alcance: un formulario estructurado de financiación y producción.
 
 ## 3. Por qué esta solución
 
-- **El permiso vive en "Conocimiento IA" y no en la ficha del proyecto.** La ficha y su controlador son del inventario, que va a `main`, y el módulo de IA nunca va a `main`. Así el cambio queda dentro del módulo de IA, en la misma pantalla donde se publican los documentos. Es un desvío consciente del texto del ticket.
+- **El permiso vive en "Conocimiento IA" y no en la ficha del proyecto.** Así el cambio queda dentro del módulo de IA, en la misma pantalla donde se publican y asocian los documentos, sin tocar la ficha ni el controlador del inventario. Es un desvío consciente del texto del ticket. (Al implementarlo, el módulo de IA no iba a `main`; desde EVP-191 sí va, apagado por variables, y la decisión se mantiene por lo anterior. Si producto prefiere el switch en la ficha del proyecto, es un ticket aparte.)
 - **Evidencia filtrada en el servidor, no confiada al modelo.** El prompt ayuda, pero lo que decide es qué fragmentos respaldan cifras en `OutputGuard`. Una cifra de un proyecto sin permiso se bloquea aunque el modelo la cite.
 - **Los documentos generales cuentan solo si se marcan.** Así un documento viejo sin proyecto no se vuelve evidencia de financiación al encender un proyecto.
 - **Apagado por defecto y sin efecto con lista vacía:** si un turno no recupera fragmentos marcados, rige EVP-200 tal cual.

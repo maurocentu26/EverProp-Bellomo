@@ -1,6 +1,6 @@
 # Checklist Meta / staging (2026-10-07)
 
-Alcance: rama `develop`, desde la que despliega staging (antes `chore/agentic-setup`). **El módulo de IA y conversaciones vive solo en `develop`: no va a `main` ni a producción** (decisión del dueño; `main` lo retiró en `debb84f`). Sin secretos en este archivo.
+Alcance: rama `develop`, desde la que despliega staging (antes `chore/agentic-setup`). **Desde EVP-191 (2026-12-14, autorizado por producto) el módulo de IA y conversaciones va a `main` y a producción**, apagado por variables hasta la Fase 2 de `go-live.md` (revierte `debb84f`). Sin secretos en este archivo.
 
 Estados: **Impl** implementado · **Sim** probado con Meta simulado · **Real** probado con Meta real · **Pub** publicado · **Pres** presentado a Meta · **Apr** aprobado.
 

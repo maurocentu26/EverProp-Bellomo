@@ -1,53 +1,60 @@
-/* Root rem scaling also reaches portalled menus and dialogs. The attribute is
-   owned by the authenticated panel and removed on logout/unmount. */
-html[data-panel-text-size="grande"] { font-size: 120%; }
-html[data-panel-text-size="grande"] .admin-workspace { --panel-scale: 1.2; --day-text: 20.4px; --agenda-text: 20.4px; --conversation-text: 20.4px; font-size: 20.4px; }
-html[data-panel-text-size="grande"] .admin-workspace h1 { font-size: var(--panel-h1, 40.8px); }
-html[data-panel-text-size="grande"] .admin-workspace table { font-size: 15.6px; }
-/* Sonner injects its CSS at runtime with fixed px sizes and an inline --width, hence the extra specificity and !important. */
-.admin-workspace [data-sonner-toaster] { font-family: inherit; }
-.admin-workspace [data-sonner-toast][data-styled] [data-close-button] { width: 28px; height: 28px; }
-html[data-panel-text-size="grande"] .admin-workspace [data-sonner-toaster] { --width: 428px !important; }
-html[data-panel-text-size="grande"] .admin-workspace [data-sonner-toast] { font-size: 15.6px; }
-html[data-panel-text-size="grande"] .admin-workspace [data-sonner-toast] [data-description] { font-size: 14.4px; }
+/* ==========================================================================
+   EverProp — Modo Grande (115% rem) y compatibilidad con utilidades fijas
+   Todos los roles principales se gobiernan desde panel-tokens.css (--panel-*).
+   ========================================================================== */
+
+/* Escala de raíz para portales (menus, popovers, dialogs) al 115%. */
+html[data-panel-text-size="grande"] { font-size: 115%; }
+
+html[data-panel-text-size="grande"] .admin-workspace h1 { font-size: var(--panel-h1); }
+html[data-panel-text-size="grande"] .admin-workspace table { font-size: var(--panel-body-sm); min-width: 60rem; }
+html[data-panel-text-size="grande"] .admin-workspace table:has(td[data-label]) { min-width: 0; }
 html[data-panel-text-size="grande"] .admin-workspace table th { font-size: var(--panel-meta); }
-html[data-panel-text-size="grande"] .admin-sidebar nav h2 { font-size: 12px; }
-html[data-panel-text-size="grande"] .daily-metrics > :is(button, a) > div:first-child > span:last-child { font-size: 14.4px; }
-html[data-panel-text-size="grande"] .admin-workspace .daily-metrics p:first-child { font-size: 36px; }
-html[data-panel-text-size="grande"] .admin-workspace .daily-metrics p:nth-child(2) { font-size: 14.4px; }
-html[data-panel-text-size="grande"] .admin-workspace .daily-metrics p:last-child { font-size: 13.2px; }
+html[data-panel-text-size="grande"] .admin-sidebar nav h2 { font-size: var(--panel-meta); }
+
+/* Sonner toasts: respetar tokens de texto en modo Grande. */
+.admin-workspace [data-sonner-toaster] { font-family: inherit; }
+.admin-workspace [data-sonner-toast][data-styled] [data-close-button] { width: 32px; height: 32px; }
+html[data-panel-text-size="grande"] .admin-workspace [data-sonner-toaster] { --width: 420px !important; }
+html[data-panel-text-size="grande"] .admin-workspace [data-sonner-toast] { font-size: var(--panel-body-sm); }
+html[data-panel-text-size="grande"] .admin-workspace [data-sonner-toast] [data-description] { font-size: var(--panel-meta); }
+
+/* Controles y topbar en Grande: targets >= 44px desktop / 48px mobile sin inflar inputs de grupo. */
+html[data-panel-text-size="grande"] .admin-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]), select, [data-slot="button"]) { min-height: var(--panel-control-h); }
+html[data-panel-text-size="grande"] .admin-workspace [data-slot="input-group"] { min-height: var(--panel-control-h); }
+html[data-panel-text-size="grande"] .admin-workspace [data-slot="input-group"] input { min-height: 0; }
+html[data-panel-text-size="grande"] .admin-workspace .daily-metrics p:first-child { font-size: var(--panel-kpi-count); }
+html[data-panel-text-size="grande"] .admin-workspace .daily-metrics p:nth-child(2) { font-size: var(--panel-body-sm); }
+html[data-panel-text-size="grande"] .admin-workspace .daily-metrics p:last-child { font-size: var(--panel-meta); }
 html[data-panel-text-size="grande"] .daily-metrics > :is(button, a) { grid-template-columns: 1fr; }
 html[data-panel-text-size="grande"] .daily-metrics > :is(button, a) > div:first-child { flex-direction: row; }
-html[data-panel-text-size="grande"] .admin-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, [data-slot="button"]) { min-height: 44px; }
-html[data-panel-text-size="grande"] .admin-workspace [data-slot="input-group"] { min-height: 2.75rem; }
-html[data-panel-text-size="grande"] .admin-workspace [data-slot="input-group"] input { min-height: 0; }
-html[data-panel-text-size="grande"] .admin-workspace table { min-width: 60rem; }
-html[data-panel-text-size="grande"] .admin-workspace table:has(td[data-label]) { min-width: 0; }
+html[data-panel-text-size="grande"] .daily-metrics > :is(button, a) > div:first-child > span:last-child { font-size: var(--panel-tag-text); }
 html[data-panel-text-size="grande"] .admin-topbar > div { flex-wrap: wrap; }
 html[data-panel-text-size="grande"] .admin-topbar > div > div:first-child { min-width: min(100%, 14rem); }
 @media (max-width: 767px) {
-  html[data-panel-text-size="grande"] .admin-workspace :is(input, textarea) { font-size: 20.4px; } html[data-panel-text-size="grande"] .admin-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]), select, [data-slot="button"]) { min-height: 52px; }
+  html[data-panel-text-size="grande"] .admin-workspace :is(input, textarea) { font-size: var(--panel-body); }
+  html[data-panel-text-size="grande"] .admin-workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]), select, [data-slot="button"]) { min-height: var(--panel-control-h); }
 }
 
-/* Compatibility with fixed-pixel Tailwind text classes in existing screens. */
-html[data-panel-text-size="grande"] [class~="text-[8px]"] { font-size: 9.6px; }
-html[data-panel-text-size="grande"] [class~="text-[9px]"] { font-size: 10.799999999999999px; }
-html[data-panel-text-size="grande"] [class~="text-[10px]"] { font-size: 12px; }
-html[data-panel-text-size="grande"] [class~="text-[11px]"] { font-size: 13.2px; }
-html[data-panel-text-size="grande"] [class~="text-[12px]"] { font-size: 14.399999999999999px; }
-html[data-panel-text-size="grande"] [class~="text-[13px]"] { font-size: 15.6px; }
-html[data-panel-text-size="grande"] [class~="text-[14px]"] { font-size: 16.8px; }
-html[data-panel-text-size="grande"] [class~="text-[15px]"] { font-size: 18px; }
-html[data-panel-text-size="grande"] [class~="text-[16px]"] { font-size: 19.2px; }
-html[data-panel-text-size="grande"] [class~="text-[18px]"] { font-size: 21.599999999999998px; }
-html[data-panel-text-size="grande"] [class~="text-[20px]"] { font-size: 24px; }
-html[data-panel-text-size="grande"] [class~="text-[22px]"] { font-size: 26.4px; }
-html[data-panel-text-size="grande"] [class~="text-[24px]"] { font-size: 28.799999999999997px; }
-html[data-panel-text-size="grande"] [class~="text-[28px]"] { font-size: 33.6px; }
-html[data-panel-text-size="grande"] [class~="text-[30px]"] { font-size: 36px; }
-html[data-panel-text-size="grande"] [class~="text-[32px]"] { font-size: 38.4px; }
-html[data-panel-text-size="grande"] [class~="text-[36px]"] { font-size: 43.199999999999996px; }
-html[data-panel-text-size="grande"] [class~="text-[48px]"] { font-size: 57.599999999999994px; }
+/* Compatibilidad con clases Tailwind de píxeles fijos en pantallas existentes (factor 1.15). */
+html[data-panel-text-size="grande"] [class~="text-[8px]"] { font-size: 9.2px; }
+html[data-panel-text-size="grande"] [class~="text-[9px]"] { font-size: 10.35px; }
+html[data-panel-text-size="grande"] [class~="text-[10px]"] { font-size: 11.5px; }
+html[data-panel-text-size="grande"] [class~="text-[11px]"] { font-size: 12.65px; }
+html[data-panel-text-size="grande"] [class~="text-[12px]"] { font-size: 13.8px; }
+html[data-panel-text-size="grande"] [class~="text-[13px]"] { font-size: 14.95px; }
+html[data-panel-text-size="grande"] [class~="text-[14px]"] { font-size: 16.1px; }
+html[data-panel-text-size="grande"] [class~="text-[15px]"] { font-size: 17.25px; }
+html[data-panel-text-size="grande"] [class~="text-[16px]"] { font-size: 18.4px; }
+html[data-panel-text-size="grande"] [class~="text-[18px]"] { font-size: 20.7px; }
+html[data-panel-text-size="grande"] [class~="text-[20px]"] { font-size: 23px; }
+html[data-panel-text-size="grande"] [class~="text-[22px]"] { font-size: 25.3px; }
+html[data-panel-text-size="grande"] [class~="text-[24px]"] { font-size: 27.6px; }
+html[data-panel-text-size="grande"] [class~="text-[28px]"] { font-size: 32.2px; }
+html[data-panel-text-size="grande"] [class~="text-[30px]"] { font-size: 34.5px; }
+html[data-panel-text-size="grande"] [class~="text-[32px]"] { font-size: 36.8px; }
+html[data-panel-text-size="grande"] [class~="text-[36px]"] { font-size: 41.4px; }
+html[data-panel-text-size="grande"] [class~="text-[48px]"] { font-size: 55.2px; }
 @media (min-width: 640px) {
   html[data-panel-text-size="grande"] [class~="sm:text-xs"] { font-size: .75rem; }
   html[data-panel-text-size="grande"] [class~="sm:text-sm"] { font-size: .875rem; }
@@ -57,17 +64,15 @@ html[data-panel-text-size="grande"] [class~="text-[48px]"] { font-size: 57.59999
   html[data-panel-text-size="grande"] [class~="sm:text-2xl"] { font-size: 1.5rem; }
   html[data-panel-text-size="grande"] [class~="sm:text-3xl"] { font-size: 1.875rem; }
   html[data-panel-text-size="grande"] [class~="sm:text-4xl"] { font-size: 2.25rem; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[9px]"] { font-size: 10.799999999999999px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[10px]"] { font-size: 12px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[11px]"] { font-size: 13.2px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[12px]"] { font-size: 14.399999999999999px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[13px]"] { font-size: 15.6px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[14px]"] { font-size: 16.8px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[15px]"] { font-size: 18px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[16px]"] { font-size: 19.2px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[18px]"] { font-size: 21.599999999999998px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[20px]"] { font-size: 24px; }
-  html[data-panel-text-size="grande"] [class~="sm:text-[24px]"] { font-size: 28.799999999999997px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[10px]"] { font-size: 11.5px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[11px]"] { font-size: 12.65px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[12px]"] { font-size: 13.8px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[13px]"] { font-size: 14.95px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[14px]"] { font-size: 16.1px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[16px]"] { font-size: 18.4px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[18px]"] { font-size: 20.7px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[20px]"] { font-size: 23px; }
+  html[data-panel-text-size="grande"] [class~="sm:text-[24px]"] { font-size: 27.6px; }
 }
 @media (min-width: 768px) {
   html[data-panel-text-size="grande"] [class~="md:text-xs"] { font-size: .75rem; }
@@ -78,17 +83,15 @@ html[data-panel-text-size="grande"] [class~="text-[48px]"] { font-size: 57.59999
   html[data-panel-text-size="grande"] [class~="md:text-2xl"] { font-size: 1.5rem; }
   html[data-panel-text-size="grande"] [class~="md:text-3xl"] { font-size: 1.875rem; }
   html[data-panel-text-size="grande"] [class~="md:text-4xl"] { font-size: 2.25rem; }
-  html[data-panel-text-size="grande"] [class~="md:text-[9px]"] { font-size: 10.799999999999999px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[10px]"] { font-size: 12px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[11px]"] { font-size: 13.2px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[12px]"] { font-size: 14.399999999999999px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[13px]"] { font-size: 15.6px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[14px]"] { font-size: 16.8px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[15px]"] { font-size: 18px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[16px]"] { font-size: 19.2px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[18px]"] { font-size: 21.599999999999998px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[20px]"] { font-size: 24px; }
-  html[data-panel-text-size="grande"] [class~="md:text-[24px]"] { font-size: 28.799999999999997px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[10px]"] { font-size: 11.5px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[11px]"] { font-size: 12.65px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[12px]"] { font-size: 13.8px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[13px]"] { font-size: 14.95px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[14px]"] { font-size: 16.1px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[16px]"] { font-size: 18.4px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[18px]"] { font-size: 20.7px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[20px]"] { font-size: 23px; }
+  html[data-panel-text-size="grande"] [class~="md:text-[24px]"] { font-size: 27.6px; }
 }
 @media (min-width: 1024px) {
   html[data-panel-text-size="grande"] [class~="lg:text-xs"] { font-size: .75rem; }
@@ -99,17 +102,15 @@ html[data-panel-text-size="grande"] [class~="text-[48px]"] { font-size: 57.59999
   html[data-panel-text-size="grande"] [class~="lg:text-2xl"] { font-size: 1.5rem; }
   html[data-panel-text-size="grande"] [class~="lg:text-3xl"] { font-size: 1.875rem; }
   html[data-panel-text-size="grande"] [class~="lg:text-4xl"] { font-size: 2.25rem; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[9px]"] { font-size: 10.799999999999999px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[10px]"] { font-size: 12px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[11px]"] { font-size: 13.2px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[12px]"] { font-size: 14.399999999999999px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[13px]"] { font-size: 15.6px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[14px]"] { font-size: 16.8px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[15px]"] { font-size: 18px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[16px]"] { font-size: 19.2px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[18px]"] { font-size: 21.599999999999998px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[20px]"] { font-size: 24px; }
-  html[data-panel-text-size="grande"] [class~="lg:text-[24px]"] { font-size: 28.799999999999997px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[10px]"] { font-size: 11.5px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[11px]"] { font-size: 12.65px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[12px]"] { font-size: 13.8px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[13px]"] { font-size: 14.95px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[14px]"] { font-size: 16.1px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[16px]"] { font-size: 18.4px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[18px]"] { font-size: 20.7px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[20px]"] { font-size: 23px; }
+  html[data-panel-text-size="grande"] [class~="lg:text-[24px]"] { font-size: 27.6px; }
 }
 @media (min-width: 1280px) {
   html[data-panel-text-size="grande"] [class~="xl:text-xs"] { font-size: .75rem; }
@@ -120,63 +121,38 @@ html[data-panel-text-size="grande"] [class~="text-[48px]"] { font-size: 57.59999
   html[data-panel-text-size="grande"] [class~="xl:text-2xl"] { font-size: 1.5rem; }
   html[data-panel-text-size="grande"] [class~="xl:text-3xl"] { font-size: 1.875rem; }
   html[data-panel-text-size="grande"] [class~="xl:text-4xl"] { font-size: 2.25rem; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[9px]"] { font-size: 10.799999999999999px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[10px]"] { font-size: 12px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[11px]"] { font-size: 13.2px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[12px]"] { font-size: 14.399999999999999px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[13px]"] { font-size: 15.6px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[14px]"] { font-size: 16.8px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[15px]"] { font-size: 18px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[16px]"] { font-size: 19.2px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[18px]"] { font-size: 21.599999999999998px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[20px]"] { font-size: 24px; }
-  html[data-panel-text-size="grande"] [class~="xl:text-[24px]"] { font-size: 28.799999999999997px; }
-}
-@media (min-width: 1536px) {
-  html[data-panel-text-size="grande"] [class~="2xl:text-xs"] { font-size: .75rem; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-sm"] { font-size: .875rem; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-base"] { font-size: 1rem; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-lg"] { font-size: 1.125rem; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-xl"] { font-size: 1.25rem; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-2xl"] { font-size: 1.5rem; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-3xl"] { font-size: 1.875rem; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-4xl"] { font-size: 2.25rem; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[9px]"] { font-size: 10.799999999999999px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[10px]"] { font-size: 12px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[11px]"] { font-size: 13.2px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[12px]"] { font-size: 14.399999999999999px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[13px]"] { font-size: 15.6px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[14px]"] { font-size: 16.8px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[15px]"] { font-size: 18px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[16px]"] { font-size: 19.2px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[18px]"] { font-size: 21.599999999999998px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[20px]"] { font-size: 24px; }
-  html[data-panel-text-size="grande"] [class~="2xl:text-[24px]"] { font-size: 28.799999999999997px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[10px]"] { font-size: 11.5px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[11px]"] { font-size: 12.65px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[12px]"] { font-size: 13.8px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[13px]"] { font-size: 14.95px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[14px]"] { font-size: 16.1px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[16px]"] { font-size: 18.4px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[18px]"] { font-size: 20.7px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[20px]"] { font-size: 23px; }
+  html[data-panel-text-size="grande"] [class~="xl:text-[24px]"] { font-size: 27.6px; }
 }
 
-/* Tres niveles en las vistas .mi-day: los textos con tamaño fijo chico son detalle. Sin esto, la regla de compatibilidad los achicaba en Grande. */
-html body .mi-day :is([class~="text-[8px]"], [class~="text-[9px]"], [class~="text-[10px]"], [class~="text-[11px]"], [class~="text-[12px]"], [class~="text-[13px]"]) { font-size: var(--panel-meta, 15px); }
+/* Textos de detalle en .mi-day usan el token normalizado --panel-meta. */
+html body .mi-day :is([class~="text-[8px]"], [class~="text-[9px]"], [class~="text-[10px]"], [class~="text-[11px]"], [class~="text-[12px]"], [class~="text-[13px]"]) { font-size: var(--panel-meta); }
 
-/* Cifras destacadas: escalan igual que el resto del panel. */
-html[data-panel-text-size="grande"] :is(.leads-stage-counts strong, .inventory-card h3, .inventory-card .inventory-price, .agenda-days strong, .mi-day.day-board .day-traffic-card strong) { font-size: calc(var(--highlight-size) * 1.2); }
-.leads-stage-counts strong { --highlight-size: 32px; }
-.inventory-card h3 { --highlight-size: 28px; }
-.inventory-card .inventory-price { --highlight-size: 26px; }
-.agenda-days strong { --highlight-size: 24px; }
-.mi-day.day-board .day-traffic-card strong { --highlight-size: 44px; }
-html[data-panel-text-size="grande"] .collections-summary article strong { font-size: clamp(28.8px, 2.64vw, 40.8px); }
+/* Cifras destacadas gobernadas por tokens KPI / Container Queries (nunca exceden su caja). */
+html[data-panel-text-size="grande"] :is(.leads-stage-counts strong, .inventory-card h3, .inventory-card .inventory-price, .agenda-days strong) { font-size: calc(var(--highlight-size) * var(--panel-scale)); }
+.leads-stage-counts strong { --highlight-size: 28px; }
+.inventory-card h3 { --highlight-size: 24px; }
+.inventory-card .inventory-price { --highlight-size: 22px; }
+.agenda-days strong { --highlight-size: 22px; }
+html[data-panel-text-size="grande"] .mi-day.day-board .day-traffic-card strong { font-size: var(--panel-kpi-count); }
+html[data-panel-text-size="grande"] .collections-summary article strong { font-size: var(--panel-kpi-amount); }
 
-/* Textos de botones: se leen completos en ambos tamaños. */
+/* Textos de botones en mobile: legibles sin desbordes. */
 @media (max-width: 767px) {
   .collections-view .collections-status-filters > button:nth-child(4), .collections-view .collections-status-filters > button:last-child { grid-column: 1 / -1; }
   html[data-panel-text-size="grande"] .collections-view .collections-status-filters > button { padding-inline: 8px; }
-  html[data-panel-text-size="grande"] .leads-workspace .lead-actions-expanded :is(button, a) { padding-inline: 8px; gap: 4px; }
+  html[data-panel-text-size="grande"] .leads-workspace .lead-actions-expanded :is(button, a) { padding-inline: 10px; gap: 6px; }
 }
 .leads-workspace a[href="/admin/leads/new"] { flex-shrink: 0; white-space: nowrap; }
-/* Teléfonos angostos: cinco acciones por lead no entran de a dos y las pestañas de la bandeja no entran de a tres. */
 @media (max-width: 359px) {
   html .leads-workspace .lead-actions-expanded { display: grid; grid-template-columns: minmax(0, 1fr); }
   .wa-inbox .conversation-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-/* El mínimo de 60rem es para tablas con scroll propio; la de Estadísticas se acomoda a su panel. */
 html[data-panel-text-size="grande"] .admin-workspace .stats-table table { min-width: 0; }

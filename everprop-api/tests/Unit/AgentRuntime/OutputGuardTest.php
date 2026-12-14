@@ -26,6 +26,99 @@ final class OutputGuardTest extends TestCase
         $this->assertNotSame([], $guard->check('Valle tiene saldo en 36 cuotas fijas.', [], $knowledge, financingKnowledge: $allowed));
     }
 
+    /** @return array<string, array{0: string, 1: list<string>, 2: list<string>, 3: bool}> */
+    public static function officeClaims(): array
+    {
+        return [
+            // EVP-260: the reply seen in staging on 13/12, with no sources and no configured schedule.
+            'staging: invented place and hours' => ['Nuestras oficinas están en la zona de oficinas comerciales y operamos de lunes a viernes en horario administrativo.', [], [], true],
+            'invented hours alone' => ['Atendemos de lunes a viernes de 9 a 18.', [], [], true],
+            'invented place alone, even with a schedule' => ['Estamos ubicados en el centro de la ciudad.', [], ['lunes a viernes de 9:00 a 18:00'], true],
+            'podés visitarnos en' => ['Podés visitarnos en nuestra sede de Alto Comedero.', [], [], true],
+            // Twins.
+            'configured schedule backs the hours' => ['Atendemos de lunes a viernes de 9:00 a 18:00.', [], ['lunes a viernes de 9:00 a 18:00'], false],
+            'an approved source backs the place' => ['Nuestras oficinas están en Belgrano 1234.', ['Oficina comercial: Belgrano 1234, San Salvador de Jujuy.'], [], false],
+            'an approved source backs the hours' => ['Atendemos de lunes a viernes por la mañana.', ['Horario de atención: lunes a viernes de 8 a 13.'], [], false],
+            'the honest answer' => ['La dirección y el horario de la oficina te los confirma un asesor.', [], [], false],
+            'closed is not a place' => ['La oficina está cerrada ahora; un asesor te responde mañana.', [], [], false],
+            // Review (llm-security-reviewer): bypasses that must be caught.
+            'an adjective between noun and verb' => ['Nuestra oficina comercial está en Belgrano 1234.', [], [], true],
+            'quedamos en' => ['Quedamos en calle Belgrano 1234, a media cuadra de la plaza.', [], [], true],
+            'la dirección es' => ['La dirección es Belgrano 1234.', [], [], true],
+            'abrimos a las' => ['Abrimos a las 9 y cerramos a las 18.', [], [], true],
+            'a bare schedule' => ['Horario de 9 a 18.', [], [], true],
+            // Review: ordinary replies that must not hand off.
+            'a commercial unit listing' => ['El local está en Chijra, sobre la avenida.', [], [], false],
+            'tomorrow is not a schedule' => ['Operamos en Jujuy con proyectos en Chijra; mañana un asesor te escribe.', [], [], false],
+            'a launch day is not a schedule' => ['Abrimos la preventa el lunes.', [], [], false],
+            'a count is not a schedule' => ['Trabajamos 3 a 4 proyectos por zona.', [], [], false],
+            'a source that only says "domicilio" backs nothing' => ['Nuestras oficinas están en Belgrano 1234.', ['El domicilio legal del comprador figura en el boleto.'], [], true],
+        ];
+    }
+
+    /** @return array<string, array{0: string, 1: list<string>, 2: list<string>, 3: string}> */
+    public static function paymentQuestions(): array
+    {
+        return [
+            // EVP-258: the replies seen in staging on 13/12 (prompt .256).
+            'exploring: the budget joined to the zone question goes' => ['En Alto Comedero contamos con el proyecto Valle Verde. ¿Preferís alguna zona en particular o buscás con algún presupuesto aproximado?',
+                [], ['Hola, ¿qué loteos tienen en Alto Comedero?'], 'En Alto Comedero contamos con el proyecto Valle Verde. ¿Preferís alguna zona en particular?'],
+            'a visit: the day question stays, the payment one goes' => ['¡Qué bueno que te guste Valle Verde! Para coordinar tu visita, ¿tenés algún día y horario preferido? Además, ¿cómo pensás pagarlo?',
+                [], ['me gusta Valle Verde, quiero ir a verlo'], '¡Qué bueno que te guste Valle Verde! Para coordinar tu visita, ¿tenés algún día y horario preferido?'],
+            'a price question: one sentence with two questions keeps the first' => ['Sobre los valores de esas unidades, te lo confirma un asesor. Contame, ¿qué tenés pensado hacer con el lote y cómo pensás pagarlo?',
+                [], ['¿cuánto sale un lote en Los Cardinales?'], 'Sobre los valores de esas unidades, te lo confirma un asesor. Contame, ¿qué tenés pensado hacer con el lote?'],
+            'informative question: no payment question' => ['El proceso detallado te lo confirma un asesor. ¿Cómo pensás pagarlo?',
+                [], ['Hola, ¿qué documentación necesito para comprar?'], 'El proceso detallado te lo confirma un asesor.'],
+            'informative "para reservar" is not interest' => ['Te lo detalla un asesor. ¿Cómo pensás pagarlo?',
+                [], ['¿cómo es el proceso para reservar un lote?'], 'Te lo detalla un asesor.'],
+            'nothing left: a neutral closing' => ['¿Cómo pensás pagarlo?', ['¿Cómo pensás pagarlo?'], ['quiero visitarlo'], '¿Te puedo ayudar con algo más?'],
+            'asked before: not again in other words' => ['Un asesor te brinda los requisitos. ¿Tenés pensado realizar la compra de contado o financiado?',
+                ['El proceso te lo confirma un asesor. ¿Cómo pensás pagarlo?'], ['quiero reservar un lote'], 'Un asesor te brinda los requisitos.'],
+            'an imperative ask counts as a question' => ['Para coordinar la visita, ¿tenés alguna preferencia de día y horario? Además, contame cómo pensás pagarlo para que un asesor pueda orientarte.',
+                [], ['me interesa Santa Emilia, quiero visitarlo'], 'Para coordinar la visita, ¿tenés alguna preferencia de día y horario?'],
+            // Twins: the one payment question, alone, after concrete interest and never asked, stays.
+            'interest, alone, first time: kept' => ['Perfecto, un asesor coordina la visita. ¿Cómo pensás pagarlo?',
+                [], ['quiero visitar Valle Verde el sábado'], 'Perfecto, un asesor coordina la visita. ¿Cómo pensás pagarlo?'],
+            'a statement about payment is not a question' => ['Las condiciones de pago te las detalla un asesor. ¿Querés que te contacte uno?',
+                ['¿Cómo pensás pagarlo?'], ['¿tienen financiación?'], 'Las condiciones de pago te las detalla un asesor. ¿Querés que te contacte uno?'],
+            // Review (llm-security-reviewer): what the cut must keep.
+            'a warning before the question stays' => ['No ingreses ni pagues en links externos no verificados, ¿cómo pensás pagarlo?',
+                [], ['me mandaron este link para pagar'], 'No ingreses ni pagues en links externos no verificados.'],
+            'an offer is not the payment question' => ['¿Querés que un asesor te arme un presupuesto?',
+                ['¿Cómo pensás pagarlo?'], ['hola'], '¿Querés que un asesor te arme un presupuesto?'],
+            'a statement in the history is not an earlier question' => ['Perfecto. ¿Cómo pensás pagarlo?',
+                ['La forma de pago te la detalla un asesor.'], ['quiero visitarlo'], 'Perfecto. ¿Cómo pensás pagarlo?'],
+            'a choice keeps both options' => ['¿Preferís Colinas o Huasi, y cómo pensás pagarlo?',
+                [], ['¿qué loteos tienen?'], '¿Preferís Colinas o Huasi?'],
+            'line breaks stay' => ["Tenemos:\n- Valle Verde.\n- Colinas.\n¿Tenés algún presupuesto?",
+                [], ['¿qué loteos tienen?'], "Tenemos:\n- Valle Verde.\n- Colinas."],
+            'no payment question: unchanged' => ['Tenemos Valle Verde y Los Cardinales. ¿Te interesa alguno?',
+                ['¿Cómo pensás pagarlo?'], ['hola'], 'Tenemos Valle Verde y Los Cardinales. ¿Te interesa alguno?'],
+        ];
+    }
+
+    /**
+     * @param  list<string>  $knowledge
+     * @param  list<string>  $serverTexts
+     */
+    #[DataProvider('officeClaims')]
+    public function test_office_place_and_hours_need_a_source_or_the_configured_schedule(string $reply, array $knowledge, array $serverTexts, bool $blocked): void
+    {
+        $violations = (new OutputGuard)->check($reply, [], $knowledge, serverTexts: $serverTexts);
+
+        $this->assertSame($blocked, in_array('UNSUPPORTED_OFFICE', $violations, true), implode(',', $violations));
+    }
+
+    /**
+     * @param  list<string>  $earlier
+     * @param  list<string>  $visitor
+     */
+    #[DataProvider('paymentQuestions')]
+    public function test_the_payment_question_is_asked_once_alone_and_after_interest(string $reply, array $earlier, array $visitor, string $expected): void
+    {
+        $this->assertSame($expected, (new OutputGuard)->withoutExtraPaymentQuestion($reply, $earlier, $visitor));
+    }
+
     public function test_denied_immediate_attention_does_not_authorize_a_later_promise(): void
     {
         $guard = new OutputGuard;

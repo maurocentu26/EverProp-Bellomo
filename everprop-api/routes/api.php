@@ -26,6 +26,7 @@ use App\Domain\Identity\Http\Controllers\WebPushController;
 use App\Domain\Identity\Http\Middleware\TouchLastActive;
 use App\Domain\Identity\RotatorRoleBoundary;
 use App\Domain\Integrations\Http\Controllers\InstagramConnectionController;
+use App\Domain\Integrations\Http\Controllers\MessengerConnectionController;
 use App\Domain\Integrations\Http\Controllers\ReceiveWebhookController;
 use App\Domain\Integrations\Http\Controllers\WhatsAppConnectionController;
 use App\Domain\Inventory\Http\Controllers\AdminProjectController;
@@ -172,6 +173,14 @@ Route::middleware(['tenant', 'auth:sanctum', TouchLastActive::class])->group(fun
         Route::get('/integrations/whatsapp/config', [WhatsAppConnectionController::class, 'config']);
         Route::post('/integrations/whatsapp/connect', [WhatsAppConnectionController::class, 'connect'])->middleware('throttle:6,1');
         Route::post('/integrations/whatsapp/{integration}/disconnect', [WhatsAppConnectionController::class, 'disconnect'])
+            ->whereUuid('integration')->middleware('throttle:6,1');
+
+        // EVP-245: Facebook Page (Messenger) with Facebook Login for Business.
+        Route::get('/integrations/messenger/config', [MessengerConnectionController::class, 'config']);
+        Route::post('/integrations/messenger/authorize', [MessengerConnectionController::class, 'authorize'])->middleware('throttle:6,1');
+        Route::post('/integrations/messenger/pages', [MessengerConnectionController::class, 'pages'])->middleware('throttle:6,1');
+        Route::post('/integrations/messenger/connect', [MessengerConnectionController::class, 'connect'])->middleware('throttle:6,1');
+        Route::post('/integrations/messenger/{integration}/disconnect', [MessengerConnectionController::class, 'disconnect'])
             ->whereUuid('integration')->middleware('throttle:6,1');
 
         Route::get('/push/config', [WebPushController::class, 'config']);
