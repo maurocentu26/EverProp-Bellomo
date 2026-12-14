@@ -88,7 +88,7 @@ Están escritas en `TICKETS.md` en el repo, y los agentes las leen solos.
 **Para Producto:** un pedido entra al desarrollo cuando tiene su ticket En curso. Si no está en Jira, no se trabaja.
 
 1. Una rama por ticket, desde `develop`: `ticket/EVP-XX-descripcion-corta`.
-2. **Nadie hace push a `main` ni a `develop`.** Todo entra por PR revisado por una persona. A `main` llegan únicamente ramas `release/*` o `hotfix/*`, nunca `develop` directamente. El árbol de la release no puede contener IA/conversaciones ni referencias a esos módulos; apagar flags no alcanza. El administrador debe exigir el check `Ticket branch / name` y revisión humana en la protección de ramas, y controlar cambios a esa política.
+2. **Nadie hace push a `main` ni a `develop`.** Todo entra por PR revisado por una persona. A `main` llegan únicamente ramas `release/*` o `hotfix/*`, nunca `develop` directamente. Desde EVP-191 (2026-12-14) la release puede incluir IA/conversaciones, con sus variables apagadas en producción hasta encenderlas según `docs/eversys-conversations/go-live.md`. El administrador debe exigir el check `Ticket branch / name` y revisión humana en la protección de ramas, y controlar cambios a esa política.
 3. Antes de empezar un ticket nuevo, el agente pregunta si el anterior ya fue revisado.
 4. Cada ticket deja un informe en `docs/tickets/` con cinco secciones:
    - qué pedía el ticket;
