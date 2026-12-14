@@ -47,7 +47,7 @@ export function AssistantTrace({ conversation, open, onOpenChange }: { conversat
                       {s.excerpt && <span className="block text-muted-foreground">{s.excerpt}</span>}</li>))}</ul>}
                 </dd></div>
                 <div><dt className="text-muted-foreground">Herramientas</dt><dd>
-                  {run.tools.length === 0 ? "Ninguna" : run.tools.map(t => `${t.name}: ${t.ok ? "ok" : t.code ?? "error"}${t.replayed ? " (repetida)" : ""}`).join(" · ")}
+                  {run.tools.length === 0 ? "Ninguna" : run.tools.map(t => `${t.name}: ${t.ok ? "ok" : t.code ?? "error"}${t.reason ? ` (${t.reason})` : ""}${t.replayed ? " (repetida)" : ""}`).join(" · ")}
                 </dd></div>
                 {run.guard.length > 0 && <div><dt className="text-muted-foreground">Control de salida</dt><dd>Frenó la respuesta: {run.guard.join(", ")}</dd></div>}
                 <div><dt className="text-muted-foreground">Modelo y costo</dt><dd className="break-words">
