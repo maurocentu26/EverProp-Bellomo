@@ -107,6 +107,26 @@ final class AgentTurnTest extends TestCase
         $this->assertContains('UNIT_CODE', $trace['guard']);
     }
 
+    public function test_the_payment_question_is_cut_while_the_visitor_explores_and_never_repeated(): void
+    {
+        // EVP-258: staging asked how the visitor would pay on exploratory and informative turns, and asked it again.
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::text('Tenemos lotes en el catálogo. ¿Cómo pensás pagarlo?'),
+            ScriptedLlm::text('Perfecto, lo coordina un asesor. ¿Cómo pensás pagarlo?'),
+            ScriptedLlm::text('Te lo detalla un asesor. ¿Contado o financiado?')]);
+
+        $this->visitorSays($f, '¿Qué lotes tienen?');
+        $this->assertSame('Tenemos lotes en el catálogo.', last($this->visible($f)));
+        $this->assertSame(['PAYMENT_QUESTION'], $this->trace($f)['adjusted'] ?? null);
+
+        $this->visitorSays($f, 'quiero visitarlo el sábado');
+        $this->assertSame('Perfecto, lo coordina un asesor. ¿Cómo pensás pagarlo?', last($this->visible($f)), 'alone, after interest, the first time');
+
+        $this->visitorSays($f, '¿qué documentación piden?');
+        $this->assertSame('Te lo detalla un asesor.', last($this->visible($f)), 'never twice');
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+    }
+
     public function test_a_unit_code_from_the_history_is_caught_without_an_inventory_call(): void
     {
         // EVP-256 review: no tool ran this turn, but the reply spells a code of the tenant (seen in an older turn).
