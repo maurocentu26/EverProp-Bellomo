@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Briefcase, Home, IdCard, MapPin, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Briefcase, Home, IdCard, Lock, MapPin, Plus, ShieldCheck, Trash2 } from "lucide-react";
 
 import { JUJUY_CITIES } from "@/data/admin-sample";
 import { isMockDataMode } from "@/lib/data-mode";
@@ -47,11 +47,13 @@ type Props = {
   showSensitive?: boolean;
   /** Lead created_at, shown read-only as "Fecha de alta". */
   createdAt?: string;
+  /** EVP-262: the contact already has a stored DNI, which the API never lets change; only shown locked. */
+  lockDocumentNumber?: boolean;
 };
 
 type PendingRemoval = { list: "addresses" | "assets"; index: number } | null;
 
-export function LeadExtendedProfileSection({ idPrefix, value, onChange, errors = {}, disabled = false, showSensitive = true, createdAt }: Props) {
+export function LeadExtendedProfileSection({ idPrefix, value, onChange, errors = {}, disabled = false, showSensitive = true, createdAt, lockDocumentNumber = false }: Props) {
   const [suggestions, setSuggestions] = useState<ProfileSuggestions | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval>(null);
 
@@ -84,18 +86,26 @@ export function LeadExtendedProfileSection({ idPrefix, value, onChange, errors =
 
   const age = computeAge(value.personal.birthDate);
 
-  function field(path: string, label: string, input: ReactNode, hint?: string) {
+  function field(path: string, label: string, input: ReactNode, hint?: string, locked = false) {
     const error = errors[path];
+    const labelEl = <label htmlFor={id(path)} className="block text-xs font-semibold text-slate-700 dark:text-slate-300">{label}</label>;
     return (
       <div className="min-w-0 space-y-1">
-        <label htmlFor={id(path)} className="block text-xs font-semibold text-slate-700 dark:text-slate-300">{label}</label>
+        {locked ? (
+          <div className="flex items-center justify-between gap-2">
+            {labelEl}
+            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              <Lock className="size-3" aria-hidden="true" /> Bloqueado en edición
+            </span>
+          </div>
+        ) : labelEl}
         {input}
         {hint && !error && <p className="text-[11px] text-slate-500 dark:text-slate-400">{hint}</p>}
         {error && <p id={`${id(path)}-error`} role="alert" className="text-xs font-medium text-rose-600">{error}</p>}
       </div>
     );
   }
-  function text(path: string, label: string, current: string, update: (next: string) => void, options: { maxLength?: number; type?: string; inputMode?: "numeric" | "decimal" | "tel" | "email"; list?: string; placeholder?: string; hint?: string } = {}) {
+  function text(path: string, label: string, current: string, update: (next: string) => void, options: { maxLength?: number; type?: string; inputMode?: "numeric" | "decimal" | "tel" | "email"; list?: string; placeholder?: string; hint?: string; locked?: boolean } = {}) {
     return field(path, label, (
       <input
         id={id(path)}
@@ -105,13 +115,14 @@ export function LeadExtendedProfileSection({ idPrefix, value, onChange, errors =
         maxLength={options.maxLength ?? 200}
         placeholder={options.placeholder}
         value={current}
-        disabled={disabled}
+        disabled={disabled || options.locked}
+        readOnly={options.locked}
         aria-invalid={Boolean(errors[path])}
         aria-describedby={errors[path] ? `${id(path)}-error` : undefined}
         onChange={(event) => update(event.target.value)}
         className={inputClass}
       />
-    ), options.hint);
+    ), options.hint, options.locked);
   }
   const money = (path: string, label: string, current: string, update: (next: string) => void) =>
     text(path, label, current, update, { type: "number", inputMode: "decimal", placeholder: "0" });
@@ -136,7 +147,8 @@ export function LeadExtendedProfileSection({ idPrefix, value, onChange, errors =
 
       <Block icon={IdCard} title="Identidad y datos fiscales">
         <div className="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-4">
-          {showSensitive && text("personal.documentNumber", "DNI", value.personal.documentNumber, (v) => set("personal", "documentNumber", v), { maxLength: 20, inputMode: "numeric" })}
+          {showSensitive && text("personal.documentNumber", "DNI", value.personal.documentNumber, (v) => set("personal", "documentNumber", v), { maxLength: 20, inputMode: "numeric",
+            ...(lockDocumentNumber && { locked: true, hint: "El DNI del contacto no se puede modificar una vez cargado." }) })}
           {showSensitive && text("personal.taxId", "CUIT / CUIL", value.personal.taxId, (v) => set("personal", "taxId", v), { maxLength: 20, inputMode: "numeric", placeholder: "20-12345678-3" })}
           {text("personal.taxCondition", "Condición IVA", value.personal.taxCondition, (v) => set("personal", "taxCondition", v), { maxLength: 80, list: id("list-tax") })}
           {text("personal.nationality", "Nacionalidad", value.personal.nationality, (v) => set("personal", "nationality", v), { maxLength: 80, placeholder: "Argentina" })}
