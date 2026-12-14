@@ -7,6 +7,23 @@ use PHPUnit\Framework\TestCase;
 
 final class ContactConfirmationTest extends TestCase
 {
+    public function test_phone_contact_intent_uses_visitor_requests_and_respects_a_later_cancellation(): void
+    {
+        foreach (['Quiero que un asesor me llame por teléfono.', 'Quiero que me llamen.', 'Llamame mañana.',
+            '¿Me pueden llamar?', 'Que me escriban por WhatsApp.', 'Escribime por Whatsapp.',
+            'No me escriban por correo; quiero que me llamen por teléfono.', 'No me contacten por email. Llamame por teléfono.',
+            'No me escriban por correo y quiero que me llamen por teléfono.',
+            'No me contacten por email pero quiero que me llamen por teléfono.', 'No me contacten por email y llamame por teléfono.'] as $text) {
+            $this->assertTrue(ContactConfirmation::requestsPhoneContact([$text]), $text);
+        }
+        foreach (['Quiero hablar con un asesor por este chat.', 'Mi teléfono es +1 202-555-0148.',
+            '¿Cuál es el teléfono de la oficina?', 'Quiero que llamen a mi hermano.', 'No quiero que me llamen.'] as $text) {
+            $this->assertFalse(ContactConfirmation::requestsPhoneContact([$text]), $text);
+        }
+        $this->assertTrue(ContactConfirmation::requestsPhoneContact(['Soy Prueba. Mi teléfono es +1 202-555-0148.', 'Quiero que me llamen.']));
+        $this->assertFalse(ContactConfirmation::requestsPhoneContact(['No me llamen, prefiero seguir por este chat.', 'Quiero que me llamen.']));
+    }
+
     public function test_a_plain_natural_yes_is_an_affirmation_and_anything_else_is_not(): void
     {
         foreach (['sí', 'Si', 'SÍ!', 'siii', 'sisi', 'Sí, esos son', 'si esos son mis datos', 'Confirmo mis datos', '  CONFIRMO MIS DATOS  ',

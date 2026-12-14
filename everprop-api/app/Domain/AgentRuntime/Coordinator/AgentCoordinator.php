@@ -280,7 +280,7 @@ final class AgentCoordinator
             };
             $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
                 'replayed' => $envelope['meta']['replayed'] ?? false] + $this->validationReason($envelope);
-            if (! $copilot && ($summary = app(ContactConfirmation::class)->summary($context)) !== null) {
+            if (! $copilot && ($summary = $context->contactQuestion ?? app(ContactConfirmation::class)->summary($context)) !== null) {
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
             }
@@ -329,6 +329,9 @@ final class AgentCoordinator
             $envelope = $this->tools->execute($context, $use['name'], $use['input']);
             $trace['tools'][] = ['name' => $use['name'], 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
                 'replayed' => $envelope['meta']['replayed'] ?? false];
+            if (($summary = $context->contactQuestion ?? app(ContactConfirmation::class)->summary($context)) !== null) {
+                return $summary;
+            }
             if (! $envelope['ok'] || $context->handoff === null) {
                 throw new LlmFailure('TERMINAL_HANDOFF_FAILED', retryable: false, billable: false);
             }

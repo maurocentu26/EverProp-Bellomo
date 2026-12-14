@@ -662,6 +662,139 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('VALIDATION_ERROR', $gateway->execute($bareSeven, 'consultar_propiedad', ['unit_code' => '7A'])['error']['code']);
     }
 
+    public function test_explicit_callback_cannot_bypass_confirmation_through_a_terminal_handoff(): void
+    {
+        $f = $this->fixture();
+        $llm = $this->llm([
+            ScriptedLlm::text('¿Me pasás tu nombre y el teléfono al que preferís que te llamen?'),
+            ScriptedLlm::tool('buscar_propiedades', []),
+            ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere que un asesor lo llame.',
+                'contact_name' => 'Prueba QA Llamada', 'contact_phone' => '+1 202-555-0148']),
+        ]);
+        $this->visitorSays($f, 'Quiero que un asesor me llame por teléfono.');
+        $this->visitorSays($f, 'Soy Prueba QA Llamada. Mi teléfono es +1 202-555-0148.');
+
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+        $summary = last($this->visible($f));
+        $this->assertStringContainsString('respondé «sí»', $summary);
+        $this->assertStringContainsString('Prueba QA Llamada', $summary);
+        $this->assertStringContainsString('+1 202-555-0148', $summary);
+        $this->assertStringNotContainsString('Te responde por este mismo chat', $summary);
+
+        $this->visitorSays($f, 'sí');
+        $this->assertCount(3, $llm->calls, 'consent replays the server snapshot without a model call');
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame('+12025550148', DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+        $this->assertStringContainsString('Un asesor se va a comunicar con vos', last($this->visible($f)));
+
+        $next = $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Ahora pide una persona por este chat.'])]);
+        $this->visitorSays($f, 'Ahora quiero hablar con una persona por este chat.');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state, 'an already confirmed callback must not gate later general handoffs');
+        $this->assertCount(1, $next->calls, 'a successful general handoff needs no fallback or extra model call');
+        $this->assertNull(DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->orderByDesc('id')->value('error_code'));
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_explicit_callback_can_be_cancelled_in_favour_of_chat_handoff(): void
+    {
+        $f = $this->fixture();
+        $this->llm([
+            ScriptedLlm::text('¿Me pasás tu nombre y el teléfono al que preferís que te llamen?'),
+            ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Prefiere seguir con una persona por este chat.']),
+        ]);
+        $this->visitorSays($f, 'Quiero que me llamen.');
+        $this->visitorSays($f, 'No me llamen, prefiero seguir con una persona por este chat.');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_explicit_callback_with_incomplete_tool_data_asks_instead_of_falling_back_to_handoff(): void
+    {
+        $f = $this->fixture();
+        $llm = $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', []),
+            ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Pide que lo llamen.']),
+        ]);
+        $this->visitorSays($f, 'Quiero que me llamen por teléfono.');
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertStringContainsString('nombre', last($this->visible($f)));
+        $this->assertStringContainsString('teléfono', last($this->visible($f)));
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertCount(2, $llm->calls);
+        $this->assertNull(DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->value('error_code'));
+    }
+
+    public function test_explicit_callback_intent_cannot_leak_into_another_tenants_general_handoff(): void
+    {
+        $a = $this->fixture();
+        $b = $this->fixture();
+        $this->llm([ScriptedLlm::text('¿Me pasás tu nombre y teléfono?')]);
+        $this->visitorSays($a, 'Quiero que me llamen.');
+        $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una persona por este chat.',
+            'contact_name' => 'Prueba Otro Tenant', 'contact_phone' => '+1 202-555-0199'])]);
+        $this->visitorSays($b, 'Quiero hablar por este chat con un asesor. Soy Prueba Otro Tenant, mi teléfono es +1 202-555-0199.');
+        $this->assertSame('AI_ACTIVE', $this->state($a)->control_state);
+        $this->assertSame('WAITING_HUMAN', $this->state($b)->control_state);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $a['tenant']->id)->count());
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $b['tenant']->id)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $a['tenant']->id)->value('phone_e164'));
+    }
+
+    public function test_explicit_callback_never_saves_contact_after_an_advisor_takes_over(): void
+    {
+        $f = $this->fixture();
+        $advisor = $this->user($f['tenant'], RoleCode::SALES_MANAGER);
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', []), function (array $request) use ($f, $advisor) {
+            app(ConversationControl::class)->takeover($f['tenant']->id, $this->conversationId($f), $advisor);
+
+            return ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una llamada.',
+                'contact_name' => 'Prueba QA Llamada', 'contact_phone' => '+1 202-555-0148'])($request);
+        }]);
+        $this->visitorSays($f, 'Quiero que me llamen. Soy Prueba QA Llamada, mi teléfono es +1 202-555-0148.');
+        $this->assertSame('HUMAN_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(2, (int) $this->state($f)->control_epoch);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+        $this->assertSame(0, DB::table('messages')->where('tenant_id', $f['tenant']->id)->where('sender_type', 'BOT')->count());
+    }
+
+    public function test_explicit_callback_in_a_superseded_text_or_caption_still_requires_consent(): void
+    {
+        foreach (['TEXT', 'IMAGE', 'DOCUMENT'] as $type) {
+            $f = $this->fixture();
+            Queue::fake([RunAgentJob::class]);
+            $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una llamada.',
+                'contact_name' => 'Prueba QA Llamada', 'contact_phone' => '+1 202-555-0148'])]);
+            $this->visitorSays($f, 'Quiero que me llamen por teléfono.');
+            DB::table('messages')->where('tenant_id', $f['tenant']->id)->where('conversation_id', $this->conversationId($f))
+                ->where('sequence', 1)->update(['message_type' => $type]);
+            $this->visitorSays($f, 'Soy Prueba QA Llamada. Mi teléfono es +1 202-555-0148.');
+            $coordinator = app(AgentCoordinator::class);
+            $this->assertSame('SKIPPED_SUPERSEDED', $coordinator->handle($f['tenant']->id, $this->conversationId($f), 1));
+            $decision = $coordinator->handle($f['tenant']->id, $this->conversationId($f), 2);
+            $this->assertSame('REPLIED', $decision, $type);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state, $type);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+            $this->assertStringContainsString('respondé «sí»', last($this->visible($f)), $type);
+        }
+    }
+
+    public function test_explicit_callback_with_a_blank_name_fails_closed_without_saving_contact(): void
+    {
+        $f = $this->fixture();
+        $llm = $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una llamada.',
+            'contact_name' => '  ', 'contact_phone' => '+1 202-555-0148']), ScriptedLlm::text('Para la llamada necesito tu nombre.')]);
+        $this->visitorSays($f, 'Quiero que me llamen. Mi teléfono es +1 202-555-0148.');
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame('VALIDATION_ERROR', $this->trace($f)['tools'][0]['code']);
+        $this->assertCount(2, $llm->calls);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+    }
+
     public function test_interest_by_unit_code_requires_the_next_explicit_confirmation(): void
     {
         $f = $this->fixture();

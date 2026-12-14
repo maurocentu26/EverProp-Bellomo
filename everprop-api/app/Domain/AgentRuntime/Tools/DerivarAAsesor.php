@@ -63,6 +63,14 @@ final class DerivarAAsesor implements AgentTool
             throw new ToolError('STALE_CONTROL', 'El asistente fue desactivado para esta organización.');
         }
 
+        if (app(ContactConfirmation::class)->phoneRequested($context)) {
+            // A callback registers the server-confirmed snapshot; a handoff must not bypass that consent.
+            app(ContactConfirmation::class)->requirePhoneDetails($context, $arguments);
+
+            return app(RegistrarContacto::class)->execute($context,
+                array_intersect_key($arguments, ContactDetails::SCHEMA) + ['notes' => mb_substr($arguments['summary'], 0, 1000)], $executions);
+        }
+
         $now = CarbonImmutable::now('UTC');
         DB::transaction(function () use ($context, $arguments, $now): void {
             $conversation = DB::table('conversations')
