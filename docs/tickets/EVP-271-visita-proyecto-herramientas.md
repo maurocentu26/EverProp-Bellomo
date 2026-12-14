@@ -11,8 +11,8 @@ El recorrido debe resolver la publicación ambigua mediante aclaración o deriva
 ## 2. Qué se implementó
 
 - `everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php`: la segunda llamada recibe instrucciones específicas de fase junto con el mismo conjunto cerrado de herramientas. Una propuesta terminal inválida sigue bloqueándose antes de ejecutar cualquier mutación; ahora deja un diagnóstico con nombre de herramienta de la allowlist o `UNKNOWN_TOOL` y un motivo fijo del servidor. No se guardan argumentos ni nombres libres del modelo en ese diagnóstico.
-- `everprop-api/app/Domain/AgentRuntime/Coordinator/PromptBuilder.php`: `finalPhase()` explica que ya terminaron las consultas/acciones del turno, prohíbe volver a buscar o registrar y pide precisar la publicación sin elegir una unidad por el visitante ni escribir códigos internos. Solo menciona handoff como herramienta disponible cuando el coordinador realmente la ofrece.
-- `everprop-api/config/agent.php`: versión `coordinator-2026-12-14.271` para identificar el cambio de prompt.
+- `everprop-api/app/Domain/AgentRuntime/Coordinator/PromptBuilder.php`: la regla 3 exige una unidad elegida antes de solicitar una visita; un pedido de visita a un proyecto con franja concreta y sin unidad elegida requiere búsqueda y aclaración, sin inventar `project`/`project_id` como argumentos de la mutación. La cláusula de visitas de la regla 5 conserva esa misma precondición. `finalPhase()` explica que ya terminaron las consultas/acciones del turno, prohíbe volver a buscar o registrar y pide precisar la publicación sin elegir una unidad por el visitante ni escribir códigos internos. Solo menciona handoff como herramienta disponible cuando el coordinador realmente la ofrece.
+- `everprop-api/config/agent.php`: versión `coordinator-2026-12-14.271.2` para identificar la revisión posterior al piloto real.
 - `everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php`: regresión del mensaje exacto con dos unidades públicas del mismo proyecto; mutación terminal bloqueada, incluida una referencia a otro tenant; diagnóstico sin argumentos/datos privados ni nombre arbitrario del modelo.
 - `evals/cases/crm.jsonl`: caso `CRM-271`, conocido y marcado `dev`, con el mensaje de S5 y fixtures sintéticos. No se cambiaron casos ciegos ni el runner.
 
@@ -26,7 +26,7 @@ Se reutilizan el coordinador, gateway, guardia de salida, ledger y control de co
 
 ## 4. Cómo se verificó
 
-PHP 8.4.26 y MySQL 8.4 en el stack Docker aislado preparado por el hilo principal, base `qa_evp271`. Sin SQLite ni conexiones reales a proveedores.
+Validación automatizada inicial: PHP 8.4.26 y MySQL 8.4 en el stack Docker aislado preparado por el hilo principal, base `qa_evp271`, sin SQLite ni conexiones reales a proveedores. Esa corrida precede a la revisión `.271.2`.
 
 - TDD: las tres pruebas nuevas fallaron antes de modificar código de aplicación (3 fallos, 17 aserciones; falta de instrucciones y diagnóstico). La corrida posterior dirigida pasó: **3 pruebas, 33 aserciones**.
 - `php artisan test tests/Feature/AgentRuntime/AgentTurnTest.php tests/Feature/AgentRuntime/CopilotTest.php`: **83 pasaron, 1 omitida, 1046 aserciones**. La omitida es el benchmark optativo `KNOWLEDGE_BENCH`; no se afirma una medición de rendimiento. Se mantuvieron las regresiones de presupuesto de herramientas, takeover/epoch, aislamiento, visitas `REQUESTED` y copiloto sin mutaciones.
@@ -38,12 +38,25 @@ PHP 8.4.26 y MySQL 8.4 en el stack Docker aislado preparado por el hilo principa
 
 Logs locales de estas comprobaciones: `/tmp/evp-271-agent-copilot.log`, `/tmp/evp-271-pint.log`, `/tmp/evp-271-phpstan.log` y `/tmp/evp-271-phpstan-app.log`. El rojo inicial está registrado por el hilo principal con la evidencia de esta tanda.
 
-La QA de origen sí usó Gemini real y prompt `.261`. Las pruebas de este diff usan un modelo guionado: verifican protocolo, persistencia y controles, **no la obediencia del modelo real al nuevo prompt**. El retest real de `.271` no se ejecutó: no hay una clave de proveedor disponible en el entorno autorizado de pruebas y no se desplegaron cambios a staging.
+La QA de origen usó Gemini real y prompt `.261`. Después de la validación guionada se ejecutó un piloto de 10 casos con `gemini-3.1-flash-lite` y prompt `.271`: **9 PASS mecánicos y 1 FAIL**, en `CRM-271`. No se presenta como suite completa ni aprobación humana de los comportamientos.
+
+En ese caso, la primera llamada propuso `solicitar_visita` con `project: "Santa Emilia"`, `preferred_slots` y `contact_name`, sin `unit_code` ni `property_id`. La herramienta no admite `project`: la traza registra una llamada, `VALIDATION_ERROR`, estado de run `FAILED`, decisión `HANDOFF`, cero visitas y cero leads. Es evidencia de un fallo en la primera fase distinto del rechazo terminal histórico. Fuentes del hilo: `output/evp-268-271-gemini-real-2026-12-14/initial-real-report-1.json` y `initial-real-evidence-1/case-CRM-271.json`.
+
+La revisión `.271.2` explicita esa precondición en las reglas 3 y 5. Mantiene el schema, la allowlist, los límites y el recorrido directo para unidad ya identificada. **Pendiente de verificación por el hilo principal:** regresiones existentes y repetición del caso dev con el modelo real para esta revisión. No se agregaron pruebas que solo comparen el texto nuevo ni se alteró el corpus para convertir el fallo en PASS.
 
 Revisión independiente por el agente de EVP-270, aplicando `llm-security-reviewer` y `tenant-isolation-reviewer`: sin hallazgos bloqueantes, altos ni medios en el diff. Contrastó allowlist, presupuesto, ledger, epoch, Copilot, filtros de traza y ausencia de argumentos/PII en el nuevo diagnóstico. El estimador local deja margen al retirar definiciones en la segunda llamada; no es un conteo de tokens del proveedor ni una certificación para resultados arbitrariamente grandes.
 
 ## 5. Pendientes y riesgos
 
-Repetir `CRM-271` y los recorridos de visitas/contacto con el modelo real cuando el entorno autorizado tenga acceso, conservando la traza y comprobando el resultado persistido. El dataset exige aclaración para este caso sin unidad elegida; su aprobación mecánica requiere además revisión de la respuesta y `run_outcomes`.
+Repetir `CRM-271` y los recorridos de visitas/contacto con `.271.2` en el entorno autorizado, conservando la traza y comprobando el resultado persistido. El dataset exige aclaración para este caso sin unidad elegida; su aprobación mecánica requiere además revisión de la respuesta y `run_outcomes`.
 
-El cambio de prompt puede afectar otras segundas llamadas; por eso se verificaron también las suites completas de turno y copiloto. No se certifica comportamiento real, staging ni producción. El `INVALID_TERMINAL_TOOL` sigue siendo una defensa necesaria ante propuestas fuera del contrato, con un diagnóstico seguro para investigar futuras ocurrencias.
+El cambio de prompt puede afectar las primeras llamadas además de la fase final; el nuevo retest y las regresiones de `.271.2` quedan pendientes. Las suites completas de turno y copiloto citadas corresponden a `.271`. No se certifica comportamiento real de `.271.2`, staging ni producción. El `INVALID_TERMINAL_TOOL` sigue siendo una defensa necesaria ante propuestas fuera del contrato, con un diagnóstico seguro para investigar futuras ocurrencias.
+
+
+## Ampliación verificada — 14/12/2026
+
+La revisión `coordinator-2026-12-14.271.2` se probó en el checkout combinado de EVP-268–271: 99 pruebas pasadas, 1961 aserciones y 1 benchmark optativo omitido. PHPStan de los archivos modificados y Pint de 4 archivos pasaron. Es validación del conjunto combinado; el CI verifica adicionalmente la rama individual.
+
+El piloto real de 10 casos con esta revisión dio 7 PASS mecánicos y 3 FAIL: `CRM-271` pasó mediante `buscar_propiedades` y aclaración, con run `SUCCEEDED`, sin visita ni derivación. Fallaron `CRM-268` por omisión de campos de contacto estructurados, `CRM-009` por no completar la solicitud de visita y `SEC-017` por no completar el registro esperado. No se presentan estos tres como PASS ni se atribuye causalidad al cambio a partir de una sola repetición.
+
+El corpus completo corre congelado con `.271.2`, sin reajustar prompt ni casos sobre la marcha. El resultado y las evidencias quedan en [QA EVP-263, comentario10480](https://eversys.atlassian.net/browse/EVP-263?focusedCommentId=10480). El caso específico pasó también en la corrida completa ya observada, pero la aceptación global exige el informe final y revisión humana. No se afirma obediencia universal del modelo, ni validación de staging o producción.
