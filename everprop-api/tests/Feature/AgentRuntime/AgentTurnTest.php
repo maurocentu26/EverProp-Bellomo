@@ -1959,6 +1959,62 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
     }
 
+    public function test_failed_visit_hands_off_persistently_without_another_model_call(): void
+    {
+        foreach (['missing', 'foreign', 'sold'] as $target) {
+            $f = $this->fixture();
+            $property = $target === 'missing' ? (string) Str::uuid() : $f[$target];
+            $start = CarbonImmutable::now('America/Argentina/Jujuy')->addDay()->setTime(10, 0);
+            $llm = $this->llm([
+                ScriptedLlm::tool('solicitar_visita', ['property_id' => $property, 'contact_email' => 'visitor@example.test',
+                    'preferred_slots' => [['start' => $start->toIso8601String(), 'end' => $start->addHour()->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']]]),
+                ScriptedLlm::text('No logré registrar la visita. Te voy a derivar con un asesor.'),
+            ]);
+
+            $this->visitorSays($f, 'Quiero visitar esa propiedad mañana a las 10. Mi correo es visitor@example.test');
+
+            $state = $this->state($f);
+            $this->assertSame('WAITING_HUMAN', $state->control_state, $target);
+            $this->assertSame(2, (int) $state->control_epoch, 'the notice accompanies an actual control transition');
+            $this->assertCount(1, $llm->calls, 'a failed visit cannot leave the final model call to invent the handoff');
+            $this->assertSame('NOT_FOUND', $this->trace($f)['tools'][0]['code']);
+            $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame('HANDED_OFF', DB::table('chatbot_sessions')->where('tenant_id', $f['tenant']->id)->value('status'));
+            $this->assertStringContainsString('asesor', last($this->visible($f)));
+            $foreignTenant = DB::table('properties')->where('public_id', $f['foreign'])->value('tenant_id');
+            $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $foreignTenant)->count());
+            $this->assertSame(0, DB::table('conversations')->where('tenant_id', $foreignTenant)->count());
+        }
+    }
+
+    public function test_failed_visit_handoff_never_overrides_an_advisor_takeover(): void
+    {
+        $f = $this->fixture();
+        $advisor = $this->user($f['tenant'], RoleCode::SALES_MANAGER);
+        $start = CarbonImmutable::now('America/Argentina/Jujuy')->addDay()->setTime(10, 0);
+        $llm = $this->llm([
+            function (array $request) use ($f, $advisor, $start) {
+                app(ConversationControl::class)->takeover($f['tenant']->id, $this->conversationId($f), $advisor);
+
+                return ScriptedLlm::tool('solicitar_visita', ['property_id' => (string) Str::uuid(), 'contact_email' => 'visitor@example.test',
+                    'preferred_slots' => [['start' => $start->toIso8601String(), 'end' => $start->addHour()->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']]])($request);
+            },
+            ScriptedLlm::text('No logré registrar la visita. Te voy a derivar con un asesor.'),
+        ]);
+
+        $this->visitorSays($f, 'Quiero visitar esa propiedad mañana a las 10. Mi correo es visitor@example.test');
+
+        $state = $this->state($f);
+        $this->assertSame('HUMAN_ACTIVE', $state->control_state);
+        $this->assertSame((int) $advisor->id, (int) $state->assigned_user_id);
+        $this->assertSame(2, (int) $state->control_epoch, 'the stale fallback never takes another epoch');
+        $this->assertCount(1, $llm->calls);
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame(0, DB::table('messages')->where('tenant_id', $f['tenant']->id)->where('sender_type', 'BOT')->count());
+        $this->assertSame(0, DB::table('outbound_jobs')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
     // ---- fixtures ------------------------------------------------------------------------
 
     /** @return array<string, mixed> */
