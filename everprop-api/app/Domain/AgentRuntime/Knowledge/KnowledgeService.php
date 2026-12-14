@@ -22,13 +22,13 @@ final class KnowledgeService
     /** Distinct query terms per search, newest message first: bounds the CPU a visitor can spend. */
     private const MAX_TERMS = 12;
 
-    /** @param array{title: string, body: string, audience?: string, valid_until?: ?string} $data */
+    /** @param array{title: string, body: string, audience?: string, valid_until?: ?string, project_id?: ?int, financing_general?: bool} $data  project_id: internal id, already checked against the tenant */
     public function create(int $tenantId, int $userId, array $data): string
     {
         $publicId = (string) Str::uuid();
         DB::table('knowledge_documents')->insert([
             'tenant_id' => $tenantId, 'public_id' => $publicId, 'title' => $data['title'], 'body' => $data['body'],
-            'audience' => $data['audience'] ?? 'PUBLIC', 'status' => 'DRAFT', 'created_by_user_id' => $userId,
+            'audience' => $data['audience'] ?? 'PUBLIC', 'status' => 'DRAFT', 'created_by_user_id' => $userId, 'project_id' => $data['project_id'] ?? null, 'financing_general' => $data['financing_general'] ?? false,
             'valid_until' => isset($data['valid_until']) ? CarbonImmutable::parse($data['valid_until'])->utc()->format('Y-m-d H:i:s.v') : null,
         ]);
 
@@ -88,7 +88,8 @@ final class KnowledgeService
      * that name counts double: a new topic is never displaced by the old one ("¿y el Pinar?" after "Arenales").
      *
      * @param  list<string>  $audiences
-     * @return list<array{source_id: string, title: string, excerpt: string, valid_until: ?string}>
+     * @return list<array{source_id: string, title: string, excerpt: string, valid_until: ?string, financing: bool, project_id: ?int}> financing: the
+     *                                                                                                                                 document is marked general financing or its project allows it (EVP-261)
      */
     public function search(int $tenantId, string $query, array $audiences = ['PUBLIC'], int $limit = 4, string $previous = ''): array
     {
@@ -125,8 +126,10 @@ final class KnowledgeService
             ->where('c.tenant_id', $tenantId)
             ->where('d.status', 'APPROVED')->whereNull('d.revoked_at')->whereIn('d.audience', $audiences)
             ->where(fn ($q) => $q->whereNull('d.valid_until')->orWhere('d.valid_until', '>', now()))
+            // EVP-261: a chunk may back financing terms when its document is marked general financing or its project allows it.
+            ->leftJoin('projects as pr', fn ($j) => $j->on('pr.id', '=', 'd.project_id')->on('pr.tenant_id', '=', 'd.tenant_id')->whereNull('pr.deleted_at'))
             ->orderBy('c.id')->limit($max)
-            ->get(['d.public_id', 'd.version', 'c.ordinal', 'c.heading', 'c.body', 'd.valid_until'])->all();
+            ->get(['d.public_id', 'd.version', 'c.ordinal', 'c.heading', 'c.body', 'd.valid_until', 'd.project_id', 'd.financing_general', 'pr.assistant_financing_allowed'])->all();
         // Existing approvals also need screening: chunk boundaries cannot reset an instruction's scope.
         $documents = [];
         // Read each body once, not once per chunk; recheck access and version after this second read.
@@ -177,6 +180,8 @@ final class KnowledgeService
             'title' => (string) $r->heading,
             'excerpt' => (string) $r->body,
             'valid_until' => $r->valid_until === null ? null : CarbonImmutable::parse($r->valid_until, 'UTC')->toDateString(),
+            'financing' => $r->project_id === null ? (bool) $r->financing_general : (bool) $r->assistant_financing_allowed,
+            'project_id' => $r->project_id === null ? null : (int) $r->project_id,
         ], array_slice($rows, 0, $limit));
     }
 

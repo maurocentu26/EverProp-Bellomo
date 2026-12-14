@@ -984,6 +984,72 @@ final class AgentTurnTest extends TestCase
         $this->assertSame([], $this->trace($g)['guard']);
     }
 
+    /**
+     * EVP-261: with a project's permission on, its approved terms (and the general ones) reach the visitor; another
+     * project's terms, a project without permission or another tenant's permission back nothing (EVP-200 holds).
+     */
+    public function test_financing_terms_reach_the_visitor_only_from_allowed_projects(): void
+    {
+        $knowledge = app(KnowledgeService::class);
+        $setup = function () use ($knowledge): array {
+            $f = $this->fixture();
+            $t = (int) $f['tenant']->id;
+            $author = (int) $this->user($f['tenant'], RoleCode::SALES_MANAGER)->id;
+            // The web chat only names projects with a visible landing: "Oculto" allows financing but is not published.
+            $project = function (string $name, bool $allowed, bool $visible = true) use ($t): int {
+                $id = (int) DB::table('projects')->insertGetId(['tenant_id' => $t, 'public_id' => (string) Str::uuid(),
+                    'name' => $name, 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'Jujuy', 'province' => 'Jujuy',
+                    'assistant_financing_allowed' => $allowed]);
+                DB::table('project_landing')->insert(['tenant_id' => $t, 'project_id' => $id, 'is_visible' => $visible, 'content' => '{}']);
+
+                return $id;
+            };
+            foreach (['Financiación Valle Sintético' => ['Valle Sintético: entrega del 30% y saldo en 36 cuotas fijas. Lote de 300 m2: valor USD 25.000.', $project('Valle Sintético', true)],
+                'Financiación Rocío Sintético' => ['Rocío Sintético: entrega del 40% y saldo en 48 cuotas fijas.', $project('Rocío Sintético', false)],
+                'Financiación Oculto Sintético' => ['Oculto Sintético: entrega del 20% y saldo en 60 cuotas fijas.', $project('Oculto Sintético', true, false)]] as $title => [$body, $projectId]) {
+                $id = $knowledge->create($t, $author, ['title' => $title, 'body' => $body, 'project_id' => $projectId]);
+                $knowledge->approve($t, $id, $author);
+            }
+
+            return $f;
+        };
+
+        // The allowed project's terms, cited, are sent as written.
+        $f = $setup();
+        $ok = 'Valle Sintético tiene entrega del 30% y saldo en 36 cuotas fijas [fuente: F1].';
+        $this->llm([ScriptedLlm::text($ok)]);
+        $this->visitorSays($f, '¿Qué financiación tiene Valle Sintético? entrega cuotas');
+        $this->assertSame('Valle Sintético tiene entrega del 30% y saldo en 36 cuotas fijas.', last($this->visible($f)));
+        $this->assertSame([], $this->trace($f)['guard']);
+
+        // A project without permission: its own approved terms back nothing.
+        $f = $setup();
+        $this->llm([ScriptedLlm::text('Rocío Sintético tiene saldo en 48 cuotas fijas [fuente: F1].')]);
+        $this->visitorSays($f, '¿Qué financiación tiene Rocío Sintético? cuotas');
+        $this->assertNotContains('Rocío Sintético tiene saldo en 48 cuotas fijas.', $this->visible($f));
+        $this->assertNotSame([], $this->trace($f)['guard']);
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+
+        // Review: a project without permission named next to an allowed project's terms; a lot's price that sits in a
+        // financing document; an allowed but unpublished project. None reaches the visitor.
+        foreach (['Valle Sintético tiene entrega del 30% [fuente: F1]. Rocío Sintético también se financia en cuotas.',
+            'Ese lote de Valle Sintético sale USD 25.000 [fuente: F1].',
+            'Oculto Sintético tiene entrega del 20% y saldo en 60 cuotas fijas.'] as $reply) {
+            $f = $setup();
+            $this->llm([ScriptedLlm::text($reply)]);
+            $this->visitorSays($f, '¿Qué financiación tienen Valle, Rocío y Oculto Sintético? entrega cuotas valor lote');
+            $this->assertNotSame([], $this->trace($f)['guard'], $reply);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state, $reply);
+        }
+
+        // Permission in another tenant turns nothing on here.
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::text('Hay saldo en 36 cuotas fijas.')]);
+        $this->visitorSays($f, '¿Tienen financiación en cuotas?');
+        $this->assertNotSame([], $this->trace($f)['guard']);
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+    }
+
     public function test_sources_back_terms_only_for_their_own_tenant_and_turn(): void
     {
         $knowledge = app(KnowledgeService::class);

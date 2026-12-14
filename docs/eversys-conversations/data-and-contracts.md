@@ -151,3 +151,19 @@ Offboarding: suspender ingestión/envío, cancelar pendientes/leases, revocar co
 `POST /api/v1/admin/conversations/{uuid}/reopen` recibe `{expected_epoch: entero positivo}`. Permisos existentes: gerente/admin del tenant o asesor asignado. Una clave durable por hilo y epoch cerrado hace idempotentes solicitudes concurrentes y reintentos atrasados. Devuelve `{data:{state,epoch,replayed}}`; el cliente refresca el estado vigente después de un replay. Un recontacto reabre el mismo hilo en `WAITING_HUMAN`; la reapertura manual devuelve control al asignado activo, o espera asesor si no existe uno disponible. Un envío IA incierto mantiene `TRANSITION_PENDING` hasta su resolución. No hay reactivación de IA por tiempo ni autocierre.
 
 Evento y auditoría `CONVERSATION_REOPENED` se escriben junto a la transición: payload `{schema_version,conversation_id,epoch,state,sequence,user_id,reason}` con reason `RECONTACT` o `MANUAL`. `sequence` delimita el nuevo episodio para `waiting_since`, conservando historial, notas, lead, asignación y no leídos existentes. Inbound suma exactamente un no leído por mensaje único y avisa al responsable mediante la notificación existente.
+
+### EVP-261: financiación por proyecto (2026-12-13)
+
+**Esquema.** El forward `2026-12-13.001` agrega `projects.assistant_financing_allowed TINYINT(1) NOT NULL DEFAULT 0` y `knowledge_documents.financing_general TINYINT(1) NOT NULL DEFAULT 0`. `knowledge_documents.project_id` ya existía (forward `2026-09-29.003`).
+
+**Endpoints.** Lectura: roles de lectura del conocimiento. Escritura: solo `TENANT_ADMIN` y `SALES_MANAGER`. El tenant siempre lo resuelve el servidor.
+
+- `GET /api/v1/admin/knowledge`: cada documento suma `project: {id, name} | null` y `financing_general: bool`.
+- `POST /api/v1/admin/knowledge`: acepta `project_id` (UUID público) y `financing_general` (se ignora si hay proyecto). Un proyecto de otro tenant, inexistente o borrado devuelve 422.
+- `PUT /api/v1/admin/knowledge/{uuid}/project` recibe `{project_id: UUID | null, financing_general?: bool}`. Si el alcance cambia y el documento estaba publicado, vuelve a `DRAFT`. Devuelve 404 si el documento no es del tenant y 422 si el proyecto no es del tenant o está borrado.
+- `GET /api/v1/admin/knowledge/projects` (solo roles de escritura: la lista no respeta el alcance de inventario de un asesor) devuelve `[{id, name, financing_allowed}]`, solo con proyectos vivos del tenant.
+- `PUT /api/v1/admin/knowledge/projects/{uuid}/financing` recibe `{allowed: boolean}`. Devuelve 404 si el proyecto no es del tenant o está borrado.
+
+**Búsqueda.** `KnowledgeService::search()` suma `financing: bool` a cada fragmento. Vale `true` si el documento está marcado `financing_general` o su proyecto vivo tiene el permiso. También suma `project_id` (id interno), para que el coordinador use solo fuentes de proyectos autorizados y, en el chat web, visibles.
+
+**Respaldo en la salida.** `OutputGuard::check(..., financingAllowed, financingKnowledge)`: con el permiso encendido, solo `financingKnowledge` respalda montos y términos comerciales. El precio y la disponibilidad de una unidad siguen bloqueados (EVP-200).

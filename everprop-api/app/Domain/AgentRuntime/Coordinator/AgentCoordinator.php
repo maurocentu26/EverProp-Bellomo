@@ -234,13 +234,26 @@ final class AgentCoordinator
         $trace['sources'] = array_column($sources, 'source_id');
         // Evidence is what the model saw of each approved source: its heading and its excerpt (EVP-113).
         $trace['knowledge'] = array_map(fn (array $s): string => $s['title'].': '.$s['excerpt'], $sources);
+        // EVP-261: financing terms back a reply only from sources of projects that allow it (or general ones), and only
+        // when this tenant has such a project. A copilot draft keeps EVP-200: the advisor gives the terms.
+        // The web chat only shows projects with a visible landing (PublicInventory): a hidden one is never named.
+        $projects = $copilot ? collect() : DB::table('projects as pr')->where('pr.tenant_id', $context->tenantId)->whereNull('pr.deleted_at')
+            ->when($channelType === 'WEB_CHAT', fn ($q) => $q->whereExists(fn ($l) => $l->selectRaw('1')->from('project_landing')
+                ->whereColumn('project_landing.tenant_id', 'pr.tenant_id')->whereColumn('project_landing.project_id', 'pr.id')->where('project_landing.is_visible', true)))
+            ->orderBy('pr.name')->limit(200)->get(['pr.id', 'pr.name', 'pr.assistant_financing_allowed']);
+        $open = array_slice(array_values(array_filter($projects->all(), fn ($p): bool => (bool) $p->assistant_financing_allowed)), 0, 20);
+        $financingProjects = array_map(fn ($p): string => (string) $p->name, $open);
+        $openIds = array_map(fn ($p): int => (int) $p->id, $open);
+        $trace['closed_projects'] = array_values(array_map(fn ($p): string => (string) $p->name, array_filter($projects->all(), fn ($p): bool => ! $p->assistant_financing_allowed)));
+        $trace['financing'] = $financingProjects === [] ? [] : array_values(array_map(fn (array $s): string => $s['title'].': '.$s['excerpt'],
+            array_filter($sources, fn (array $s): bool => $s['financing'] && ($s['project_id'] === null || in_array($s['project_id'], $openIds, true)))));
         $trace['facts'] = [];
 
         $tenantName = (string) DB::table('tenants')->where('id', $context->tenantId)->value('name');
         // A draft is for an advisor who is already here: business hours only shape the assistant's own turn.
         $timezone = rescue(fn () => app(BusinessHours::class)->settings($context->tenantId)['timezone'], 'America/Argentina/Buenos_Aires');
         $system = $this->prompts->system($tenantName, $channelType, CarbonImmutable::now($timezone)->toDateString(), $sources, $copilot,
-            $copilot ? null : $this->hours($context->tenantId));
+            $copilot ? null : $this->hours($context->tenantId), $financingProjects);
         $definitions = $this->tools->definitions();
         if ($copilot) {
             $definitions = array_values(array_filter($definitions, fn (array $d): bool => in_array($d['name'], self::COPILOT_TOOLS, true)));
@@ -515,11 +528,14 @@ final class AgentCoordinator
         // Match the resolver's lowercase lookup exactly: an uppercase duplicate must not authorize another tenant.
         $hosts = array_values(array_filter($hosts, fn ($host): bool => is_string($host) && $host === strtolower($host)));
         $check = function (string $part, array $requested = [], ?string $factsText = null) use ($context, $trace, $draft, $visitor, $locations, $allowed, $hosts, &$facts): array {
-            // EVP-200: no tool price is ever evidence; financingAllowed stays off until the per-project panel flag exists.
+            // EVP-200: no tool price is ever evidence. EVP-261: financing is on only with sources of allowed projects.
+            $financing = $draft ? [] : ($trace['financing'] ?? []);
+
             return $this->guard->check($part, [], $trace['knowledge'] ?? [],
                 $trace['visit_requested'] ?? false, $draft, outOfHours: ! $draft && $this->back($context->tenantId) !== null,
                 visitorMessages: $visitor, requested: $requested, facts: $facts, inventoryChecked: $trace['inventory_checked'] ?? false,
-                locations: $locations, notFound: $trace['not_found'] ?? [], serverTexts: $allowed, factsText: $factsText, allowedHosts: $hosts);
+                locations: $locations, notFound: $trace['not_found'] ?? [], serverTexts: $allowed, factsText: $factsText, allowedHosts: $hosts,
+                financingAllowed: $financing !== [], financingKnowledge: $financing, closedProjects: $trace['closed_projects'] ?? []);
         };
 
         if (! $draft && $text === app(ContactConfirmation::class)->summary($context)) {
@@ -690,7 +706,7 @@ final class AgentCoordinator
      */
     private function finish(ToolContext $context, string $decision, string $status, ?string $errorCode, array $trace, array $usage): void
     {
-        unset($trace['knowledge'], $trace['facts']); // content stays out of the run trace (ids and codes only)
+        unset($trace['knowledge'], $trace['facts'], $trace['financing'], $trace['closed_projects']); // content stays out of the run trace (ids and codes only)
         // Only a run still STARTED: the reconciler may already have failed and handed it off.
         DB::table('chatbot_runs')->where('tenant_id', $context->tenantId)->where('id', $context->runId)->where('status', 'STARTED')->update([
             'decision' => $decision, 'status' => $status, 'error_code' => $errorCode,

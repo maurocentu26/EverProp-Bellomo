@@ -161,6 +161,9 @@ Route::middleware(['tenant', 'auth:sanctum', TouchLastActive::class])->group(fun
         Route::post('/knowledge', [AdminKnowledgeController::class, 'store'])->middleware('throttle:30,1');
         Route::post('/knowledge/{document}/approve', [AdminKnowledgeController::class, 'approve'])->whereUuid('document')->middleware('throttle:30,1');
         Route::post('/knowledge/{document}/revoke', [AdminKnowledgeController::class, 'revoke'])->whereUuid('document');
+        Route::put('/knowledge/{document}/project', [AdminKnowledgeController::class, 'assignProject'])->whereUuid('document')->middleware('throttle:30,1');
+        Route::get('/knowledge/projects', [AdminKnowledgeController::class, 'projects']);
+        Route::put('/knowledge/projects/{project}/financing', [AdminKnowledgeController::class, 'financing'])->whereUuid('project')->middleware('throttle:30,1');
 
         Route::get('/visit-requests', [AdminVisitRequestController::class, 'index']);
         Route::post('/visit-requests/{visitRequest}/confirm', [AdminVisitRequestController::class, 'confirm'])->whereUuid('visitRequest');

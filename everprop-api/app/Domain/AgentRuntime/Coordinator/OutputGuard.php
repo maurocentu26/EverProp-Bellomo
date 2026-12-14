@@ -130,11 +130,15 @@ final class OutputGuard
      * @param  string|null  $factsText  the part of $text the fact checks read (the contact summary without the
      *                                  visitor's own name, phone and email)
      * @param  list<string>  $allowedHosts  exact tenant domains from server configuration, never RAG or visitor input
-     * @param  bool  $financingAllowed  the project authorizes quotes and installments from approved knowledge (EVP-200;
-     *                                  no caller sets it until the per-project panel flag exists)
+     * @param  bool  $financingAllowed  quotes and installments may be informed from approved knowledge (EVP-200, EVP-261)
+     * @param  list<string>|null  $financingKnowledge  EVP-261: the only knowledge that backs amounts and terms when
+     *                                                 $financingAllowed (general documents and those of projects that
+     *                                                 allow it); null = all of $knowledge. Only its financing
+     *                                                 sentences count, never one about a price (EVP-200)
+     * @param  list<string>  $closedProjects  EVP-261: names of the tenant's projects WITHOUT the permission
      * @return list<string> violation codes (empty = ok)
      */
-    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false): array
+    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = []): array
     {
         $text = $this->canonical($text, strict: true);
         $evidence = fn (string $item): string => mb_substr($this->canonical($item), 0, self::EVIDENCE_CHARS);
@@ -144,7 +148,14 @@ final class OutputGuard
         // them ($financingAllowed, off until the panel flag exists). Tool prices never back an amount; approved
         // knowledge backs amounts and terms only when authorized. The visitor's own request ($requested, the
         // server-built contact summary) may still be repeated back to them.
-        $commercial = $financingAllowed ? [...$knowledge, ...$requested] : $requested;
+        // EVP-261 review: a financing document may also hold a lot's price ("valor USD 25.000"). Only its financing
+        // sentences back amounts and terms, and never one that names a price.
+        $financingSentence = fn (string $s): bool => $this->ok(preg_match('/cuot|financ|anticipo|entrega|descuento|contado|reserva|se[ñn]a|\bCAC\b|ajust|tasa|inter[eé]s|plazo/iu', $s)) === 1
+            && $this->ok(preg_match('/\b(?:precios?|valor(?:es)?|vale|valen|sale|salen|cuesta|cuestan|lista|desde)\b/iu', $s)) !== 1;
+        $financingKnowledge = $financingKnowledge === null ? $knowledge
+            : array_map(fn (string $item): string => implode(' ', array_filter(
+                preg_split('/(?<=[.;:\n])\s*+/u', $evidence(KnowledgeSafety::evidence($item))) ?: [], $financingSentence)), $financingKnowledge);
+        $commercial = $financingAllowed ? [...$financingKnowledge, ...$requested] : $requested;
         $allowed = [];
         foreach ($commercial as $excerpt) {
             foreach ($this->money($excerpt) as $pair) {
@@ -184,6 +195,19 @@ final class OutputGuard
         // an advisor does not; the server-built contact summary ($requested) repeats the visitor's own request.
         if (! $financingAllowed && $requested === [] && ! in_array('UNSUPPORTED_TERM', $violations, true) && $this->financingClaim($text)) {
             $violations[] = 'UNSUPPORTED_TERM';
+        }
+        // EVP-261 review: financing is on per project, so a sentence that names a project without the permission still
+        // may not tell its terms ("Rocío también se financia en cuotas"), even when another project's source backs them.
+        if ($financingAllowed && $requested === [] && ! in_array('UNSUPPORTED_TERM', $violations, true)) {
+            $closed = array_values(array_filter(array_map(fn (string $n): string => trim($this->fold($n)), $closedProjects), fn (string $n): bool => mb_strlen($n) >= 3));
+            foreach ($closed === [] ? [] : (preg_split('/(?<=[.!?\n])\s*+/u', $text) ?: []) as $sentence) {
+                $folded = $this->fold($sentence);
+                if (array_filter($closed, fn (string $n): bool => $this->hasWord($folded, $n)) !== []
+                    && ($this->financingClaim($sentence) || $this->money($sentence) !== [] || $this->terms($sentence) !== [])) {
+                    $violations[] = 'UNSUPPORTED_TERM';
+                    break;
+                }
+            }
         }
         if ($this->unverifiedLinks($this->withoutVisitorEmails($text, $visitorMessages), $allowedHosts)) {
             $violations[] = 'UNVERIFIED_LINK';
