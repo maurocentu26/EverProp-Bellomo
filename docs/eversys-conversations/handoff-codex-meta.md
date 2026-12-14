@@ -1,6 +1,6 @@
 # Informe para Codex: estado Meta / Tech Provider (2026-10-14, EVP-19)
 
-Reemplaza la parte de estado de `handoff-codex-pendientes.md` (2026-10-07). Rama de trabajo: `develop` (staging). **El módulo de IA y conversaciones nunca va a `main`.** Sin secretos en este archivo.
+Reemplaza la parte de estado de `handoff-codex-pendientes.md` (2026-10-07). Rama de trabajo: `develop` (staging). Desde EVP-191 (2026-12-14) el módulo de IA y conversaciones también va a `main`, apagado por variables. Sin secretos en este archivo.
 
 Reparto: **Codex** = navegador de Meta, páginas legales, videos. **Claude** = repo, staging técnico, documentación. Todo cambio al repo va con ticket `EVP-XX` En curso (`TICKETS.md`).
 
