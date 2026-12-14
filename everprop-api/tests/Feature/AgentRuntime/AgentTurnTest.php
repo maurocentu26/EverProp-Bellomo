@@ -3,6 +3,7 @@
 namespace Tests\Feature\AgentRuntime;
 
 use App\Domain\AgentRuntime\Coordinator\AgentCoordinator;
+use App\Domain\AgentRuntime\Coordinator\PromptBuilder;
 use App\Domain\AgentRuntime\Jobs\RunAgentJob;
 use App\Domain\AgentRuntime\Knowledge\KnowledgeService;
 use App\Domain\AgentRuntime\Llm\LlmClient;
@@ -209,6 +210,78 @@ final class AgentTurnTest extends TestCase
         $this->assertSame([], $llm->calls[1]['tools']);
         $this->assertFalse($llm->calls[1]['allow_tools']);
         $this->assertSame('INVALID_TERMINAL_TOOL', DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->value('error_code'));
+    }
+
+    public function test_a_number_sent_for_a_text_field_is_read_as_text(): void
+    {
+        // EVP-259: "me interesa el lote 7 de …" — the model sent unit_code as a number and the lookup was refused.
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', ['unit_code' => 7]), ScriptedLlm::text('Contame un poco más qué estás buscando.')]);
+
+        $this->visitorSays($f, 'me interesa el lote 7');
+
+        $tool = $this->trace($f)['tools'][0];
+        $this->assertTrue($tool['ok']);
+        $this->assertArrayNotHasKey('reason', $tool);
+    }
+
+    public function test_a_lookup_asked_again_in_the_last_call_gets_a_retry_question_not_a_handoff(): void
+    {
+        // EVP-259: a refused lookup, then the model asks for it again in the last call (only derivar_a_asesor offered).
+        $f = $this->fixture();
+        $llm = $this->llm([ScriptedLlm::tool('buscar_propiedades', ['unit_code' => ['7']]), ScriptedLlm::tool('buscar_propiedades', ['unit_code' => '7'])]);
+
+        $this->visitorSays($f, 'me interesa el lote 7 de La Arbolada');
+
+        $this->assertCount(2, $llm->calls);
+        $this->assertSame(['derivar_a_asesor'], $llm->calls[1]['tools']);
+        $this->assertNotSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertSame(app(PromptBuilder::class)->retryNotice(), last($this->visible($f)));
+        $run = DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->first();
+        $this->assertSame(['SUCCEEDED', 'REPLY'], [$run->status, $run->decision]);
+        $tools = json_decode($run->trace_json, true)['tools'];
+        $this->assertSame(['VALIDATION_ERROR', 'NOT_EXECUTED'], array_column($tools, 'code'));
+        $this->assertSame('$.unit_code: se esperaba texto', $tools[0]['reason'], 'the field, never the value');
+        $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_a_lookup_asked_again_twice_in_a_row_goes_to_a_person(): void
+    {
+        // EVP-259 review: the retry question is a one-off, never a loop that keeps the visitor away from a human.
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', ['unit_code' => ['7']]), ScriptedLlm::tool('buscar_propiedades', ['unit_code' => '7']),
+            ScriptedLlm::tool('buscar_propiedades', ['unit_code' => ['7']]), ScriptedLlm::tool('buscar_propiedades', ['unit_code' => '7'])]);
+
+        $this->visitorSays($f, 'me interesa el lote 7 de La Arbolada');
+        $this->visitorSays($f, 'el lote 7 de La Arbolada');
+
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertSame('INVALID_TERMINAL_TOOL', DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->orderByDesc('id')->value('error_code'));
+    }
+
+    public function test_a_lookup_in_the_last_call_after_the_tool_budget_still_fails_closed(): void
+    {
+        // EVP-259 review: without the terminal tool offered (budget spent, a mutation or a handoff ran) nothing changes.
+        config(['agent.max_tool_calls' => 1]);
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', ['unit_code' => 'L-101']), ScriptedLlm::tool('buscar_propiedades', ['unit_code' => 'L-102'])]);
+
+        $this->visitorSays($f, 'Consulto por L-101');
+
+        $this->assertSame('INVALID_TERMINAL_TOOL', DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->value('error_code'));
+    }
+
+    public function test_a_field_the_model_made_up_is_not_kept_in_the_trace(): void
+    {
+        // EVP-259 review: the field name is the model's text and could carry what the visitor wrote.
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', ['Persona Sintetica 3885550000' => 1]), ScriptedLlm::text('Contame qué estás buscando.')]);
+
+        $this->visitorSays($f, 'busco algo');
+
+        $trace = json_encode($this->trace($f), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('"reason":"campo no permitido"', $trace);
+        $this->assertStringNotContainsString('3885550000', $trace);
     }
 
     public function test_terminal_handoff_does_not_override_an_advisor_takeover(): void
