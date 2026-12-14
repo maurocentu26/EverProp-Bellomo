@@ -49,6 +49,15 @@ final class ToolGateway
         if ($tool === null) {
             return $this->error('VALIDATION_ERROR', 'Herramienta inexistente.', $context);
         }
+        // EVP-259: a model may send a whole number where the schema wants text ("unit_code": 7). Only top-level text
+        // fields and integers are read as their digits; a float ("12.10", "1e20") or any other mismatch is still refused.
+        if (is_array($arguments)) {
+            foreach ($arguments as $key => $value) {
+                if (is_int($value) && (($tool->schema()['properties'][$key]['type'] ?? null) === 'string')) {
+                    $arguments[$key] = (string) $value;
+                }
+            }
+        }
         if (($violation = $this->validator->validate($tool->schema(), $arguments)) !== null) {
             return $this->error('VALIDATION_ERROR', $violation, $context);
         }

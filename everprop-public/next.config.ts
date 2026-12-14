@@ -38,6 +38,13 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/integrations/messenger/callback",
+        headers: [
+          { key: "Referrer-Policy", value: "origin" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
+      {
         source: "/((?!widget/).*)",
         headers: [
           { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },

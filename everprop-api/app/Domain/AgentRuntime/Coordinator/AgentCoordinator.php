@@ -110,6 +110,9 @@ final class AgentCoordinator
                 $text = $this->converse($context, (string) $conversation->channel_type, $trace, $usage);
             }
             [$text, $violations] = $this->screen($text, $context, $trace);
+            if ($confirmed === null && $violations === []) {
+                $text = $this->qualified($context, $text, $trace);
+            }
             if ($text === '' || $violations !== []) {
                 $trace['guard'] = $violations === [] ? ['EMPTY_REPLY'] : $violations;
                 $context->handoff ??= ['reason' => 'NO_EVIDENCE', 'summary' => 'Respuesta descartada por control de salida.'];
@@ -263,7 +266,7 @@ final class AgentCoordinator
                 default => ['ok' => false, 'error' => ['code' => 'VALIDATION_ERROR', 'message' => 'Límite de herramientas por turno.', 'retryable' => false]],
             };
             $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
-                'replayed' => $envelope['meta']['replayed'] ?? false];
+                'replayed' => $envelope['meta']['replayed'] ?? false] + $this->validationReason($envelope);
             if (! $copilot && ($summary = app(ContactConfirmation::class)->summary($context)) !== null) {
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
@@ -294,6 +297,17 @@ final class AgentCoordinator
             ? array_values(array_filter($definitions, fn (array $d): bool => $d['name'] === 'derivar_a_asesor')) : [];
         $final = $this->call($context, $system, $messages, $terminalTools, $maxOut, $terminalTools !== [], $trace, $usage);
         $terminalUses = $final->toolUses();
+        // EVP-259: after a lookup (only lookups ran, so nothing was saved and nobody was called) the model may ask for the
+        // lookup again, but this is the last call. Nothing runs: the visitor is asked to repeat it and the next turn
+        // looks it up afresh. Twice in a row is no longer a slip, so a person takes it (fails closed below).
+        if ($terminalTools !== [] && $terminalUses !== [] && array_diff(array_column($terminalUses, 'name'), self::COPILOT_TOOLS) === []
+            && ! $this->lastTurnNotExecuted($context)) {
+            foreach ($terminalUses as $use) {
+                $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => false, 'code' => 'NOT_EXECUTED', 'replayed' => false];
+            }
+
+            return $this->prompts->retryNotice();
+        }
         if ($terminalUses !== []) {
             if ($terminalTools === [] || count($terminalUses) !== 1 || $terminalUses[0]['name'] !== 'derivar_a_asesor') {
                 throw new LlmFailure('INVALID_TERMINAL_TOOL', retryable: false, billable: false);
@@ -565,6 +579,55 @@ final class AgentCoordinator
         }
 
         return [$text, array_values(array_unique($unknown ? [...$violations, 'UNKNOWN_SOURCE'] : $violations))];
+    }
+
+    /**
+     * EVP-258: the assistant's own reply asks the payment question at most once, alone and only after concrete interest
+     * (OutputGuard::withoutExtraPaymentQuestion). Runs after screen() passed the whole reply, so a cut sentence never hides a
+     * violation; it only removes text. Copilot drafts never come through run().
+     *
+     * @param  array<string, mixed>  $trace
+     */
+    private function qualified(ToolContext $context, string $text, array &$trace): string
+    {
+        if ($text === '') {
+            return $text;
+        }
+        $earlier = array_column(array_filter($this->history($context), static fn (array $turn): bool => $turn['role'] === 'assistant'), 'content');
+        $kept = $this->guard->withoutExtraPaymentQuestion($text, $earlier, $this->visitorMessages($context));
+        if ($kept !== $text) {
+            $trace['adjusted'][] = 'PAYMENT_QUESTION';
+        }
+
+        return $kept;
+    }
+
+    /** EVP-259: the previous assistant turn of this conversation already asked the visitor to repeat a lookup. */
+    private function lastTurnNotExecuted(ToolContext $context): bool
+    {
+        $trace = DB::table('chatbot_runs')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('id', '<', $context->runId)->orderByDesc('id')->value('trace_json');
+
+        return in_array('NOT_EXECUTED', array_column((array) (json_decode((string) $trace, true)['tools'] ?? []), 'code'), true);
+    }
+
+    /**
+     * EVP-259: why a tool call was refused, for the trace. Server text only: the validator names a field, never its
+     * value, and ToolError messages are fixed. A field the schema does not have is named by the model (it could be
+     * anything the visitor wrote), so it is never kept.
+     *
+     * @param  array<string, mixed>  $envelope
+     * @return array{reason?: string}
+     */
+    private function validationReason(array $envelope): array
+    {
+        if (($envelope['error']['code'] ?? null) !== 'VALIDATION_ERROR') {
+            return [];
+        }
+        $message = (string) ($envelope['error']['message'] ?? '');
+
+        return ['reason' => str_ends_with($message, ': campo no permitido') ? 'campo no permitido'
+            : mb_substr((string) preg_replace('/[^\p{L}\p{N}\s$._:,()¿?-]/u', '', $message), 0, 160)];
     }
 
     /** Not truncated here: screen() cuts after removing citation marks, so a mark is never cut open. */

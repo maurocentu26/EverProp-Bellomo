@@ -230,6 +230,107 @@ final class OutputGuard
         return array_values(array_unique($violations));
     }
 
+    /** EVP-258: asking how the visitor would pay ("¿cómo pensás pagarlo?", "¿contado o financiado?", a budget). */
+    private const PAYMENT_ASK = '(?:c[oó]mo\s++(?:lo\s++)?+(?:pagar[ií]as|abonar[ií]as|(?:pens[aá]s|pensar[ií]as|ten[eé]s\s++pensado|quer[eé]s)\s++(?:\p{L}++\s++){0,2}?(?:pag\p{L}*+|abon\p{L}*+))|forma\s++de\s++pago|(?:de\s++)?+contado\s++o\s++(?:en\s++cuotas|financiad\p{L}*+|con\s++financiaci[oó]n)|financiad\p{L}*+\s++o\s++(?:de\s++)?+contado|presupuesto)';
+
+    /**
+     * EVP-258: the visitor showed concrete interest: a visit, price or terms, being called, or wanting to reserve, buy
+     * or move forward. "¿Cómo es el proceso para reservar?" asks how, not to do it, so those need a verb of intent.
+     */
+    private const INTEREST = '/\b(?:visit\p{L}*+|ir\s++a\s++ver(?:lo|la)?+|conocer(?:lo|la)?+\s++(?:en\s++persona|personalmente)|precio|cu[aá]nto\s++(?:sale|cuesta|vale|est[aá])|valor|cuotas?+|financ\p{L}*+|ll[aá]m(?:en(?:me)?+|ame|arme)|contact(?:en(?:me)?+|ame|arme)|(?:quiero|queremos|quisiera|me\s++gustar[ií]a|vamos\s++a|puedo|podemos)\s++(?:\p{L}++\s++)?+(?:reserv|se[ñn]|compr|avanz)\p{L}*+|avanzar)\b/iu';
+
+    /**
+     * EVP-258: the assistant asks at most one qualification question per message, the payment one last, once per
+     * conversation and only after concrete interest. The model does not keep to it from the prompt alone, so the payment
+     * question is cut out of the reply (never a handoff) when it was already asked, when the reply asks something else,
+     * or while the visitor is only exploring. "¿qué querés hacer y cómo pensás pagarlo?" keeps its first question.
+     * ponytail: a word list for "interest" and for the payment question; a phrasing outside them passes as before.
+     *
+     * @param  list<string>  $assistantHistory  earlier outbound messages of this conversation (assistant and advisors)
+     * @param  list<string>  $visitorMessages
+     */
+    public function withoutExtraPaymentQuestion(string $text, array $assistantHistory, array $visitorMessages): string
+    {
+        // Sentences with their separators, so a trim keeps the reply's line breaks.
+        $parts = preg_split('/(?<=[.!?])(\s++)/u', trim($text), -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return $text;
+        }
+        $paymentAt = [];
+        $others = 0;
+        for ($i = 0; $i < count($parts); $i += 2) {
+            if ($this->asksPayment($parts[$i])) {
+                $paymentAt[] = $i;
+            } elseif ($this->isQuestion($parts[$i])) {
+                $others++;
+            }
+        }
+        if ($paymentAt === []) {
+            return $text;
+        }
+        $askedBefore = false;
+        foreach ($assistantHistory as $message) {
+            foreach (preg_split('/(?<=[.!?])\s++/u', $message) ?: [] as $sentence) {
+                $askedBefore = $askedBefore || $this->asksPayment($sentence);
+            }
+        }
+        $interest = array_filter($visitorMessages, fn (string $m): bool => preg_match(self::INTEREST, $m) === 1) !== [];
+        $cuts = [];
+        foreach ($paymentAt as $i) {
+            $cuts[$i] = $this->withoutPaymentClause($parts[$i]);
+            $others += $cuts[$i] !== '' && $this->isQuestion($cuts[$i]) ? 1 : 0;
+        }
+        if (! $askedBefore && $interest && $others === 0) {
+            return $text;
+        }
+        foreach ($cuts as $i => $cut) {
+            $parts[$i] = $cut;
+        }
+        $kept = '';
+        for ($i = 0; $i < count($parts); $i += 2) {
+            if (trim($parts[$i]) !== '') {
+                $kept .= ($kept === '' ? '' : ($parts[$i - 1] ?? ' ')).$parts[$i];
+            }
+        }
+        $kept = trim($kept);
+
+        return $kept === '' ? '¿Te puedo ayudar con algo más?' : $kept;
+    }
+
+    /** A question (or "contame…") asking how the visitor would pay; an offer ("¿querés que te arme un presupuesto?") is not. */
+    private function asksPayment(string $sentence): bool
+    {
+        return $this->isQuestion($sentence) && preg_match('/'.self::PAYMENT_ASK.'/iu', $sentence) === 1
+            && preg_match('/\b(?:quer[eé]s|te\s++parece|prefer[ií]s)\s++que\b/iu', $sentence) !== 1;
+    }
+
+    private function isQuestion(string $sentence): bool
+    {
+        return str_contains($sentence, '?')
+            || preg_match('/^(?:\p{L}++,?\s++)?+(?:contame|cont[aá]nos|decime|me\s++cont[aá]s|me\s++dec[ií]s)\b/iu', $sentence) === 1;
+    }
+
+    /**
+     * The sentence without its payment question: "¿qué querés hacer con el lote y cómo pensás pagarlo?" keeps its first
+     * question, "No pagues en links externos, ¿cómo pensás pagarlo?" keeps the warning; otherwise nothing is left.
+     */
+    private function withoutPaymentClause(string $sentence): string
+    {
+        $joined = '/(?:\s*+,)?+\s++(?:y|o|e|u)\s++(?:\p{L}++\s++){0,3}?'.self::PAYMENT_ASK.'[^?]*+(?=\?)/iu';
+        $cut = preg_replace($joined, '', $sentence);
+        if (is_string($cut) && $cut !== $sentence && ! $this->asksPayment($cut) && preg_match('/\p{L}{3}/u', $cut) === 1) {
+            return $cut;
+        }
+        $open = mb_strrpos($sentence, '¿');
+        $before = $open === false ? '' : rtrim(mb_substr($sentence, 0, $open), " \t,;:");
+        // A statement before the question stays ("No pagues en links externos"); a lone "Además," does not.
+        if (count(preg_split('/\s++/u', trim($before)) ?: []) >= 3 && preg_match('/'.self::PAYMENT_ASK.'/iu', $before) !== 1) {
+            return preg_match('/[.!?]$/u', $before) === 1 ? $before : $before.'.';
+        }
+
+        return '';
+    }
+
     /**
      * EVP-256: unit codes are technical data the assistant never names, wherever the model saw them (this turn's tools,
      * the history, a description). $codes are the tenant's codes: this turn's facts plus the inventory rows matching

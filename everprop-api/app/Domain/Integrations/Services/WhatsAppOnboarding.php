@@ -167,8 +167,10 @@ final class WhatsAppOnboarding
      */
     public function disconnect(int $tenantId, User $actor, string $integrationPublicId): void
     {
-        $integration = DB::table('integration_connections')->where('tenant_id', $tenantId)->where('public_id', $integrationPublicId)
-            ->where('provider', 'META')->first(['settings_json']);
+        // EVP-245: only WhatsApp integrations; Instagram and Messenger ones have their own disconnection.
+        $integration = DB::table('integration_connections as ic')->where('ic.tenant_id', $tenantId)->where('ic.public_id', $integrationPublicId)
+            ->where('ic.provider', 'META')->whereExists(fn ($q) => $q->from('channel_accounts as ca')->whereColumn('ca.tenant_id', 'ic.tenant_id')
+            ->whereColumn('ca.integration_id', 'ic.id')->where('ca.channel_type', 'WHATSAPP'))->first(['ic.settings_json']);
         if ($integration === null) {
             throw new OnboardingFailed('NOT_FOUND', 'No encontramos esa conexión de WhatsApp.', 404);
         }
@@ -258,6 +260,8 @@ final class WhatsAppOnboarding
         return DB::table('integration_connections as ic')
             ->leftJoin('channel_accounts as ca', fn ($j) => $j->on('ca.integration_id', '=', 'ic.id')->on('ca.tenant_id', '=', 'ic.tenant_id'))
             ->where('ic.tenant_id', $tenantId)->where('ic.provider', 'META')->whereIn('ic.status', ['ACTIVE', 'DEGRADED', 'PENDING'])
+            // EVP-245: Instagram and Messenger integrations are META too; they have their own cards.
+            ->where(fn ($q) => $q->whereNull('ca.id')->orWhere('ca.channel_type', 'WHATSAPP'))
             ->orderBy('ic.id')->get(['ic.public_id', 'ic.status', 'ca.metadata_json'])
             ->map(fn ($row) => [
                 'id' => (string) $row->public_id,

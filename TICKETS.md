@@ -51,7 +51,7 @@ El ticket anterior es el del último informe en `docs/tickets/`.
 - **Nunca push a `main` ni a `develop`.** Tampoco formas equivalentes: `git push origin <rama>:develop`, `--force` sobre esas ramas, merge desde la interfaz o la API de GitHub.
 - Push solo a la rama del ticket, y solo con autorización expresa del usuario (`CLAUDE.md`, invariante 11).
 - Lo integra a `develop` una persona, por PR, después de revisar el código y el informe del ticket.
-- `main` es lo que ve el cliente: entra solo por PR revisado desde `release/*` o `hotfix/*`; se rechaza `develop` directo. El módulo de IA y conversaciones no va nunca a `main`: el check `Ticket branch / name` revisa el árbol completo del PR y las referencias en código compartido, no solo el diff. Una rama de release derivada de `develop` debe excluir esos módulos y referencias antes de presentarse.
+- `main` es lo que ve el cliente: entra solo por PR revisado desde `release/*` o `hotfix/*`; se rechaza `develop` directo. Desde EVP-191 (2026-12-14) el módulo de IA y conversaciones puede ir a `main`: el check `Ticket branch / name` valida solo el nombre de la rama. Llega apagado por variables de entorno y se enciende según `docs/eversys-conversations/go-live.md`.
 - El administrador debe exigir ese check y revisión humana en la protección de `main` y proteger los cambios al workflow/política mediante revisores obligatorios o un required workflow de un ruleset administrado. Un archivo de CI por sí solo no impide push directo, bypass administrativo ni que un PR modifique su propio check.
 
 ## 4. Informe por ticket
