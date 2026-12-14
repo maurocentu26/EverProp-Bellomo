@@ -12,7 +12,14 @@ export type KnowledgeDocument = {
   valid_until: string | null;
   approved_at: string | null;
   updated_at: string;
+  /** EVP-261: null = general document (applies to every project). */
+  project?: { id: string; name: string } | null;
+  /** EVP-261: a document without a project that holds general financing terms (for every allowed project). */
+  financing_general?: boolean;
 };
+
+/** EVP-261: whether the assistant may inform a project's financing terms from its approved documents. */
+export type KnowledgeProject = { id: string; name: string; financing_allowed: boolean };
 
 export type VisitRequestStatus = "REQUESTED" | "CONFIRMED" | "DECLINED" | "CANCELLED";
 
@@ -57,7 +64,7 @@ export function slotToLocalInput(startUtc: string): string {
 
 export const listKnowledge = () => apiFetch<{ data: KnowledgeDocument[] }>("/api/v1/admin/knowledge");
 
-export const createKnowledge = (input: { title: string; body: string; audience: "PUBLIC" | "INTERNAL"; valid_until?: string }) =>
+export const createKnowledge = (input: { title: string; body: string; audience: "PUBLIC" | "INTERNAL"; valid_until?: string; project_id?: string | null; financing_general?: boolean }) =>
   apiFetch<{ data: { id: string; status: KnowledgeStatus } }>("/api/v1/admin/knowledge", { method: "POST", body: JSON.stringify(input) });
 
 export const approveKnowledge = (id: string) =>
@@ -65,6 +72,14 @@ export const approveKnowledge = (id: string) =>
 
 export const revokeKnowledge = (id: string) =>
   apiFetch(`/api/v1/admin/knowledge/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+
+export const assignKnowledgeProject = (id: string, scope: { project_id: string | null; financing_general: boolean }) =>
+  apiFetch(`/api/v1/admin/knowledge/${encodeURIComponent(id)}/project`, { method: "PUT", body: JSON.stringify(scope) });
+
+export const listKnowledgeProjects = () => apiFetch<{ data: KnowledgeProject[] }>("/api/v1/admin/knowledge/projects");
+
+export const setProjectFinancing = (id: string, allowed: boolean) =>
+  apiFetch(`/api/v1/admin/knowledge/projects/${encodeURIComponent(id)}/financing`, { method: "PUT", body: JSON.stringify({ allowed }) });
 
 export type AssistantWidgetConfig = {
   widget_id: string | null;

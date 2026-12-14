@@ -140,6 +140,8 @@ final class ProductionCheck extends Command
                 $checks['Schema: Loteo San Pablo unified'] = DB::table('schema_versions')->where('version', '2026-11-26.003')->exists();
                 // EVP-234 changes a procedure: its version row proves the new routing definition was applied.
                 $checks['Schema: discarded lead round robin'] = DB::table('schema_versions')->where('version', '2026-12-09.002')->exists();
+                $checks['Schema: project assistant financing'] = Schema::hasColumn('projects', 'assistant_financing_allowed') && Schema::hasColumn('knowledge_documents', 'financing_general')
+                    && DB::table('schema_versions')->where('version', '2026-12-13.001')->exists();
             } catch (Throwable) {
                 $checks['Database and Redis connections'] = false;
             }

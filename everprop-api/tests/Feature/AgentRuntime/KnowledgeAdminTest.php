@@ -6,6 +6,7 @@ use App\Domain\AgentRuntime\Knowledge\KnowledgeService;
 use App\Domain\Identity\Enums\RoleCode;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Feature\Conversations\ConversationTestSupport;
 use Tests\TestCase;
 
@@ -87,6 +88,91 @@ final class KnowledgeAdminTest extends TestCase
 
         $this->actingAs($manager)->withHeaders($this->tenantHeaders($tenant))->postJson('/api/v1/admin/knowledge', $body + ['valid_until' => '2020-01-01'])
             ->assertUnprocessable();
+    }
+
+    private function project(int $tenantId, string $name): string
+    {
+        $publicId = (string) Str::uuid();
+        DB::table('projects')->insert(['tenant_id' => $tenantId, 'public_id' => $publicId, 'name' => $name,
+            'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'Jujuy', 'province' => 'Jujuy']);
+
+        return $publicId;
+    }
+
+    /** EVP-261: a document's project and the per-project financing permission, written only by admins/managers. */
+    public function test_documents_link_to_a_project_of_the_tenant_and_only_managers_allow_financing(): void
+    {
+        ['tenant' => $tenant] = $this->tenantWithIntegration();
+        ['tenant' => $other] = $this->tenantWithIntegration();
+        $manager = $this->user($tenant, RoleCode::SALES_MANAGER);
+        $advisor = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        $outsider = $this->user($other, RoleCode::TENANT_ADMIN);
+        $mine = $this->project($tenant->id, 'Valle Sintético');
+        $theirs = $this->project($other->id, 'Ajeno Sintético');
+        $as = fn ($user, $t) => $this->actingAs($user)->withHeaders($this->tenantHeaders($t));
+        $body = ['title' => 'Financiación Valle', 'body' => 'Entrega del 30% y saldo en 36 cuotas.'];
+
+        // Another tenant's project is never linked: 422, on create and on reassignment.
+        $as($manager, $tenant)->postJson('/api/v1/admin/knowledge', $body + ['project_id' => $theirs])->assertUnprocessable()->assertJsonValidationErrors('project_id');
+        $id = $as($manager, $tenant)->postJson('/api/v1/admin/knowledge', $body + ['project_id' => $mine])->assertCreated()->json('data.id');
+        $this->assertSame($mine, $as($advisor, $tenant)->getJson('/api/v1/admin/knowledge')->json('data.0.project.id'));
+        $as($manager, $tenant)->putJson("/api/v1/admin/knowledge/$id/project", ['project_id' => $theirs])->assertUnprocessable();
+        $as($advisor, $tenant)->putJson("/api/v1/admin/knowledge/$id/project", ['project_id' => null])->assertForbidden();
+        $as($outsider, $other)->putJson("/api/v1/admin/knowledge/$id/project", ['project_id' => null])->assertNotFound();
+        // An approved document that changes scope goes back to draft; general financing is an explicit opt-in.
+        $as($manager, $tenant)->postJson("/api/v1/admin/knowledge/$id/approve")->assertOk();
+        $as($manager, $tenant)->putJson("/api/v1/admin/knowledge/$id/project", ['project_id' => null, 'financing_general' => true])->assertOk()
+            ->assertJsonPath('data.status', 'DRAFT')->assertJsonPath('data.financing_general', true)->assertJsonPath('data.project_id', null);
+        $this->assertNull(DB::table('knowledge_documents')->where('public_id', $id)->value('project_id'));
+        $as($manager, $tenant)->postJson("/api/v1/admin/knowledge/$id/approve")->assertOk();
+        $as($manager, $tenant)->putJson("/api/v1/admin/knowledge/$id/project", ['project_id' => $mine, 'financing_general' => true])->assertOk()
+            ->assertJsonPath('data.status', 'DRAFT')->assertJsonPath('data.financing_general', false)->assertJsonPath('data.project_id', $mine);
+        // A deleted project is never linked.
+        $gone = $this->project($tenant->id, 'Borrado Sintético');
+        DB::table('projects')->where('public_id', $gone)->update(['deleted_at' => now()]);
+        $as($manager, $tenant)->putJson("/api/v1/admin/knowledge/$id/project", ['project_id' => $gone])->assertUnprocessable();
+
+        // The permission: off by default, managers only (the list too: it is outside an advisor's inventory scope),
+        // never across tenants, never on a deleted project.
+        $as($advisor, $tenant)->getJson('/api/v1/admin/knowledge/projects')->assertForbidden();
+        $as($manager, $tenant)->getJson('/api/v1/admin/knowledge/projects')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $mine)->assertJsonPath('data.0.financing_allowed', false);
+        $this->assertNotContains($mine, array_column($as($outsider, $other)->getJson('/api/v1/admin/knowledge/projects')->assertOk()->json('data'), 'id'));
+        $as($advisor, $tenant)->putJson("/api/v1/admin/knowledge/projects/$mine/financing", ['allowed' => true])->assertForbidden();
+        $as($outsider, $other)->putJson("/api/v1/admin/knowledge/projects/$mine/financing", ['allowed' => true])->assertNotFound();
+        $as($manager, $tenant)->putJson("/api/v1/admin/knowledge/projects/$theirs/financing", ['allowed' => true])->assertNotFound();
+        $as($manager, $tenant)->putJson("/api/v1/admin/knowledge/projects/$gone/financing", ['allowed' => true])->assertNotFound();
+        $this->assertSame(0, (int) DB::table('projects')->where('assistant_financing_allowed', true)->whereIn('public_id', [$mine, $theirs])->count());
+        $as($manager, $tenant)->putJson("/api/v1/admin/knowledge/projects/$mine/financing", ['allowed' => true])->assertOk()
+            ->assertJsonPath('data.financing_allowed', true);
+        $this->assertSame(1, (int) DB::table('projects')->where('public_id', $mine)->value('assistant_financing_allowed'));
+    }
+
+    /** EVP-261: search marks which chunks may back financing terms: documents marked general and allowed projects only. */
+    public function test_search_marks_financing_sources_by_project_permission(): void
+    {
+        ['tenant' => $tenant] = $this->tenantWithIntegration();
+        $manager = $this->user($tenant, RoleCode::SALES_MANAGER);
+        $knowledge = app(KnowledgeService::class);
+        $allowed = $this->project($tenant->id, 'Valle Sintético');
+        $closed = $this->project($tenant->id, 'Rocío Sintético');
+        DB::table('projects')->where('public_id', $allowed)->update(['assistant_financing_allowed' => true]);
+        $ids = [];
+        // "legacy": an old document without a project and without the general mark backs nothing (review blocker).
+        foreach (['general' => null, 'legacy' => null, 'allowed' => $allowed, 'closed' => $closed] as $key => $project) {
+            $projectId = $project === null ? null : (int) DB::table('projects')->where('public_id', $project)->value('id');
+            $ids[$key] = $knowledge->create($tenant->id, $manager->id, ['title' => "Financiación $key", 'body' => 'Saldo en cuotas fijas.',
+                'project_id' => $projectId, 'financing_general' => $key === 'general']);
+            $knowledge->approve($tenant->id, $ids[$key], $manager->id);
+        }
+        $flags = array_column($knowledge->search($tenant->id, 'cuotas', limit: 10), 'financing', 'source_id');
+        $keys = array_map(fn (string $id): string => $id.'#0', $ids);
+
+        $this->assertSame(['general' => true, 'legacy' => false, 'allowed' => true, 'closed' => false],
+            array_map(fn (string $key): bool => $flags[$key], $keys));
+        // A deleted project's documents back nothing.
+        DB::table('projects')->where('public_id', $allowed)->update(['deleted_at' => now()]);
+        $this->assertFalse(array_column($knowledge->search($tenant->id, 'cuotas', limit: 10), 'financing', 'source_id')[$ids['allowed'].'#0']);
     }
 
     /** EVP-114 review: approving past the tenant's chunk quota is a 422 and leaves the document as it was. */

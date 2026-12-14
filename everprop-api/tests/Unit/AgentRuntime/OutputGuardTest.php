@@ -13,6 +13,19 @@ final class OutputGuardTest extends TestCase
 
     private const KNOWLEDGE = ['Financiación: 36 cuotas fijas de $ 150.000 durante la promoción.'];
 
+    /** EVP-261: with financing on, only the allowed projects' knowledge backs terms and amounts; the rest of it does not. */
+    public function test_financing_terms_are_backed_only_by_the_allowed_knowledge(): void
+    {
+        $guard = new OutputGuard;
+        $knowledge = ['Financiación Valle: entrega del 30% y saldo en 36 cuotas fijas.', 'Financiación Rocío: saldo en 48 cuotas fijas.'];
+        $allowed = [$knowledge[0]];
+
+        $this->assertSame([], $guard->check('Valle tiene entrega del 30% y saldo en 36 cuotas fijas.', [], $knowledge, financingAllowed: true, financingKnowledge: $allowed));
+        $this->assertNotSame([], $guard->check('Rocío tiene saldo en 48 cuotas fijas.', [], $knowledge, financingAllowed: true, financingKnowledge: $allowed));
+        // Off: not even the allowed text backs it (EVP-200).
+        $this->assertNotSame([], $guard->check('Valle tiene saldo en 36 cuotas fijas.', [], $knowledge, financingKnowledge: $allowed));
+    }
+
     /** @return array<string, array{0: string, 1: list<string>, 2: list<string>, 3: bool}> */
     public static function officeClaims(): array
     {
