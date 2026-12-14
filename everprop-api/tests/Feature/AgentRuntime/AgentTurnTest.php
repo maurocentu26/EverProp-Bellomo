@@ -13,6 +13,7 @@ use App\Domain\AgentRuntime\Tools\ToolContext;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
 use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\Conversations\Services\InboundMessageService;
+use App\Domain\CRM\Support\ContactExtendedProfile;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
@@ -785,6 +786,8 @@ final class AgentTurnTest extends TestCase
         $gateway = app(ToolGateway::class);
         $context = $this->context($f);
 
+        // EVP-262: the CRM profile (and its locked DNI) lives in the same JSON; the tool must keep it intact.
+        DB::table('contacts')->where('id', $context->contactId)->update(['profile_json' => ContactExtendedProfile::apply(null, ['personal' => ['documentNumber' => '30123456']])]);
         $args = ['property_id' => $f['priced'], 'interest_level' => 'MEDIUM', 'contact_phone' => '0388 15 412-3456'];
         $context = $this->confirmInterest($context, $args);
         $ok = $gateway->execute($context, 'registrar_interes', $args);
@@ -795,6 +798,8 @@ final class AgentTurnTest extends TestCase
         $profile = json_decode($contact->profile_json, true);
         $this->assertSame('0388 15 412-3456', $profile['declared_phone']);
         $this->assertContains('declared_phone', $profile['unverified_fields']);
+        $this->assertSame('30123456', $profile['extended']['personal']['documentNumber']);
+        $this->assertNull(ContactExtendedProfile::keepDocument($contact->profile_json, ['personal' => ['documentNumber' => '99888777']]));
         // The declared phone makes the visitor reachable for the next tool without asking again.
         $args = ['property_id' => $f['no_price'], 'interest_level' => 'LOW'];
         $context = $this->confirmInterest($context, $args);

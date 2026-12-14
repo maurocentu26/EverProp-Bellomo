@@ -15,7 +15,6 @@ import {
   Car,
   Check,
   Home,
-  Lock,
   Mail,
   MapPin,
   Phone,
@@ -738,31 +737,16 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
                         <FieldLabel htmlFor="lead-name" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                           Nombre completo <span className="text-rose-500">*</span>
                         </FieldLabel>
-                        {isEditing && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                            <Lock className="size-3" /> Bloqueado en edición
-                          </span>
-                        )}
                       </div>
                       <Input
                         {...field}
                         id="lead-name"
                         autoComplete="name"
                         autoFocus={!isEditing}
-                        disabled={isEditing}
-                        readOnly={isEditing}
                         aria-invalid={fieldState.invalid}
                         placeholder="Ejemplo: Marcos Gallardo"
-                        className={cn(
-                          "h-10 border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 rounded-lg shadow-sm dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500",
-                          isEditing && "bg-slate-100/80 text-slate-600 cursor-not-allowed border-slate-200 dark:bg-slate-900/80 dark:text-slate-400"
-                        )}
+                        className="h-10 border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 rounded-lg shadow-sm dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                       />
-                      {isEditing && (
-                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          El nombre del contacto no se puede modificar al completar la ficha.
-                        </p>
-                      )}
                       {fieldState.invalid && <FieldError errors={[fieldState.error]} className="text-xs font-medium text-rose-600" />}
                     </Field>
                   )}
