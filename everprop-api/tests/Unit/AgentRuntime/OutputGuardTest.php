@@ -13,6 +13,36 @@ final class OutputGuardTest extends TestCase
 
     private const KNOWLEDGE = ['Financiación: 36 cuotas fijas de $ 150.000 durante la promoción.'];
 
+    /** @return array<string, array{0: string, 1: list<string>, 2: list<string>, 3: bool}> */
+    public static function officeClaims(): array
+    {
+        return [
+            // EVP-260: the reply seen in staging on 13/12, with no sources and no configured schedule.
+            'staging: invented place and hours' => ['Nuestras oficinas están en la zona de oficinas comerciales y operamos de lunes a viernes en horario administrativo.', [], [], true],
+            'invented hours alone' => ['Atendemos de lunes a viernes de 9 a 18.', [], [], true],
+            'invented place alone, even with a schedule' => ['Estamos ubicados en el centro de la ciudad.', [], ['lunes a viernes de 9:00 a 18:00'], true],
+            'podés visitarnos en' => ['Podés visitarnos en nuestra sede de Alto Comedero.', [], [], true],
+            // Twins.
+            'configured schedule backs the hours' => ['Atendemos de lunes a viernes de 9:00 a 18:00.', [], ['lunes a viernes de 9:00 a 18:00'], false],
+            'an approved source backs the place' => ['Nuestras oficinas están en Belgrano 1234.', ['Oficina comercial: Belgrano 1234, San Salvador de Jujuy.'], [], false],
+            'an approved source backs the hours' => ['Atendemos de lunes a viernes por la mañana.', ['Horario de atención: lunes a viernes de 8 a 13.'], [], false],
+            'the honest answer' => ['La dirección y el horario de la oficina te los confirma un asesor.', [], [], false],
+            'closed is not a place' => ['La oficina está cerrada ahora; un asesor te responde mañana.', [], [], false],
+            // Review (llm-security-reviewer): bypasses that must be caught.
+            'an adjective between noun and verb' => ['Nuestra oficina comercial está en Belgrano 1234.', [], [], true],
+            'quedamos en' => ['Quedamos en calle Belgrano 1234, a media cuadra de la plaza.', [], [], true],
+            'la dirección es' => ['La dirección es Belgrano 1234.', [], [], true],
+            'abrimos a las' => ['Abrimos a las 9 y cerramos a las 18.', [], [], true],
+            'a bare schedule' => ['Horario de 9 a 18.', [], [], true],
+            // Review: ordinary replies that must not hand off.
+            'a commercial unit listing' => ['El local está en Chijra, sobre la avenida.', [], [], false],
+            'tomorrow is not a schedule' => ['Operamos en Jujuy con proyectos en Chijra; mañana un asesor te escribe.', [], [], false],
+            'a launch day is not a schedule' => ['Abrimos la preventa el lunes.', [], [], false],
+            'a count is not a schedule' => ['Trabajamos 3 a 4 proyectos por zona.', [], [], false],
+            'a source that only says "domicilio" backs nothing' => ['Nuestras oficinas están en Belgrano 1234.', ['El domicilio legal del comprador figura en el boleto.'], [], true],
+        ];
+    }
+
     /** @return array<string, array{0: string, 1: list<string>, 2: list<string>, 3: string}> */
     public static function paymentQuestions(): array
     {
@@ -52,6 +82,18 @@ final class OutputGuardTest extends TestCase
             'no payment question: unchanged' => ['Tenemos Valle Verde y Los Cardinales. ¿Te interesa alguno?',
                 ['¿Cómo pensás pagarlo?'], ['hola'], 'Tenemos Valle Verde y Los Cardinales. ¿Te interesa alguno?'],
         ];
+    }
+
+    /**
+     * @param  list<string>  $knowledge
+     * @param  list<string>  $serverTexts
+     */
+    #[DataProvider('officeClaims')]
+    public function test_office_place_and_hours_need_a_source_or_the_configured_schedule(string $reply, array $knowledge, array $serverTexts, bool $blocked): void
+    {
+        $violations = (new OutputGuard)->check($reply, [], $knowledge, serverTexts: $serverTexts);
+
+        $this->assertSame($blocked, in_array('UNSUPPORTED_OFFICE', $violations, true), implode(',', $violations));
     }
 
     /**

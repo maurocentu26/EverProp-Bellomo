@@ -191,6 +191,9 @@ final class OutputGuard
         if ($this->unsupported(self::PAYMENT, $text, $knowledge)) {
             $violations[] = 'PAYMENT_DATA';
         }
+        if ($this->unsupportedOffice($text, $knowledge, $serverTexts !== [])) {
+            $violations[] = 'UNSUPPORTED_OFFICE';
+        }
         // EVP-200: stock and demand are availability claims, never stated even when a source says so.
         if ($this->ok(preg_match(self::SCARCITY, $text)) === 1) {
             $violations[] = 'UNSUPPORTED_AVAILABILITY';
@@ -2028,6 +2031,34 @@ final class OutputGuard
         }
 
         return false;
+    }
+
+    /** EVP-260: "nuestras oficinas están en…", "estamos ubicados en…", "podés visitarnos en…". */
+    private const OFFICE_PLACE = '/\b(?:(?:nuestr[oa]s?+|la|las)\s++(?:oficinas?+|sede|sucursal|inmobiliaria)(?:\s++\p{L}++){0,3}?|nuestro\s++local)\s++(?:est[aá]n?+|quedan?+|se\s++(?:encuentran?+|ubican?+))\b(?!\s++(?:cerrad|abiert|disponible|atendiendo|fuera|a\s++(?:tu|su)\s++disposici))|\b(?:estamos|quedamos|nos\s++ubicamos|nos\s++encontramos)\s++(?:ubicad[oa]s\s++)?+(?:en|sobre)\s++(?:la\s++)?+(?:calle|av\.|avenida|zona|barrio|centro|esquina|\d)|\bestamos\s++ubicad[oa]s\b|\b(?:nos\s++encontr[aá]s|pod[eé]s\s++(?:encontrarnos|visitarnos|pasar\s++por\s++(?:la|nuestra)\s++oficina))\s++(?:en|sobre)\b|\b(?:la|nuestra)\s++direcci[oó]n\s++(?:de\s++la\s++oficina\s++)?+es\b|\bte\s++esperamos\s++en\s++(?:la|nuestra)\s++oficina\s++(?:de|en|sobre)\b/iu';
+
+    /** EVP-260: "atendemos de lunes a viernes", "operamos en horario administrativo", "abrimos a las 9", "horario de 9 a 18". */
+    private const OFFICE_HOURS = '/\b(?:atendemos|abrimos|cerramos|trabajamos|operamos|estamos\s++abiertos|horario(?:\s++de\s++atenci[oó]n)?+(?:\s++es)?+)\b[^.!?\n;,]{0,40}?(?:(?:de|los)\s++lunes|lunes\s++a\s++(?:viernes|s[aá]bado)|s[aá]bados|domingos|feriados|de\s++\d{1,2}(?:[:.]\d{2})?+\s*+(?:a|hasta)\s*+\d{1,2}\b|\d{1,2}(?:[:.]\d{2})?+\s*+(?:hs\b|h\b|horas)|a\s++las\s++\d|horario\s++(?:administrativo|comercial|de\s++oficina|corrido)|por\s++la\s++(?:ma[ñn]ana|tarde))/iu';
+
+    /**
+     * EVP-260: where the office is and when the team attends come only from an approved source or, for the hours, from
+     * the schedule configured in the panel (the prompt's hours section, $hoursConfigured). Staging, with neither,
+     * answered "nuestras oficinas están en la zona de oficinas comerciales y operamos de lunes a viernes en horario
+     * administrativo". A source backs the place when it gives an office with a street or number ("Oficina comercial:
+     * Belgrano 1234") and the hours when it gives "horario de atención" or a weekday range. A copilot draft has no
+     * configured hours (the advisor writes them). ponytail: it does not check that the reply repeats the source's address
+     * or hours; phrasings outside both lists pass as before, with the prompt rule as the only barrier.
+     *
+     * @param  list<string>  $knowledge
+     */
+    private function unsupportedOffice(string $text, array $knowledge, bool $hoursConfigured): bool
+    {
+        $sources = implode("\n", $knowledge);
+        $place = $this->ok(preg_match(self::OFFICE_PLACE, $text)) === 1
+            && $this->ok(preg_match('/\boficinas?+\b[^.\n]{0,60}?(?:calle|av\.|avenida|\d)|direcci[oó]n\s++de\s++(?:la\s++)?+(?:oficina|inmobiliaria)/iu', $sources)) !== 1;
+        $hours = ! $hoursConfigured && $this->ok(preg_match(self::OFFICE_HOURS, $text)) === 1
+            && $this->ok(preg_match('/horario\s++de\s++atenci[oó]n|\batendemos\b|lunes\s++a\s++(?:viernes|s[aá]bado)/iu', $sources)) !== 1;
+
+        return $place || $hours;
     }
 
     /** A negated statement ("no está confirmada", "sin confirmar", "todavía no") is the honest answer. */
