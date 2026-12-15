@@ -89,6 +89,7 @@ import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
 import { LeadFollowUpStatus } from "@/components/admin/LeadFollowUpStatus";
 import { LeadFollowUpTimeline } from "@/components/admin/LeadFollowUpTimeline";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
+import { discardReasonText, type DiscardReason } from "@/lib/lead-discard-reason";
 import { LeadPortfolioPanel } from "@/components/admin/LeadPortfolioPanel";
 import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
 import type { PortfolioBadge } from "@/lib/portfolio-api";
@@ -525,7 +526,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
     if (isCommercialContact(recorded)) setStageUpdateModalOpen(true);
   }
 
-  async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">) {
+  async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">, lostReason?: DiscardReason) {
     if (!lead) return;
     const stageApiMap: Record<string, string> = {
       contacted: "CONTACTED",
@@ -545,12 +546,16 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
     const updatedLead: Lead = {
       ...lead,
       stage: newStage,
+      // EVP-235: the modal sends the reason on every move into Descartado; reopening clears it, as the API does.
+      lostReason: lostReason ? discardReasonText(lostReason) : newStage === "discarded" ? lead.lostReason : undefined,
       lastActivity: new Date().toISOString(),
     };
     if (!isMockDataMode) {
       try {
-        const saved = await updateEverpropLead(lead.id, { stage: stageApiMap[newStage] || "CONTACTED" });
+        const saved = await updateEverpropLead(lead.id, { stage: stageApiMap[newStage] || "CONTACTED", ...(lostReason ? { lostReason } : {}) });
         updatedLead.version = saved?.version ?? updatedLead.version;
+        // The API wrote the discard note: refresh the history so it shows without a reload.
+        if (lostReason) void loadEverpropLeadFollowUps(lead.id).then(setFollowUps).catch(() => {});
       } catch (err) {
         toast.error("No se pudo actualizar la etapa. Podés reintentar.");
         throw err;
@@ -672,6 +677,11 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
             {STAGE_LABELS[lead.stage] || lead.stage}
             <ChevronDown className="size-3.5" aria-hidden="true" />
           </button>
+          {lead.stage === "discarded" && lead.lostReason && (
+            <p className="min-w-0 max-w-full text-xs text-slate-600 dark:text-slate-300">
+              <span className="font-semibold">Motivo del descarte:</span> {lead.lostReason}
+            </p>
+          )}
           <LeadPortfolioBadge badge={portfolioBadge} />
         </div>
 
@@ -982,6 +992,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
             disabled={readOnlyProfile || savingClientProfile}
             showSensitive={!readOnlyProfile}
             createdAt={lead.createdAt}
+            lockDocumentNumber={/\d/.test(mapApiProfile(lead.profile).personal.documentNumber)}
           />
         </section>
       )}
