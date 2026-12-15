@@ -39,13 +39,58 @@ jobs:
           node ../trusted-policy/.github/scripts/check-pr-policy.mjs
       - name: Policy regression tests (trusted)
         working-directory: trusted-policy
-        run: node --test .github/scripts/check-pr-policy.test.mjs
+        run: node --test .github/scripts/*.test.mjs
       # A PR that changes the policy proves its own version here; it never decides the check above.
       - name: Policy regression tests (proposed change)
         working-directory: proposed
         run: |
           if [ -f .github/scripts/check-pr-policy.test.mjs ]; then
-            node --test .github/scripts/check-pr-policy.test.mjs
+            node --test .github/scripts/*.test.mjs
           else
             echo "No policy scripts on this branch (for example a main -> develop sync)."
           fi
+
+  # EVP-273: warn on every PR to develop while develop (the PR base) is missing main commits. Never blocks: the
+  # check is neutral until the team makes it required (EVP-186). Script and history come from protected develop.
+  main-in-develop:
+    if: github.base_ref == 'develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - name: Load policy and history from protected develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Count main commits missing from develop
+        id: count
+        # Base = develop as just fetched, not the event's base.sha: a re-run reflects today's develop.
+        env:
+          BASE_SHA: origin/develop
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPORT_FILE: ${{ runner.temp }}/main-in-develop.md
+        run: |
+          # The PR that adds this job runs it before develop has the script.
+          if [ ! -f .github/scripts/check-main-in-develop.mjs ]; then echo "::notice::develop todavía no tiene el chequeo (EVP-273)."; exit 0; fi
+          node .github/scripts/check-main-in-develop.mjs
+      - name: Report as a check (neutral while develop is behind)
+        if: steps.count.outputs.missing != ''
+        # Fork PRs get a read-only token: the warning annotation and job summary above still show.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MISSING: ${{ steps.count.outputs.missing }}
+          TITLE: ${{ steps.count.outputs.title }}
+          REPORT_FILE: ${{ runner.temp }}/main-in-develop.md
+        run: |
+          conclusion=neutral
+          [ "$MISSING" = 0 ] && conclusion=success
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+            -f name='develop contiene main' -f head_sha="$HEAD_SHA" -f status=completed -f conclusion="$conclusion" \
+            -f "output[title]=$TITLE" -F "output[summary]=@$REPORT_FILE" > /dev/null
