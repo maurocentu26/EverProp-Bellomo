@@ -2152,6 +2152,7 @@ final class AgentTurnTest extends TestCase
     public function test_positive_inventory_results_replace_a_catalog_denial_with_current_public_places(): void
     {
         $plural = 'No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?';
+        $past = 'No encontré publicaciones ni registros por Sargento Cabral en nuestro catálogo actual. Contamos con lotes en el proyecto Valle Verde Sintético, ubicado en el barrio Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que un asesor te contacte para ver otras alternativas?';
         foreach ([
             ['buscar_propiedades', $plural], ['consultar_propiedad', $plural],
             ['buscar_propiedades', 'No encuentro esa publicación en el catálogo.'],
@@ -2162,6 +2163,9 @@ final class AgentTurnTest extends TestCase
             ['consultar_propiedad', 'No encuentro esa propiedad en el catálogo.'],
             ['buscar_propiedades', 'No tenemos catálogos.'],
             ['consultar_propiedad', 'No tenemos catalogos.'],
+            ['buscar_propiedades', $past], ['consultar_propiedad', $past],
+            ['buscar_propiedades', str_replace('encontré', 'encontre', $past)],
+            ['consultar_propiedad', str_replace('encontré', 'encontre', $past)],
         ] as [$tool, $draft]) {
             $f = $this->fixture();
             $project = DB::table('projects')->insertGetId(['tenant_id' => $f['tenant']->id, 'public_id' => (string) Str::uuid(),
