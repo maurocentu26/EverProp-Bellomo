@@ -136,9 +136,10 @@ final class OutputGuard
      *                                                 allow it); null = all of $knowledge. Only its financing
      *                                                 sentences count, never one about a price (EVP-200)
      * @param  list<string>  $closedProjects  EVP-261: names of the tenant's projects WITHOUT the permission
+     * @param  list<string>  $persistedActions  Successful mutations with server-owned meta.persisted in this turn
      * @return list<string> violation codes (empty = ok)
      */
-    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = []): array
+    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = [], array $persistedActions = []): array
     {
         $text = $this->canonical($text, strict: true);
         $evidence = fn (string $item): string => mb_substr($this->canonical($item), 0, self::EVIDENCE_CHARS);
@@ -225,6 +226,9 @@ final class OutputGuard
         if ($this->claimsConfirmation($text)) {
             $violations[] = 'CONFIRMATION_CLAIM';
         }
+        if ($this->unsupportedActionClaim($text, $draft ? [] : $persistedActions)) {
+            $violations[] = $draft ? 'ACTION_CLAIM' : 'UNSUPPORTED_ACTION_CLAIM';
+        }
         // A copilot draft cannot act, so it must not say it registered, requested or handed anything off.
         if ($draft && $this->ok(preg_match('/\b(registr|anot|ped|solicit|deriv|pas)(é|e|amos)\b[^.!?\n]{0,50}(inter[eé]s|visita|asesor|datos|contacto|tel[eé]fono)/iu', $text)) === 1) {
             $violations[] = 'ACTION_CLAIM';
@@ -252,6 +256,60 @@ final class OutputGuard
         $this->broken = false;
 
         return array_values(array_unique($violations));
+    }
+
+    /**
+     * Only receipts of this turn authorize a completed action, never model arguments or history.
+     * ponytail: bounded Spanish lexical claims; new phrasings need a regression before extending this detector.
+     *
+     * @param  list<string>  $persistedActions  server-owned successful mutations with meta.persisted=true
+     */
+    private function unsupportedActionClaim(string $text, array $persistedActions): bool
+    {
+        $done = '(?:registrad[oa]s?|anotad[oa]s?|guardad[oa]s?|cread[oa]s?|agendad[oa]s?|solicitad[oa]s?|enviad[oa]s?)';
+        $claim = '/\b(?:registre|registramos|anote|anotamos|guarde|guardamos|cree|creamos|agende|agendamos|solicite|solicitamos|envie|enviamos)\b'
+            .'|\b(?:se|ya)\s++(?:registro|anoto|guardo|creo|agendo|solicito|envio)\b'
+            .'|\b(?:quedo|queda|quedan|quedaron|esta|estan|fue|fueron)\s++(?:(?:ya|correctamente)\s++)?'.$done.'\b'
+            .'|\b(?:he|hemos|ha|han)\s++(?:sido\s++)?'.$done.'\b'
+            .'|^(?:ya\s++)?'.$done.'\b/u';
+        // A follow-up question cannot authorize the preceding assertion: "Ya registré..., ¿algo más?".
+        $text = $this->ok(preg_replace('/¿[^?]*+\?/u', ' ', $this->fold($text))) ?? $text;
+        foreach (preg_split('/(?<=[.!?;\n])\s*+/u', $text) ?: [] as $sentence) {
+            foreach (preg_split('/\b(?:pero|sino|aunque)\b/u', $sentence) ?: [] as $clause) {
+                $clause = trim($clause);
+                $crmObject = $this->ok(preg_match('/\b(?:interes|contacto|datos|lead|consulta|solicitud|pedido|visita|cita|turno|recorrida)\b/u', $clause)) === 1;
+                foreach ($this->matches($claim, $clause) as $match) {
+                    // Generic creation/sending needs a CRM object; "ya lo registré" still claims a registration.
+                    if (! $crmObject && $this->ok(preg_match('/cre|envi|solicit/u', (string) $match[0][0])) === 1) {
+                        continue;
+                    }
+                    $before = substr($clause, 0, (int) $match[0][1]);
+                    if ($this->ok(preg_match('/\b(?:no|nunca|tampoco)\s++(?:(?:lo|la|los|las|te|se|aun|todavia|he|hemos|ha|han)\s++){0,4}$/u', $before)) === 1) {
+                        continue;
+                    }
+                    if ($this->ok(preg_match('/\b(?:cuando|si|hasta\s++que|antes\s++de\s++que|para\s++que|(?:queres|quiere|necesitas|necesita|podes|puedo|podemos)\s++que)\s++(?:(?:lo|la|te|se)\s++){0,2}$/u', $before)) === 1) {
+                        continue;
+                    }
+                    $required = [];
+                    if ($this->ok(preg_match('/\binteres\b/u', $clause)) === 1) {
+                        $required[] = ['registrar_interes'];
+                    }
+                    if ($this->ok(preg_match('/\b(?:contacto|datos|lead)\b/u', $clause)) === 1) {
+                        $required[] = ['registrar_contacto', 'registrar_interes'];
+                    }
+                    if ($this->ok(preg_match('/\b(?:visita|cita|turno|recorrida)\b/u', $clause)) === 1) {
+                        $required[] = ['solicitar_visita'];
+                    }
+                    foreach ($required ?: [['registrar_interes', 'registrar_contacto', 'solicitar_visita']] as $tools) {
+                        if (array_intersect($tools, $persistedActions) === []) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /** EVP-258: asking how the visitor would pay ("¿cómo pensás pagarlo?", "¿contado o financiado?", a budget). */

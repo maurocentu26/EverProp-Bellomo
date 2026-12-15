@@ -13,6 +13,54 @@ final class OutputGuardTest extends TestCase
 
     private const KNOWLEDGE = ['Financiación: 36 cuotas fijas de $ 150.000 durante la promoción.'];
 
+    public function test_registration_claims_without_a_successful_mutation_are_blocked(): void
+    {
+        foreach (['Ya registré tu interés para que avancemos.', 'Esa solicitud queda registrada en el sistema.',
+            'Tu contacto quedó guardado.', 'Ya guardé tu consulta.', 'Registrado tu interés.',
+            'No registré tu interés, pero ya guardé tu contacto.', 'Ya registré tu interés, ¿te ayudo en algo más?',
+            'He registrado tu interés.', 'Tu contacto ha sido guardado.', 'Se registró tu contacto.',
+            'Ya registré tu interés, querés algo más?', 'Ya guardé tu contacto, necesitás otra cosa?',
+            'Ya registré tu interés y querés algo más?', 'Ya lo registré.'] as $reply) {
+            $this->assertContains('UNSUPPORTED_ACTION_CLAIM', (new OutputGuard)->check($reply, [], []), $reply);
+        }
+    }
+
+    public function test_a_registration_claim_requires_the_corresponding_persisted_action(): void
+    {
+        $guard = new OutputGuard;
+        $this->assertSame([], $guard->check('Ya registré tu interés.', [], [], persistedActions: ['registrar_interes']));
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('Ya registré tu interés.', [], [], persistedActions: ['registrar_contacto']));
+        $this->assertSame([], $guard->check('Ya guardé tu contacto.', [], [], persistedActions: ['registrar_contacto']));
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('Ya guardé tu contacto.', [], [], persistedActions: ['solicitar_visita']));
+        $this->assertSame([], $guard->check('La solicitud de visita quedó registrada; un asesor la confirma.', [], [],
+            visitRequested: true, persistedActions: ['solicitar_visita']));
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('La solicitud de visita quedó registrada; un asesor la confirma.', [], [],
+            persistedActions: ['registrar_interes']));
+    }
+
+    public function test_questions_negations_and_future_registration_are_not_completed_actions(): void
+    {
+        foreach (['Todavía no registré tu interés.', 'Tu contacto no quedó guardado.',
+            '¿Querés que registre tu interés?', '¿Ya quedó registrado tu contacto?',
+            'Voy a registrar tu consulta cuando confirmes los datos.', 'Para dejar tu interés registrado necesito tu confirmación.',
+            'Quiero que quede registrado tu contacto.', 'Un asesor puede registrar tu solicitud.',
+            'No he registrado tu interés.', 'Tu contacto no ha sido guardado.',
+            'Cuando registre tu consulta, te avisará un asesor.', 'Si guardé tu contacto, el asesor puede verlo.',
+            'Querés que registre tu consulta?', 'Necesitás que anote tu contacto?'] as $reply) {
+            $this->assertNotContains('UNSUPPORTED_ACTION_CLAIM', (new OutputGuard)->check($reply, [], []), $reply);
+        }
+    }
+
+    public function test_ordinary_information_and_project_descriptions_are_not_crm_action_claims(): void
+    {
+        foreach (['Te envié la información que pediste.', 'Creamos proyectos inmobiliarios.'] as $reply) {
+            $this->assertNotContains('UNSUPPORTED_ACTION_CLAIM', (new OutputGuard)->check($reply, [], []), $reply);
+        }
+        foreach (['Ya envié tu solicitud de visita; un asesor la confirma.', 'Ya creamos tu contacto.'] as $reply) {
+            $this->assertContains('UNSUPPORTED_ACTION_CLAIM', (new OutputGuard)->check($reply, [], []), $reply);
+        }
+    }
+
     /** EVP-261: with financing on, only the allowed projects' knowledge backs terms and amounts; the rest of it does not. */
     public function test_financing_terms_are_backed_only_by_the_allowed_knowledge(): void
     {
@@ -505,7 +553,8 @@ final class OutputGuardTest extends TestCase
     public function test_reply(string $text, array $expected, bool $visitRequested): void
     {
         // EVP-200: the authorized path (a project that allows quotes and installments); tool prices still never back an amount.
-        $this->assertSame($expected, (new OutputGuard)->check($text, self::PRICES, self::KNOWLEDGE, $visitRequested, financingAllowed: true));
+        $this->assertSame($expected, (new OutputGuard)->check($text, self::PRICES, self::KNOWLEDGE, $visitRequested, financingAllowed: true,
+            persistedActions: $visitRequested ? ['solicitar_visita'] : []));
     }
 
     /** @return array<string, array{string, list<string>, list<string>}> */
@@ -1098,12 +1147,12 @@ final class OutputGuardTest extends TestCase
             'R5 A1 te reservamos el 12A' => ['Te reservamos el 12A hasta el viernes.', [$a12], true, [], [], ['quiero el 12A'], $claim],
             'R5 A1 te separo el 12A' => ['Te separo el 12A.', [$a12], true, [], [], ['quiero el 12A'], $claim],
             'R5 A1 ya lo tenés reservado' => ['¡Listo! Ya lo tenés reservado.', [$a12], true, [], [], ['quiero el 12A'], $claim],
-            'R5 a registration is no hold' => ['Guardé tu interés en el lote 12A; un asesor te escribe.', [$a12], true, [], [], ['quiero el 12A'], []],
+            'R5 a registration is no hold' => ['Guardé tu interés en el lote 12A; un asesor te escribe.', [$a12], true, [], [], ['quiero el 12A'], ['UNSUPPORTED_ACTION_CLAIM']],
             'R5 M1 a partial clause' => ['No te puedo confirmar 60 cuotas para el 12B, para el 14 está ok.', [$a12], true, [], [], ['¿Tienen 60 cuotas?'], [...$term, ...$unitCode]],
             // Sixth (closing) pass.
             'R6 A1 separamos el 12A' => ['Listo, separamos el 12A para vos hasta el viernes.', [$a12], true, [], [], ['quiero el 12A'], $claim],
             'R6 A1 apartamos el lote' => ['Apartamos el lote 12A.', [$a12], true, [], [], ['quiero el 12A'], $claim],
-            'R6 A1 guardamos el 12A' => ['Guardamos el 12A hasta el viernes.', [$a12], true, [], [], ['quiero el 12A'], $claim],
+            'R6 A1 guardamos el 12A' => ['Guardamos el 12A hasta el viernes.', [$a12], true, [], [], ['quiero el 12A'], [...$claim, 'UNSUPPORTED_ACTION_CLAIM']],
             'R6 favorites are no hold' => ['Se guardan las propiedades favoritas en tu cuenta.', [], false, [], [], ['cómo guardo favoritos?'], []],
             'R5 M1 en pesos se puede' => ['No tengo información de 60 cuotas en dólares. En pesos se puede.', [$a12], true, [], [], ['¿Tienen 60 cuotas?'], $term],
             'R5 M2 a verb after the list' => ['No tengo detalles sobre el quincho y la pileta es climatizada.', [$a12], true, [], [], ['contame del 12A'], $amenity],
