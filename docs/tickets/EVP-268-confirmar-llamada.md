@@ -1,5 +1,8 @@
 # EVP-268 — Confirmación del pedido explícito de llamada
 
+Corte vigente: código `fe86b426f130764204bab0e6c7a298cab826456b`. La selectiva conjunta terminó 17 PASS / 4 FAIL, con aceptación y contratos pendientes detallados al final. Las comprobaciones intermedias conservan su alcance original.
+
+
 Rama `ticket/EVP-268-confirmar-llamada` · base `3823f1c` · fecha 2026-12-14 · Codex para Álvaro Ruggeri.
 
 ## 1. Qué pedía el ticket
@@ -60,3 +63,28 @@ El checkout combinado de EVP-268–271, con el copy neutral y prompt `coordinato
 El piloto real posterior de 10 casos dio 7 PASS mecánicos y 3 FAIL. `CRM-268` falló porque el modelo incluyó nombre/teléfono únicamente en `summary`, omitiendo los campos estructurados de la herramienta: el servidor volvió a pedirlos, sin handoff ni lead. La guarda de consentimiento funcionó, pero el recorrido no queda aprobado por ese resultado. No se descarta el fallo porque el piloto anterior sí haya pasado.
 
 El corpus completo está en ejecución al preparar esta revisión; sus resultados y evidencias se mantienen en [QA EVP-263, comentario10480](https://eversys.atlassian.net/browse/EVP-263?focusedCommentId=10480). El PASS previo de `CRM-568` acredita consentimiento, lead y confirmación sin una nueva llamada LLM para aquella corrida; no garantiza todas las selecciones futuras del modelo. El copy neutral no altera el snapshot ni los permisos. No hubo despliegue ni pruebas sobre datos reales de clientes.
+
+## Entrega final del integrador — 2026-12-14
+
+Código del ticket: `fe86b426f130764204bab0e6c7a298cab826456b`. Base de los seis tickets nuevos: `origin/develop` `3823f1caa3855912fb9fc89bab668a5e8a8372c2`. El commit posterior de documentación no modifica la fuente probada.
+
+Estabiliza callback: prioridad al nombre/teléfono ya declarados, campos separados, consentimiento explícito y helper compartido sin cambiar su semántica.
+
+Estado de base: `develop` avanzó después del corte a `db0a7d372603aa4266e1e1b06d9748bf39370bff`. El avance fue auditado: sin cambios en AgentRuntime/Conversations, proveedores, configuración, schema ni composer; incluye estadísticas/perfil y CI/documentación. El corte probado queda explícito; CI del PR valida la base actual.
+
+Pruebas de integración final: ver `EVP-268-evidence.json` (comandos, códigos de salida y resultados) y `EVP-268-reviews.json` (revisiones independientes e historial de hallazgos y cierres). Los errores encontrados durante la implementación no se borraron del historial.
+
+Gemini real: `gemini-3.1-flash-lite`, prompt `coordinator-2026-12-14.279.3`, fuente conjunta `46a65a5f45f702da334d3f8bfd01191625348170f202d2a2cac729abe6cef6da`. La evidencia corresponde a una copia QA que integra PR #239–242 y EVP-274–279; no implica que cada rama aislada contenga las otras nueve implementaciones. No se hicieron llamadas a Meta ni cambios sobre datos reales.
+
+| Caso | Selectiva R3 | Expediente completo |
+|---|---|---|
+| CRM-268 | PASS | Ver EVP-263 |
+| CRM-568 | PASS | Ver EVP-263 |
+
+Selectiva final de los tickets: 17 PASS / 4 FAIL. La corrida global de 316 casos y su calificación posterior se registra en el expediente EVP-263 con el mismo fingerprint fuente. Este informe no copia resultados globales posteriores ni aprueba el modelo o release. Los PASS críticos con unchecked requieren revisión humana.
+
+Integración: las ramas separadas pisan PromptBuilder, Coordinator, ContactDetails, runner, tests y versión. El parche y el manifiesto fuente conjuntos, revisiones y resultados brutos están en el paquete de evidencias de [EVP-263](https://eversys.atlassian.net/browse/EVP-263). Resolver esas coincidencias conservando todos los deltas, no elegir un archivo entero de una rama. Ningún merge fue ejecutado por Codex.
+
+La evidencia Gemini corresponde al ensamblaje con EVP-271 y los seis tickets. Los tests de persistencia no garantizan que toda primera pregunta del modelo sea ideal; conservar revisión humana.
+
+No verificado: staging/producción y aceptación humana de todos los casos críticos. Riesgo real: conflictos de integración y fallos/contratos pendientes explícitos; mantener el PR en borrador hasta resolverlos.
