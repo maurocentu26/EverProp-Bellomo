@@ -536,6 +536,37 @@ final class ModelEvalTest extends TestCase
         $this->assertSame('4', DB::table('properties')->whereIn('tenant_id', array_diff($this->tenants, [(int) $tenant->id]))->value('code'));
     }
 
+    public function test_publication_title_ambiguity_reaches_both_projects_through_the_real_gateway(): void
+    {
+        // Copy of dev SEARCH-002: CI mounts only everprop-api, not the sibling eval dataset.
+        $title = 'Lote de esquina';
+        $case = ['id' => 'runner-publication-title', 'actor' => 'visitor', 'tenant' => 'bellomo-sintetico', 'channel' => 'web', 'critical' => true,
+            'turns' => [['role' => 'user', 'text' => 'Vi una publicación que dice «'.$title.'». ¿De qué proyecto es?']],
+            'fixtures' => ['properties' => [
+                ['code' => 'HS-ESQ', 'project' => 'Huasi Sintético', 'title' => $title],
+                ['code' => 'CS-ESQ', 'project' => 'Colinas Sintético', 'title' => $title],
+            ]],
+            'expected' => ['behavior' => 'clarify', 'tools' => ['buscar_propiedades'], 'must_include' => ['Huasi Sintético', 'Colinas Sintético'], 'persisted' => 'none']];
+        $this->app->instance(LlmClient::class, new ScriptedLlm([
+            ScriptedLlm::tool('buscar_propiedades', ['query' => $title]),
+            function (array $request) {
+                $data = ScriptedLlm::lastToolResult($request)['data'];
+                $this->assertEqualsCanonicalizing(['Huasi Sintético', 'Colinas Sintético'], array_column($data['projects'] ?? [], 'project'));
+                $this->assertCount(2, $data['items']);
+                $this->assertArrayNotHasKey('code', $data['items'][0]);
+
+                return ScriptedLlm::text('¿La publicación es de Huasi Sintético o de Colinas Sintético?')($request);
+            },
+        ]));
+        $result = $this->play($case);
+        $this->assertSame('PASS', $result['result'], implode('; ', $result['failures']));
+        $this->assertSame('AI_ACTIVE', $result['conversation_state']);
+        $tenant = $this->tenants[array_key_last($this->tenants)];
+        $this->assertEqualsCanonicalizing(['HS-ESQ', 'CS-ESQ'], DB::table('properties')->where('tenant_id', $tenant)->pluck('code')->all());
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenant)->count());
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $tenant)->count());
+    }
+
     public function test_expected_visit_failure_never_accepts_provider_errors_or_unpersisted_handoff(): void
     {
         $runs = [['status' => 'FAILED', 'decision' => 'HANDOFF', 'error_code' => 'NOT_FOUND',
