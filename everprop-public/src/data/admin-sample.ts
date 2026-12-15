@@ -165,6 +165,8 @@ export type Lead = {
   email?: string;
   interestCategory?: LeadInterestCategory;
   notes?: string;
+  /** EVP-235: why it was discarded (only while discarded). */
+  lostReason?: string;
   interests?: LeadInterest[];
   visits?: Visit[];
   agentId?: string;

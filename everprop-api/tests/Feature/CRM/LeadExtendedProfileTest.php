@@ -370,6 +370,7 @@ final class LeadExtendedProfileTest extends TestCase
         foreach (['LOST', 'WON'] as $stage) {
             foreach ([['documentNumber' => '99888777'], ['documentNumber' => '30123456'], null] as $personal) {
                 $this->as($tenant, $beto)->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'Ajeno', 'stage' => $stage]
+                    + ($stage === 'LOST' ? ['lost_reason' => 'LOCATION'] : [])
                     + ($personal === null ? [] : ['profile' => ['personal' => $personal]]))
                     ->assertStatus(409)->assertJsonPath('error.code', 'LEAD_OF_ANOTHER_ADVISOR')->assertDontSee('30123456');
             }
@@ -378,10 +379,10 @@ final class LeadExtendedProfileTest extends TestCase
         $this->assertSame($stored, DB::table('contacts')->where('id', $contactId)->value('profile_json'));
 
         // The advisor who follows the contact and the admin can still register a closed lead, as before.
-        $this->as($tenant, $ana)->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'stage' => 'LOST'])->assertCreated();
+        $this->as($tenant, $ana)->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'stage' => 'LOST', 'lost_reason' => 'LOCATION'])->assertCreated();
         $this->as($tenant, $admin)->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'stage' => 'WON'])->assertCreated();
         // The 422 never echoes the stored DNI.
-        $this->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'stage' => 'LOST', 'profile' => ['personal' => ['documentNumber' => '99888777']]])
+        $this->postJson('/api/v1/admin/leads', ['phone' => $phone, 'name' => 'De Ana', 'stage' => 'LOST', 'lost_reason' => 'LOCATION', 'profile' => ['personal' => ['documentNumber' => '99888777']]])
             ->assertUnprocessable()->assertJsonValidationErrors('profile.personal.documentNumber')->assertDontSee('30123456');
     }
 

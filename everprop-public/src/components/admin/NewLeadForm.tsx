@@ -64,6 +64,8 @@ import { LeadExtendedProfileSection } from "@/components/admin/LeadExtendedProfi
 import { createNotification } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
 import { portfolioBadgeText } from "@/lib/portfolio-api";
+import { DiscardReasonFields } from "@/components/admin/DiscardReasonFields";
+import { discardReasonError, discardReasonText, type DiscardReason } from "@/lib/lead-discard-reason";
 
 export type AssetCategory = LeadInterestCategory;
 
@@ -162,6 +164,9 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
   const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
   const [profileOpen, setProfileOpen] = useState(false);
   const profileValue = profileDraft ?? mapApiProfile(activeLead?.profile);
+  // EVP-235: reason for a lead created as, or moved into, Descartado.
+  const [discardReason, setDiscardReason] = useState<DiscardReason>({ code: "", detail: "" });
+  const [discardReasonMessage, setDiscardReasonMessage] = useState<string | null>(null);
 
   const { advisors: advisorList, error: advisorsError } = useLeadAdvisors(!isAdvisor);
 
@@ -314,6 +319,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
   const watchedName = form.watch("name");
   const watchedOrigin = form.watch("origin");
   const watchedStage = form.watch("stage");
+  const needsDiscardReason = watchedStage === "discarded" && activeLead?.stage !== "discarded";
   const watchedPriority = form.watch("priority");
   const watchedBudget = form.watch("budget");
   const watchedCurrency = form.watch("currency");
@@ -467,6 +473,8 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
     setAssetSearchQuery("");
     setProfileDraft(null);
     setProfileErrors({});
+    setDiscardReason({ code: "", detail: "" });
+    setDiscardReasonMessage(null);
     form.reset({
       name: "",
       origin: "WhatsApp",
@@ -528,6 +536,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
         email: data.email?.trim() || "",
         origin: data.origin || activeLead.origin,
         stage: data.stage || activeLead.stage,
+        lostReason: needsDiscardReason ? discardReasonText(discardReason) : (data.stage || activeLead.stage) === "discarded" ? activeLead.lostReason : undefined,
         notes: data.notes?.trim() || "",
         agentId: isAdvisor ? activeLead.agentId : assignedAgentId,
         projectId,
@@ -555,6 +564,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
             email: updatedLead.email,
             phone: updatedLead.phone,
             ...(updatedLead.stage !== activeLead.stage ? { stage: stageApiMap[updatedLead.stage] || "NEW" } : {}),
+            ...(needsDiscardReason ? { lostReason: discardReason } : {}),
             notes: updatedLead.notes,
             ...(!isAdvisor && updatedLead.agentId !== activeLead.agentId ? { agentId: updatedLead.agentId || null } : {}),
             ...(profileDraft ? { profile: cleanProfile(profileDraft) } : {}),
@@ -603,6 +613,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
       projectId,
       interestCategory: selectedCategory ?? undefined,
       stage: data.stage,
+      lostReason: needsDiscardReason ? discardReasonText(discardReason) : undefined,
       lastActivity: new Date().toISOString(),
       phone: data.phone?.trim() || undefined,
       email: data.email?.trim() || undefined,
@@ -636,6 +647,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
           propertyId: selectedAsset?.id || null,
           idempotencyKey: idempotencyKey.current,
           ...(profileDraft && profileHasData(profileDraft) ? { profile: cleanProfile(profileDraft) } : {}),
+          ...(needsDiscardReason ? { lostReason: discardReason } : {}),
         });
         nextLead.id = created.id;
         if (created.duplicate) {
@@ -736,7 +748,9 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
             toast.error("Revisá los datos del cliente marcados.");
             return;
           }
-          setReview(data);
+          const message = needsDiscardReason ? discardReasonError(discardReason) : null;
+          setDiscardReasonMessage(message);
+          if (!message) setReview(data);
         }, onFormError)}>
           <aside className="leads-focus lead-form-help"><h2>Antes de guardar</h2><p>Revisá los datos y el asesor responsable. En el siguiente paso vas a confirmar la ficha completa.</p></aside>
           <CardContent className="p-3 sm:p-6 space-y-6">
@@ -890,6 +904,10 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
                     )}
                   />
                 </div>
+
+                {needsDiscardReason && (
+                  <DiscardReasonFields value={discardReason} onChange={(value) => { setDiscardReason(value); setDiscardReasonMessage(null); }} error={discardReasonMessage} />
+                )}
 
                 {!isEditing && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <Field>
@@ -1188,6 +1206,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
               Correo: review.email || "Sin informar",
               Origen: review.origin,
               Etapa: STAGE_LABELS[review.stage]?.label || review.stage,
+              ...(needsDiscardReason ? { "Motivo del descarte": discardReasonText(discardReason) } : {}),
               Asesor: isAdvisor ? (isEditing ? activeLead?.agentName : user?.name) || "Asesor actual" : advisorList.find(advisor => advisor.id === review.agentId)?.name || (review.agentId === activeLead?.agentId ? activeLead?.agentName : undefined) || "Sin asignar",
               ...(!isEditing ? { Prioridad: ({ NORMAL: "Normal", LOW: "Baja", HIGH: "Alta", URGENT: "Urgente" })[review.priority || "NORMAL"],
               Presupuesto: review.budget ? `${review.currency || "USD"} ${Number(review.budget).toLocaleString("es-AR")}` : "Sin informar" } : {}),
