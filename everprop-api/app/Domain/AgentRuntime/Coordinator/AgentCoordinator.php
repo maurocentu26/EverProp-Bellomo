@@ -813,7 +813,7 @@ final class AgentCoordinator
         if (! $projectQuestion && ! $unitQuestion) {
             return false;
         }
-        if (preg_match('/\b(?:hablar|comunicarme)\b[^.!?\n]{0,60}\b(?:asesor|persona|alguien)\b|\b(?:pasame|derivame)\b[^.!?\n]{0,40}\b(?:asesor|persona|alguien)\b/iu', $latest)
+        if (preg_match('/\b(?:hablar|comunicarme|necesito)\b[^.!?\n]{0,60}\b(?:asesor|persona|alguien)\b|\b(?:pasame|derivame)\b[^.!?\n]{0,40}\b(?:asesor|persona|alguien)\b/iu', $latest)
             || preg_match('/\b(?:anot[aá](?:me)?|registr[aá](?:me)?|guard[aá])\s+(?:mi(?:s)?\s+)?(?:contacto|datos|consulta)\b/iu', $latest)) {
             return false; // These actions do not choose a unit; existing tools still require their own consent/policy.
         }
@@ -821,9 +821,10 @@ final class AgentCoordinator
             return false; // A callback needs consent/contact details, not a selected unit (EVP-268).
         }
         $inventory = app(PublicInventory::class);
+        $unitCode = '(?=[\p{L}\p{N}\-\/]*\p{N})[\p{L}\p{N}]++(?:[\-\/][\p{L}\p{N}]++)*+';
         foreach ($messages as $message) {
-            preg_match_all('/\b(?:el|la|lote|unidad|departamento|depto|terreno|casa|local|c[oó]digo)\s+((?:[\p{L}]+-)?\d+[\p{L}]?)(?![\p{L}\p{N}])/iu', (string) $message, $named);
-            if (preg_match('/^\s*((?:[\p{L}]+-)?\d+[\p{L}]?)\s*[?!.]?\s*$/u', (string) $message, $bare)) {
+            preg_match_all('/\b(?:el|la|lote|unidad|departamento|depto|terreno|casa|local|c[oó]digo)\s+('.$unitCode.')(?![\p{L}\p{N}\-\/])/iu', (string) $message, $named);
+            if (preg_match('/^\s*('.$unitCode.')\s*[?!.]?\s*$/u', (string) $message, $bare)) {
                 $named[1][] = $bare[1];
             }
             if ($named[1] !== []) {

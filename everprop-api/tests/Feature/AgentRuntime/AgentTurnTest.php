@@ -2072,6 +2072,83 @@ final class AgentTurnTest extends TestCase
         $this->assertFalse($check->invoke(app(AgentCoordinator::class), $resolved), 'a named public project can resolve a project question');
     }
 
+    public function test_social_reference_recognizes_complete_public_codes_without_accepting_a_visible_prefix(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        foreach (['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'] as $channel) {
+            foreach (['73-AP1-1' => 'public', '138-LOC-5' => 'public', 'AP8' => 'public', 'L/101/1' => 'public',
+                'foreign' => 'foreign', 'sold' => 'sold', 'deleted' => 'deleted', 'hidden' => 'hidden'] as $code => $visibility) {
+                $code = $visibility === 'public' ? $code : '73-AP1-1';
+                $f = $this->fixture();
+                $context = $this->context($f);
+                DB::table('properties')->where('public_id', $f['foreign'])->update(['code' => $code]);
+                if ($visibility !== 'foreign') {
+                    DB::table('properties')->where('public_id', $f['priced'])->update(['code' => $code,
+                        'status' => $visibility === 'sold' ? 'SOLD' : 'AVAILABLE', 'deleted_at' => $visibility === 'deleted' ? now() : null]);
+                }
+                if ($visibility !== 'public') {
+                    DB::table('properties')->where('public_id', $f['no_price'])->update(['code' => '73']);
+                }
+                if ($visibility === 'hidden') {
+                    $project = DB::table('projects')->insertGetId(['tenant_id' => $context->tenantId, 'public_id' => (string) Str::uuid(),
+                        'name' => 'Proyecto oculto', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+                    DB::table('project_landing')->insert(['tenant_id' => $context->tenantId, 'project_id' => $project,
+                        'slug' => 'evp277-hidden-'.$project, 'is_visible' => false, 'content' => '{}']);
+                    DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project]);
+                }
+                DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+                    ->update(['channel_type' => $channel]);
+                $sequence = (int) $this->state($f)->next_sequence;
+                DB::table('messages')->insert(['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId,
+                    'channel_account_id' => $context->channelAccountId, 'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+                    'message_type' => 'TEXT', 'text_body' => '¿Me pasás la ubicación de ese lote '.$code.'?', 'occurred_at' => now()]);
+                DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                    ->update(['next_sequence' => $sequence + 1]);
+                $reply = 'Queda en San Salvador de Jujuy.';
+                $llm = $this->llm([ScriptedLlm::tool('consultar_propiedad', ['unit_code' => $code]), ScriptedLlm::text($reply)]);
+
+                $this->assertSame('REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
+
+                $this->assertCount($visibility === 'public' ? 2 : 0, $llm->calls, $channel.': '.$code.' '.$visibility);
+                $trace = $this->trace($f);
+                $this->assertSame($visibility === 'public' ? ['consultar_propiedad'] : [], array_column($trace['tools'], 'name'));
+                if ($visibility === 'public') {
+                    $this->assertTrue($trace['tools'][0]['ok']);
+                }
+                $this->assertSame($visibility === 'public' ? $reply : '¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste.',
+                    DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+                        ->where('direction', 'OUTBOUND')->orderByDesc('sequence')->value('text_body'));
+                $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            }
+        }
+    }
+
+    public function test_social_reference_does_not_block_needing_an_advisor_for_an_unmapped_lot(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        foreach (['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'] as $channel) {
+            $f = $this->fixture();
+            $context = $this->context($f);
+            DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+                ->update(['channel_type' => $channel]);
+            $sequence = (int) $this->state($f)->next_sequence;
+            DB::table('messages')->insert(['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId,
+                'channel_account_id' => $context->channelAccountId, 'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+                'message_type' => 'TEXT', 'text_body' => 'Necesito un asesor para este lote.', 'occurred_at' => now()]);
+            DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                ->update(['next_sequence' => $sequence + 1]);
+            $llm = $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Necesita un asesor para este lote.'])]);
+
+            $this->assertSame('HANDOFF', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
+
+            $this->assertCount(1, $llm->calls, $channel);
+            $this->assertSame(['derivar_a_asesor'], array_column($this->trace($f)['tools'], 'name'));
+            $this->assertTrue($this->trace($f)['tools'][0]['ok']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $context->tenantId)->count());
+        }
+    }
+
     // ---- fixtures ------------------------------------------------------------------------
 
     /** @return array<string, mixed> */
