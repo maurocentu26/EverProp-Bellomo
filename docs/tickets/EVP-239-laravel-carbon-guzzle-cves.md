@@ -52,3 +52,17 @@ Local, Docker `everprop-api-php:local` (PHP 8.4) con MySQL 8.4 y Redis, en workt
 - Si `main` requiere el mismo lock para destrabar `API quality`, portar este cambio en una rama `hotfix/evp-239-laravel-carbon-guzzle-cves`.
 - Los PR abiertos contra `develop` (como #195) deberán traer `develop` una vez integrado este ticket para que `composer audit` pase en verde.
 - No requiere migraciones SQL ni cambios de variables de entorno.
+
+## 6. Port a `main` (`hotfix/evp-239-laravel-carbon-guzzle-cves`)
+
+- **Fecha y origen:** 2026-12-11, Claude Code (Opus 5.5) para Mauro Centurión. Port de `4c31103`, que entró a `develop` por #211, sobre `origin/main` (`2eac857`).
+- **Motivo:** el PR #214 (EVP-241) falla en `API quality / verify` porque `composer audit --locked` encuentra advisories sobre el lock de `main`.
+- **Qué cambia:** solo `everprop-api/composer.lock`, con `composer update laravel/framework:13.46.0 nesbot/carbon:3.15.2 guzzlehttp/guzzle:7.18.0 guzzlehttp/promises:2.6.2 guzzlehttp/psr7:2.13.7` sin `--with-dependencies`.
+  - `main` tenía las mismas versiones de partida que `develop`.
+  - El resultado son los mismos 6 cambios que en `develop`: `laravel/framework` v13.46.0, `nesbot/carbon` 3.15.2, `guzzlehttp/guzzle` 7.18.0, `guzzlehttp/promises` 2.6.2 y `guzzlehttp/psr7` 2.13.7, y se agrega `symfony/polyfill-time` v1.42.0.
+- **Dependencia con EVP-240:** este hotfix solo no deja `composer audit` en 0, porque quedan 3 advisories de `league/commonmark` 2.10.3 que corrige EVP-240 (`hotfix/evp-240-commonmark`). Combinados, sobre este lock más `league/commonmark` 2.10.11, el audit da **No security vulnerability advisories found**. Los dos PR tienen que entrar a `main`.
+- **Verificación local:** Docker con PHP 8.4 y MySQL 8.4. `bellomo_crm_test` se reconstruyó con el baseline (hash verificado) y los 19 forwards de `main`; `everprop:schema:verify --env=testing` pasa.
+  - `composer validate --strict`: válido.
+  - `composer audit --locked`: 3 advisories, todos de `league/commonmark` (EVP-240).
+  - `pint --test`: PASS (211 archivos). `phpstan analyse`: sin errores.
+  - `php artisan test`: 213 aprobados, 0 fallos (1510 assertions).
