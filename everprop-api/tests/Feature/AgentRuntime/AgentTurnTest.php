@@ -11,6 +11,7 @@ use App\Domain\AgentRuntime\Llm\LlmFailure;
 use App\Domain\AgentRuntime\Tools\ContactConfirmation;
 use App\Domain\AgentRuntime\Tools\ToolContext;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
+use App\Domain\Conversations\Jobs\DispatchOutboundJob;
 use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\Conversations\Services\InboundMessageService;
 use App\Domain\Identity\Enums\RoleCode;
@@ -1960,6 +1961,115 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'solo quería saber qué tienen');
         $this->assertSame(['UNSUPPORTED_UNIT'], $this->trace($f)['guard']);
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+    }
+
+    public function test_social_deictic_reference_without_mapping_never_reaches_model_or_inventory(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        foreach (['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'] as $channel) {
+            foreach (['¿Me pasás la ubicación de este?', 'Quiero saber dónde queda este de la publicación', '¿Dónde está ese lote?', '¿Dónde queda ese lote de Huasi?', '¿Dónde queda ese lote F-999?', '¿Dónde queda ese lote L-103?'] as $text) {
+                $f = $this->fixture();
+                $context = $this->context($f);
+                DB::table('properties')->where('public_id', $f['foreign'])->update(['code' => 'F-999']);
+                DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+                    ->update(['channel_type' => $channel]);
+                $sequence = (int) $this->state($f)->next_sequence;
+                DB::table('messages')->insert(['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId,
+                    'channel_account_id' => $context->channelAccountId, 'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+                    'message_type' => 'TEXT', 'text_body' => $text, 'metadata_json' => json_encode(['reply_to_mid' => 'unknown-story',
+                        'entry_context' => ['property_id' => $f['priced']]]), 'occurred_at' => now()]);
+                DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                    ->update(['next_sequence' => $sequence + 1]);
+                $llm = $this->llm([ScriptedLlm::tool('buscar_propiedades', []), ScriptedLlm::text('Ese lote queda en el catálogo.')]);
+
+                $this->assertSame('REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
+
+                $this->assertCount(0, $llm->calls, $text);
+                $this->assertSame('¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste.',
+                    DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+                        ->where('direction', 'OUTBOUND')->orderByDesc('sequence')->value('text_body'));
+                $run = DB::table('chatbot_runs')->where('tenant_id', $context->tenantId)->where('input_sequence', $sequence)->first();
+                $this->assertSame([], json_decode($run->trace_json, true)['tools']);
+                $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            }
+        }
+    }
+
+    public function test_social_reference_clarification_keeps_greetings_and_verified_explicit_units_working(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        foreach (['Hola', '¿Qué loteos tienen?', 'Busco lotes este fin de semana', 'Quiero que me llamen por ese lote.', 'Quiero hablar con un asesor por ese lote.', 'Anotá mi contacto por ese lote, soy Ana Prueba, ana@example.test.', '¿Me pasás la ubicación de ese lote L-101?'] as $text) {
+            $f = $this->fixture();
+            $context = $this->context($f);
+            DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+                ->update(['channel_type' => 'INSTAGRAM_DM']);
+            $sequence = (int) $this->state($f)->next_sequence;
+            DB::table('messages')->insert(['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId,
+                'channel_account_id' => $context->channelAccountId, 'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+                'message_type' => 'TEXT', 'text_body' => $text, 'occurred_at' => now()]);
+            DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                ->update(['next_sequence' => $sequence + 1]);
+            $steps = match ($text) {
+                '¿Me pasás la ubicación de ese lote L-101?' => [ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'L-101']), ScriptedLlm::text('Queda en San Salvador de Jujuy.')],
+                'Quiero hablar con un asesor por ese lote.' => [ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Pide una persona por este chat.'])],
+                'Anotá mi contacto por ese lote, soy Ana Prueba, ana@example.test.' => [ScriptedLlm::tool('registrar_contacto', ['contact_name' => 'Ana Prueba', 'contact_email' => 'ana@example.test', 'notes' => 'Quiere que lo contacten.'])],
+                default => [ScriptedLlm::text('Te ayudo con tu consulta.')],
+            };
+            $llm = $this->llm($steps);
+
+            $handoff = $text === 'Quiero hablar con un asesor por ese lote.';
+            $this->assertSame($handoff ? 'HANDOFF' : 'REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
+            $this->assertCount(count($steps), $llm->calls, $text);
+            $this->assertSame($handoff ? 'WAITING_HUMAN' : 'AI_ACTIVE', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $context->tenantId)->count());
+        }
+    }
+
+    public function test_social_reference_uses_only_this_conversations_visitor_and_public_tenant_inventory(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        $f = $this->fixture();
+        $context = $this->context($f);
+        $foreign = $this->fixture();
+        $other = $this->context($foreign);
+        DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+            ->update(['channel_type' => 'INSTAGRAM_DM']);
+        $sequence = (int) $this->state($f)->next_sequence;
+        DB::table('messages')->insert([
+            ['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId, 'channel_account_id' => $context->channelAccountId,
+                'sequence' => $sequence, 'direction' => 'OUTBOUND', 'sender_type' => 'BOT', 'message_type' => 'TEXT',
+                'text_body' => 'El lote L-101 que viste.', 'delivery_status' => 'SENT', 'occurred_at' => now(), 'created_at' => now()],
+            ['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId, 'channel_account_id' => $context->channelAccountId,
+                'sequence' => $sequence + 1, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT', 'message_type' => 'TEXT',
+                'text_body' => '¿Dónde queda ese lote?', 'delivery_status' => 'RECEIVED', 'occurred_at' => now(), 'created_at' => now()],
+            ['tenant_id' => $other->tenantId, 'conversation_id' => $other->conversationId, 'channel_account_id' => $other->channelAccountId,
+                'sequence' => (int) $this->state($foreign)->next_sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT', 'message_type' => 'TEXT',
+                'text_body' => 'Me interesa el lote L-101.', 'delivery_status' => 'RECEIVED', 'occurred_at' => now(), 'created_at' => now()],
+        ]);
+        DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+            ->update(['next_sequence' => $sequence + 2]);
+        $llm = $this->llm([ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'L-101']), ScriptedLlm::text('Queda en San Salvador de Jujuy.')]);
+
+        $this->assertSame('REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence + 1));
+        $this->assertCount(0, $llm->calls, 'another tenant and the bot do not select the property for this visitor');
+
+        DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', $sequence)->update(['direction' => 'INBOUND', 'sender_type' => 'CONTACT', 'text_body' => 'Me interesa el lote L-101.']);
+        $resolved = new ToolContext($context->tenantId, $context->conversationId, $context->contactId, $context->channelAccountId,
+            'INSTAGRAM_DM', $context->runId, $context->epoch, $sequence + 1, $context->traceId);
+        $this->assertFalse((new \ReflectionMethod(AgentCoordinator::class, 'socialReferenceMissing'))->invoke(app(AgentCoordinator::class), $resolved),
+            'a visible unit explicitly named by this visitor can resolve the subsequent deictic');
+
+        $projectId = DB::table('projects')->insertGetId(['tenant_id' => $context->tenantId, 'public_id' => (string) Str::uuid(),
+            'name' => 'Huasi', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+        DB::table('properties')->where('tenant_id', $context->tenantId)->where('public_id', $f['priced'])->update(['project_id' => $projectId]);
+        DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', $sequence)->update(['text_body' => 'Me interesa el proyecto Huasi.']);
+        $check = new \ReflectionMethod(AgentCoordinator::class, 'socialReferenceMissing');
+        $this->assertTrue($check->invoke(app(AgentCoordinator::class), $resolved), 'a project alone does not select that lot');
+        DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', $sequence + 1)->update(['text_body' => '¿Dónde queda ese proyecto?']);
+        $this->assertFalse($check->invoke(app(AgentCoordinator::class), $resolved), 'a named public project can resolve a project question');
     }
 
     // ---- fixtures ------------------------------------------------------------------------

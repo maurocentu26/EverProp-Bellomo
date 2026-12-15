@@ -7,6 +7,8 @@ use App\Domain\AgentRuntime\Llm\LlmClient;
 use App\Domain\AgentRuntime\Llm\LlmFailure;
 use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\AgentRuntime\Tools\ContactConfirmation;
+use App\Domain\AgentRuntime\Tools\ContactDetails;
+use App\Domain\AgentRuntime\Tools\PublicInventory;
 use App\Domain\AgentRuntime\Tools\ToolContext;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
 use App\Domain\Conversations\Exceptions\ConversationConflict;
@@ -228,6 +230,11 @@ final class AgentCoordinator
      */
     private function converse(ToolContext $context, string $channelType, array &$trace, array &$usage, bool $copilot = false): string
     {
+        if (! $copilot && $this->socialReferenceMissing($context)) {
+            $trace['clarification'] = 'SOCIAL_PUBLICATION';
+
+            return '¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste.';
+        }
         $maxIn = (int) config('agent.max_input_tokens');
         $maxOut = (int) config('agent.max_output_tokens');
         $history = $this->history($context);
@@ -788,6 +795,49 @@ final class AgentCoordinator
     private function visitorMessages(ToolContext $context): array
     {
         return array_column(array_filter($this->history($context), static fn (array $turn): bool => $turn['role'] === 'user'), 'content');
+    }
+
+    /** A social event/referral is not an inventory mapping; never pick its referent from a broad lookup. */
+    private function socialReferenceMissing(ToolContext $context): bool
+    {
+        if (! in_array($context->channelType, ['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'], true)) {
+            return false;
+        }
+        $messages = DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', '<=', $context->inputSequence)->where('direction', 'INBOUND')->where('sender_type', 'CONTACT')
+            ->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)->whereNotNull('text_body')
+            ->orderByDesc('sequence')->limit((int) config('agent.history_messages'))->pluck('text_body');
+        $latest = (string) ($messages->first() ?? '');
+        $projectQuestion = preg_match('/\b(?:este|ese|estos|esos)\s+(?:proyecto|loteo)\b/iu', $latest) === 1;
+        $unitQuestion = preg_match('/\b(?:este|ese|esta|esa|estos|esos|estas|esas)\s+(?:lote|unidad|departamento|depto|terreno|casa|local|inmueble|propiedad|publicaci[oó]n|anuncio|historia)\b|\b(?:este|ese|esta|esa)(?=\s*(?:[?!.;,:]|$)|\s+(?:todav[ií]a|sigue|a[uú]n|tiene|se|de|del)\b)/iu', $latest) === 1;
+        if (! $projectQuestion && ! $unitQuestion) {
+            return false;
+        }
+        if (preg_match('/\b(?:hablar|comunicarme)\b[^.!?\n]{0,60}\b(?:asesor|persona|alguien)\b|\b(?:pasame|derivame)\b[^.!?\n]{0,40}\b(?:asesor|persona|alguien)\b/iu', $latest)
+            || preg_match('/\b(?:anot[aá](?:me)?|registr[aá](?:me)?|guard[aá])\s+(?:mi(?:s)?\s+)?(?:contacto|datos|consulta)\b/iu', $latest)) {
+            return false; // These actions do not choose a unit; existing tools still require their own consent/policy.
+        }
+        if (app(ContactDetails::class)->phoneRequested($context)) {
+            return false; // A callback needs consent/contact details, not a selected unit (EVP-268).
+        }
+        $inventory = app(PublicInventory::class);
+        foreach ($messages as $message) {
+            preg_match_all('/\b(?:el|la|lote|unidad|departamento|depto|terreno|casa|local|c[oó]digo)\s+((?:[\p{L}]+-)?\d+[\p{L}]?)(?![\p{L}\p{N}])/iu', (string) $message, $named);
+            if (preg_match('/^\s*((?:[\p{L}]+-)?\d+[\p{L}]?)\s*[?!.]?\s*$/u', (string) $message, $bare)) {
+                $named[1][] = $bare[1];
+            }
+            if ($named[1] !== []) {
+                return $inventory->query($context->tenantId)->whereIn('p.code', $named[1])->count('p.id') !== 1;
+            }
+            if ($projectQuestion && preg_match('/\b(?:proyecto|loteo)\s+([\p{L}][\p{L}\p{N} -]{1,159})/iu', (string) $message, $project)) {
+                $name = '%'.addcslashes(trim($project[1]), '%_\\').'%';
+                if ($inventory->query($context->tenantId)->where('pr.name', 'like', $name)->distinct()->count('pr.id') === 1) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
