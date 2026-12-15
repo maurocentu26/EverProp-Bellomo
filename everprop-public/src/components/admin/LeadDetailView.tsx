@@ -992,6 +992,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
             disabled={readOnlyProfile || savingClientProfile}
             showSensitive={!readOnlyProfile}
             createdAt={lead.createdAt}
+            lockDocumentNumber={/\d/.test(mapApiProfile(lead.profile).personal.documentNumber)}
           />
         </section>
       )}

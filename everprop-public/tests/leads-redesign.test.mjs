@@ -10,7 +10,7 @@ const source = fs.readFileSync(new URL('../src/components/admin/NewLeadForm.tsx'
 const profileLib = { exports: {}, Date };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/lead-extended-profile.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, profileLib);
 const discardReasons = (() => { const context = { exports: {} }; vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/lead-discard-reason.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context); return context.exports; })();
-function formView({ fail = false, dirty = false } = {}) {
+function formView({ fail = false, dirty = false, props = {} } = {}) {
   const state = [], calls = [], errors = [];
   let cursor = 0, values = { name: 'Cliente ejemplo', phone: '3415550100', email: '', origin: 'WhatsApp', stage: 'new', priority: 'NORMAL', budget: '1200', currency: 'USD', notes: 'Consultar lote', agentId: 'a1' };
   const jsx = (type, props) => ({ type, props });
@@ -33,12 +33,13 @@ function formView({ fail = false, dirty = false } = {}) {
     '@/components/admin/LeadTable': { STAGE_LABELS: { new: { label: 'Nuevo' } } },
     '@/lib/lead-interests': { isProjectUnit: () => false },
     '@/lib/lead-extended-profile': profileLib.exports,
-    '@/lib/everprop-api': { createEverpropLead: async data => { calls.push(['save', data]); if (fail) throw Error('Sin conexión'); return { id: 'created' }; } },
+    '@/lib/everprop-api': { createEverpropLead: async data => { calls.push(['save', data]); if (fail) throw Error('Sin conexión'); return { id: 'created' }; },
+      updateEverpropLead: async (id, data) => { calls.push(['update', id, data]); return {}; } },
     '@/lib/lead-discard-reason': discardReasons,
   };
   const context = { exports: {}, console: { error: () => {} }, Date, crypto: { randomUUID: () => "new-lead" }, require: name => dependencies[name] || components };
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, context);
-  const render = () => { cursor = 0; return context.exports.NewLeadForm({}); };
+  const render = () => { cursor = 0; return context.exports.NewLeadForm(props); };
   const text = node => node == null ? '' : ['string', 'number'].includes(typeof node) ? String(node) : Array.isArray(node) ? node.map(text).join(' ') : text(node.props?.children);
   function find(node, predicate) {
     if (!node || typeof node !== 'object') return;
@@ -188,4 +189,95 @@ test('EVP-69 cancelling a visit identifies client, unit, contacts and Argentine 
   button('Cancelar cita').props.onClick();
   await button('Sí, cancelar cita').props.onClick();
   assert.deepEqual(calls, ['v1']);
+});
+
+// EVP-262: the lead name is editable on edit and on "completar ficha"; the DNI locks once stored.
+const editingLead = (documentNumber) => ({ id: 'lead-1', name: 'Cliente ejemplo', phone: '3415550100', email: '', origin: 'WhatsApp', stage: 'new', notes: '', agentId: 'a1',
+  interests: [], propertyIds: [], unitIds: [], createdAt: '2026-12-01T12:00:00Z', profile: documentNumber ? { personal: { documentNumber } } : null });
+
+test('EVP-262 editing a lead keeps the name editable and saves the new trimmed name', async () => {
+  const view = formView({ props: { isEditing: true, initialLead: editingLead('30.123.456') } });
+  const nameField = view.find(view.render(), node => node.type === 'Controller' && node.props.name === 'name');
+  const nameInput = view.find(nameField.props.render({ field: { name: 'name', value: 'Cliente ejemplo' }, fieldState: { invalid: false } }), node => node.props?.id === 'lead-name');
+  assert.ok(nameInput);
+  assert.ok(!nameInput.props.disabled && !nameInput.props.readOnly);
+  assert.equal(view.text(view.render()).includes('Bloqueado en edición'), false);
+  view.setValues({ name: '  Nombre Nuevo  ' });
+  view.submit();
+  await view.button('Confirmar y guardar').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  const update = view.calls.find(call => call[0] === 'update');
+  assert.ok(update, 'updateEverpropLead called');
+  assert.equal(update[1], 'lead-1');
+  assert.equal(update[2].name, 'Nombre Nuevo');
+});
+
+test('EVP-262 the lead form locks the DNI only when the lead already has one stored', () => {
+  const section = lead => {
+    const view = formView({ props: { isEditing: true, initialLead: lead } });
+    view.find(view.render(), node => node.type === 'details').props.onToggle({ currentTarget: { open: true } });
+    return view.find(view.render(), node => node.props?.idPrefix === 'lead-form-client');
+  };
+  assert.equal(section(editingLead('30.123.456')).props.lockDocumentNumber, true);
+  assert.equal(section(editingLead('  ')).props.lockDocumentNumber, false);
+  assert.equal(section(editingLead(null)).props.lockDocumentNumber, false);
+  assert.equal(section(editingLead('S/D')).props.lockDocumentNumber, false); // no digits: not a DNI yet, like the API
+});
+
+test('EVP-262 "completar ficha" in the drawer does not disable the name', () => {
+  const file = ts.createSourceFile('NewLeadDrawer.tsx', fs.readFileSync(new URL('../src/components/admin/NewLeadDrawer.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const attributes = [];
+  const visit = node => {
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      const names = node.attributes.properties.filter(ts.isJsxAttribute).map(attribute => [attribute.name.getText(), attribute.initializer?.getText()]);
+      if (names.some(([name, value]) => name === 'id' && value === '"lead-name"')) attributes.push(...names.map(([name]) => name));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  assert.ok(attributes.includes('id'), 'name input found');
+  assert.equal(attributes.includes('disabled'), false);
+  assert.equal(attributes.includes('readOnly'), false);
+});
+
+function profileSectionView(props) {
+  const jsx = (type, nodeProps) => ({ type, props: nodeProps });
+  const dependencies = {
+    react: { useState: initial => [initial, () => {}], useEffect: () => {} },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'lucide-react': new Proxy({}, { get: (_, key) => key }),
+    '@/data/admin-sample': { JUJUY_CITIES: [] },
+    '@/lib/data-mode': { isMockDataMode: true },
+    '@/lib/everprop-api': { loadEverpropProfileSuggestions: async () => null },
+    '@/lib/lead-extended-profile': profileLib.exports,
+    '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
+  };
+  const context = { exports: {}, require: name => dependencies[name] ?? new Proxy({}, { get: (_, key) => key }) };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/components/admin/LeadExtendedProfileSection.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  const value = profileLib.exports.emptyProfile();
+  value.personal.documentNumber = '30.123.456';
+  const tree = context.exports.LeadExtendedProfileSection({ idPrefix: 'x', value, onChange: () => {}, ...props });
+  const all = [];
+  const walk = node => { if (Array.isArray(node)) return node.forEach(walk); if (!node || typeof node !== 'object') return; all.push(node); walk(node.props?.children); };
+  walk(tree);
+  const text = node => node == null || typeof node === 'boolean' ? '' : ['string', 'number'].includes(typeof node) ? String(node) : Array.isArray(node) ? node.map(text).join(' ') : text(node.props?.children);
+  return { input: id => all.find(node => node.type === 'input' && node.props.id === id), copy: text(tree) };
+}
+
+test('EVP-262 LeadExtendedProfileSection locks only the DNI when lockDocumentNumber is set', () => {
+  const locked = profileSectionView({ lockDocumentNumber: true });
+  const dni = locked.input('x-personal-documentNumber');
+  assert.equal(dni.props.disabled, true);
+  assert.equal(dni.props.readOnly, true);
+  assert.ok(locked.copy.includes('Bloqueado en edición'));
+  assert.ok(locked.copy.includes('El DNI del contacto no se puede modificar una vez cargado.'));
+  for (const id of ['x-personal-taxId', 'x-personal-taxCondition', 'x-personal-nationality', 'x-guarantor-documentNumber']) {
+    assert.ok(!locked.input(id).props.disabled, id);
+  }
+
+  const open = profileSectionView({ lockDocumentNumber: false });
+  assert.ok(!open.input('x-personal-documentNumber').props.disabled);
+  assert.ok(!open.input('x-personal-documentNumber').props.readOnly);
+  assert.equal(open.copy.includes('Bloqueado en edición'), false);
+  assert.ok(!profileSectionView({}).input('x-personal-documentNumber').props.disabled);
 });
