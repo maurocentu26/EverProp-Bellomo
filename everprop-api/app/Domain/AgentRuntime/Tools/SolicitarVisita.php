@@ -33,7 +33,8 @@ final class SolicitarVisita implements AgentTool
     {
         return 'Registra una SOLICITUD de visita con 1 a 3 franjas preferidas. No confirma la visita: un asesor la confirma después. '
             .'Cada franja lleva inicio y fin en hora LOCAL del tenant (YYYY-MM-DDTHH:MM, sin convertir a UTC), y su zona IANA informada por el servidor. '
-            .'No agregues Z; un offset solo se acepta si coincide con esa hora local. La zona y el offset nunca pueden cambiar la hora que pidió el cliente.'.PublicInventory::PROPERTY_REF_HINT;
+            .'No agregues Z; un offset solo se acepta si coincide con esa hora local. La zona y el offset nunca pueden cambiar la hora que pidió el cliente. '
+            .'Si ya tenés el código exacto escrito por el visitante y su franja completa (inicio y fin), usá unit_code directamente: no necesitás buscar ni consultar la propiedad antes.'.PublicInventory::PROPERTY_REF_HINT;
     }
 
     public function schema(): array
