@@ -17,6 +17,7 @@ use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Queue\ClearableQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -1718,7 +1719,9 @@ final class AgentTurnTest extends TestCase
             $this->travel(3)->seconds();
             $work();
         } finally {
-            Queue::connection($connection)->clear($queue);
+            /** @var ClearableQueue $connectionQueue */
+            $connectionQueue = Queue::connection($connection);
+            $connectionQueue->clear($queue);
         }
 
         $this->assertCount(1, $llm->calls);

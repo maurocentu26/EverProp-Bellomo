@@ -69,7 +69,7 @@ final class PromptBuilder
     {
         return <<<'PHASE'
         Fase final de este turno: las consultas o acciones anteriores ya terminaron. Respondé con sus resultados verificados o pedí una aclaración.
-        No invoques solicitar_visita, registrar_contacto, registrar_interes, buscar_propiedades ni consultar_propiedad en esta fase, aunque una regla anterior los indique. Si consultaste por un proyecto y el cliente no eligió una publicación, no elijas una unidad por el cliente: pedí que precise qué publicación le interesa, sin escribir códigos internos.
+        No invoques solicitar_visita, registrar_contacto, registrar_interes, buscar_propiedades ni consultar_propiedad en esta fase, aunque una regla anterior los indique. Si el cliente pide visitar con día y horario concretos, pero sólo identificó un proyecto sin elegir una publicación, no elijas una unidad por el cliente: pedí que precise qué publicación le interesa, sin escribir códigos internos. Esa aclaración se limita al pedido de visita por proyecto con franja concreta y sin unidad elegida. Fuera de ese caso, no exijas elegir una unidad para derivar a un cliente ya calificado: si corresponde QUALIFIED_LEAD y derivar_a_asesor está ofrecida, usala en este turno sin nuevas preguntas.
         No afirmes una acción que no esté respaldada por los resultados de este turno.
         PHASE.($handoffAllowed
             ? "\nLa única herramienta disponible es derivar_a_asesor; usala solo si corresponde según las reglas anteriores. Si no hace falta un asesor, respondé en texto."
