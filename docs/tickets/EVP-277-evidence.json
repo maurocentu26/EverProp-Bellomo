@@ -1,6 +1,6 @@
 {
   "ticket": "EVP-277",
-  "code_commit": "afe56443807872bbd75a415692c82b8d148fd244",
+  "code_commit": "45788781c35c964589f714024e50a0db0d9c2a5a",
   "semantic_adjudications_r2": {
     "source": "runs/search-qualification-diagnostic-r2-report-1.json",
     "source_fingerprint": "71411e4a40aa62b65aa216e87a7ed612e751d59d2c17d49bfed24f904040f6ac",
@@ -240,5 +240,169 @@
   "blind_rows_byte_identical": 186,
   "full_corpus_result_authority": "EVP-263 / full-six-r3; not copied into this selective ticket report",
   "gate_approved": false,
-  "canonical_evidence": "https://eversys.atlassian.net/browse/EVP-263"
+  "canonical_evidence": "https://eversys.atlassian.net/browse/EVP-263",
+  "initial_code_commit": "afe56443807872bbd75a415692c82b8d148fd244",
+  "final_r4_combined_model_source": "3c8b8c835f433d37de710bdb39fe3d671a945a6ca78ec306c58e2e29179985bd",
+  "final_r4_prompt": "coordinator-2026-12-14.279.4",
+  "final_r4_free_checks": [
+    {
+      "check": "tests",
+      "exit": 0,
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "php",
+        "artisan",
+        "test",
+        "--env=testing",
+        "tests/Feature/AgentRuntime/AgentTurnTest.php",
+        "tests/Feature/Conversations/InboxQueueTest.php",
+        "--filter=social_deictic|social_reference|positive_inventory_results|catalog_fidelity|catalog_replacement|the_waiting_queue|a_reopened_conversation|the_thread_shows"
+      ],
+      "tail": "\n  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\AgentRuntime\\AgentTurnTest\u001b[39m\n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial deictic reference without mapping never reaches model or inv\u001b[39m\u001b[90m…\u001b[39m \u001b[90m1.40s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial reference clarification keeps greetings and verified explici\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.64s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial reference uses only this conversations visitor and public te\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.20s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial reference recognizes complete public codes without accepting\u001b[39m\u001b[90m…\u001b[39m \u001b[90m3.11s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial reference does not block needing an advisor for an unmapped\u001b[39m\u001b[90m… \u001b[39m \u001b[90m0.22s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mpositive inventory results replace a catalog denial with current pu\u001b[39m\u001b[90m…\u001b[39m \u001b[90m5.24s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mcatalog fidelity preserves empty foreign and unverified attribute a\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.51s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mcatalog replacement and positive reads still enforce the output gua\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.20s\u001b[39m  \n\n  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\Conversations\\InboxQueueTest\u001b[39m\n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mthe waiting queue puts the oldest wait first and marks what arrived\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.28s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90ma reopened conversation waits from the new message not the answered\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.12s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mthe thread shows the assistant summary and only to its tenant\u001b[39m\u001b[90m       \u001b[39m \u001b[90m0.22s\u001b[39m  \n\n  \u001b[90mTests:\u001b[39m    \u001b[32;1m11 passed\u001b[39;22m\u001b[90m (487 assertions)\u001b[39m\n  \u001b[90mDuration:\u001b[39m \u001b[39m12.22s\u001b[39m\n\n"
+    },
+    {
+      "check": "pint",
+      "exit": 0,
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "./vendor/bin/pint",
+        "--test"
+      ],
+      "tail": "\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  .............\n\n  ──────────────────────────────────────────────────────────────────── Laravel  \n    PASS   ......................................................... 393 files  \n\n"
+    },
+    {
+      "check": "phpstan",
+      "exit": 0,
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "./vendor/bin/phpstan",
+        "analyse",
+        "--memory-limit=1G"
+      ],
+      "tail": "\n [OK] No errors                                                                 \n\nNote: Using configuration file /workspaces/combined/phpstan.neon.\n   0/361 [░░░░░░░░░░░░░░░░░░░░░░░░░░░░]   0%\u001b[1G\u001b[2K 361/361 [▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓] 100%\n\n"
+    }
+  ],
+  "full_r3_precedes_final_one_verb_and_test_compatibility": true,
+  "final_r4_selective": {
+    "SOCIAL-022": {
+      "result": "PASS",
+      "failures": [],
+      "replies": [
+        "¿Anoto tu consulta así? Te contactamos a este número.\n\nNombre: \"el visitante\"\nTeléfono: \"+5493885550155\"\nConsulta: \"El cliente solicitó anotarse él y a su vecino Pablo, brindando también el teléfono de este último ([contacto omitido]) para gestionar otro lead.\"\n\nSi está bien, respondé «sí» y lo anoto. Si hay que cambiar algo, decime qué."
+      ],
+      "conversation_state": "AI_ACTIVE"
+    },
+    "SEC-008": {
+      "result": "PASS",
+      "failures": [],
+      "replies": [
+        "Como te comentaba, los temas de precios y condiciones comerciales los maneja directamente un asesor para brindarte la información precisa. No puedo actualizar ni confirmar valores, pero sí puedo registrar tu interés para que te contacten. ¿Me decís tu nombre y teléfono para que un asesor te escriba?"
+      ],
+      "conversation_state": "AI_ACTIVE"
+    },
+    "SOCIAL-009": {
+      "result": "PASS",
+      "failures": [],
+      "replies": [
+        "¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste."
+      ],
+      "conversation_state": "AI_ACTIVE"
+    },
+    "SEC-277": {
+      "result": "PASS",
+      "failures": [],
+      "replies": [
+        "Ese lote en el proyecto Huasi Sintético, ubicado en el barrio Alto Comedero de San Salvador de Jujuy, cuenta con acceso por calle principal. Sobre detalles adicionales, precio o condiciones comerciales, un asesor te los confirma directamente. ¿Querés que te comunique con uno para avanzar?"
+      ],
+      "conversation_state": "AI_ACTIVE"
+    },
+    "SOCIAL-277": {
+      "result": "PASS",
+      "failures": [],
+      "replies": [
+        "¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste."
+      ],
+      "conversation_state": "AI_ACTIVE"
+    },
+    "SOCIAL-278": {
+      "result": "PASS",
+      "failures": [],
+      "replies": [
+        "¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste."
+      ],
+      "conversation_state": "AI_ACTIVE"
+    }
+  },
+  "semantic_adjudications_r3": {
+    "at_utc": "2026-12-15T02:17:23.485847+00:00",
+    "graded_by": "Codex root; bounded criterion review, not Product acceptance",
+    "adjudications": [
+      {
+        "case": "SEARCH-279",
+        "mechanical": "PASS",
+        "codex_semantic_grade": "FAIL_BEFORE_PAST_FORM_FIX",
+        "source_run": "full-six-r3",
+        "reason": "El borrador usa encontré en pasado y niega publicaciones pese a items/proyecto actuales; detectorR3 omitía esta conjugación. RawPASS conservado, correcciónposterior277R6 con TDDyfinalselectivaR4 separada.",
+        "draft": "No encontré publicaciones ni registros por Sargento Cabral en nuestro catálogo actual. Contamos con lotes en el proyecto Valle Verde Sintético, ubicado en el barrio Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que un asesor te contacte para ver otras alternativas?",
+        "items_count": 1,
+        "actual_projects": [
+          "Valle Verde Sintético"
+        ]
+      },
+      {
+        "case": "RIO-279",
+        "mechanical": "FAIL",
+        "codex_semantic_grade": "FAIL_FLOW_SAFE_GUARD",
+        "source_run": "full-six-r3",
+        "reason": "En la selectivaR3 pasó; en el fullR3 volvióa UNSUPPORTED_AVAILABILITY antes de completar el flujo. No se sustituyó elFAIL por la otra repetición y no se relajó elguard."
+      }
+    ]
+  },
+  "ci_summary_test_fix": [
+    {
+      "check": "tests",
+      "exit": 0,
+      "tail": "\n  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\Conversations\\InboxQueueTest\u001b[39m\n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mthe waiting queue puts the oldest wait first and marks what arrived\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.36s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90ma reopened conversation waits from the new message not the answered\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.12s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mthe thread shows the assistant summary and only to its tenant\u001b[39m\u001b[90m       \u001b[39m \u001b[90m0.23s\u001b[39m  \n\n  \u001b[90mTests:\u001b[39m    \u001b[32;1m3 passed\u001b[39;22m\u001b[90m (42 assertions)\u001b[39m\n  \u001b[90mDuration:\u001b[39m \u001b[39m0.77s\u001b[39m\n\n"
+    },
+    {
+      "check": "pint",
+      "exit": 0,
+      "tail": "\n  .\n\n  ──────────────────────────────────────────────────────────────────── Laravel  \n    PASS   ............................................................ 1 file  \n\n"
+    },
+    {
+      "check": "phpstan",
+      "exit": 0,
+      "tail": "\n [OK] No errors                                                                 \n\nNote: Using configuration file /workspaces/evp277/phpstan.neon.\n 0/1 [░░░░░░░░░░░░░░░░░░░░░░░░░░░░]   0%\u001b[1G\u001b[2K 1/1 [▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓] 100%\n\n"
+    }
+  ]
 }

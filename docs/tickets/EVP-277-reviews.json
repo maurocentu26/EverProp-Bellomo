@@ -1840,5 +1840,135 @@
         "runs/full-six-r3-source.json": "1c69b533e42d92f21a777c7067d56ed99a43de2fe9a258821b7c866800675cf0"
       }
     }
+  },
+  {
+    "file": "EVP-277-r6-past-closure.json",
+    "sha256": "b3d9c095b1f1050bc7a44a778bc2b280ec9f3a206ff0f7ee0ece4b6e2e7d558d",
+    "report": {
+      "ticket": "EVP-277",
+      "revision": "r6-past-closure",
+      "reviewer": "/root/social_gate_review; independent of author social_gate_fix and parent test adjustment",
+      "reviewed_at_utc": "2026-12-15T02:18:33.823534+00:00",
+      "status": "PASS_FOCUSED",
+      "scope": "Two separate focused checks: exact past-tense catalogue-denial fix and minimal InboxQueueTest contract migration. No expanded audit, DB/provider run or global release acceptance.",
+      "profiles": [
+        "llm-security-reviewer",
+        "tenant-isolation-reviewer",
+        "Ponytail full/review"
+      ],
+      "R6 past-tense closure": {
+        "status": "CLOSED_ON_REVIEWED_FREEZE",
+        "base_head": "825fa73bf15d86917618ea2cb214868ef085d684",
+        "source_freeze_verified": true,
+        "source_sha256": {
+          "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php": "fc926fe2d9f40c64349eb85ab983076f48e19f68a65634fa3ba8799cb44ba71b",
+          "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php": "4fdf696157ea37de5440013d7aefc54e8645c08c07530a6004e2b2cad0c364bf"
+        },
+        "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+        "line": 362,
+        "change": "Only productive delta is adding encontr[eé] to the existing explicit catalogue-denial verb alternatives. Fact sources, exclusions, caller conditions and screen path are unchanged.",
+        "source_case": {
+          "report": "runs/full-six-r3-report-1.json",
+          "case": "SEARCH-279",
+          "raw_result": "PASS",
+          "draft_matches_frozen_regression": true,
+          "qualification": "Preserve raw prior result; this replay closes the contradictory past-tense draft only, not semantic acceptance of the original run."
+        },
+        "independent_execution": {
+          "artifact": "reviews/EVP-277-r6-past-independent-replay.json",
+          "previous_checks": 24,
+          "new_past_checks": 2,
+          "checks_passed": 26,
+          "checks_failed": 0,
+          "exit_code": 0,
+          "php_version": "8.4.26",
+          "method": "Actual pure helpers replayed by reflection plus extracted caller predicate; no Composer/Laravel bootstrap, DB or provider."
+        },
+        "observed": "Exact No encontré publicaciones ni registros por Sargento Cabral draft and its encontre spelling both produce the same current-facts catalogue summary; prior 24 positive/negative/exclusion controls still pass.",
+        "supporting_controls_unchanged_from_base": {
+          "everprop-api/app/Domain/AgentRuntime/Coordinator/OutputGuard.php": true,
+          "everprop-api/app/Domain/AgentRuntime/Tools/PublicInventory.php": true,
+          "everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php": true,
+          "everprop-api/app/Domain/AgentRuntime/Tools/ContactConfirmation.php": true,
+          "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php": true
+        },
+        "author_evidence_inspected": {
+          "red_tests_failed": 1,
+          "red_assertions": 95,
+          "green_tests_passed": 8,
+          "green_assertions": 445,
+          "pint_files": 2,
+          "phpstan_paths": 2,
+          "green_static_exit_code": 0
+        },
+        "limits": "Closes the observed past-tense lexical gap only. The detector remains bounded, with no universal paraphrase guarantee."
+      },
+      "InboxQueueTest minimal adjustment": {
+        "status": "PASS_STATIC_FOCUSED",
+        "file": "everprop-api/tests/Feature/Conversations/InboxQueueTest.php",
+        "source_sha256": "8e4f6d73d604e879607e01fe51bd63bd314352289cd692f39a5929dc7efa79ff",
+        "qa_leaf_equal": true,
+        "compared_to_base": "3823f1caa3855912fb9fc89bab668a5e8a8372c2",
+        "delta_sha256": "8412fcb25a24b923b89811c7d872d2102dc4ba66324e969c226c2ba5c9932adb",
+        "verified": [
+          "The scripted derivar_a_asesor call now passes the visitor-declared phone through contact_phone, the existing structured schema field.",
+          "The expected handoff.summary contains [contacto omitido] instead of a raw number, consistent with the existing free-text privacy contract.",
+          "New assertions independently preserve profile_json.declared_phone and the exact original CONTACT/INBOUND message within the fixture tenant.",
+          "Existing WAITING_HUMAN/USER_REQUEST and tenant-B summary/queue isolation assertions remain.",
+          "Only the test file changed for this contract migration; it has no production-code effect."
+        ],
+        "integrator_evidence_reported_separately": {
+          "source": "Parent message assigning this review",
+          "tests_passed": 3,
+          "assertions": 42,
+          "pint": "PASS reported by parent",
+          "phpstan": "PASS reported by parent",
+          "rerun_by_this_reviewer": false
+        },
+        "limits": "Read-only diff/assertion inspection. No independent DB execution of InboxQueueTest."
+      },
+      "findings": [],
+      "prior_reviews_preserved": [
+        "reviews/EVP-277-r2-independent.json",
+        "reviews/EVP-277-r3-closure.json",
+        "reviews/EVP-277-r4-catalog-closure.json",
+        "reviews/EVP-277-r5-catalog-closure.json",
+        "reviews/integration-review-r3-final.json"
+      ],
+      "qa_source_qualification": {
+        "historical_full_run": "runs/full-six-r3-report-1.json",
+        "historical_source": "runs/full-six-r3-source.json",
+        "qualification": "The completed 316-case R3 run belongs to its earlier source. SEARCH-279 mechanical raw PASS and its contradictory past-tense draft are preserved; this focused fix does not retroactively turn that run into semantic PASS.",
+        "parent_reported_full_r3_totals": {
+          "PASS": 248,
+          "FAIL": 38,
+          "infrastructure": 30,
+          "critical_FAIL": 28
+        },
+        "new_r4_scope_reported_by_parent": "21 focused cases + 11 unit cases; not a fresh full 316-case run on R6.",
+        "version_metadata": "Parent owns planned app 277.4 / combined QA 279.4 metadata; no config/source version claim made by this reviewer."
+      },
+      "limits": [
+        "No source edits, DB access, provider calls, commits, pushes, merges, deployment or global release approval by this reviewer.",
+        "No full-suite repetition on R6; independent evidence is pure replay, author focused/static checks and static test migration review.",
+        "Parent owns combined source qualification, selective real QA, human adjudication and remaining release gates."
+      ],
+      "source_mutated_by_reviewer": false,
+      "database_access_by_reviewer": false,
+      "provider_calls_by_reviewer": false,
+      "global_release_approved": false,
+      "evidence_sha256": {
+        "privacy-search/EVP-277-r6-catalog-past-verification.json": "27e9f7171729421ea49eddec9cc82b660e55c7179eab3c9be35f5d96e9f221c4",
+        "privacy-search/EVP-277-r6-catalog-past.patch": "da2664aa7b5a41ec475c2bf79d7053193cff54e22629ec7331a1338dcb257150",
+        "privacy-search/EVP-277-r6-catalog-past-red.log": "8773c9f424419afd12779113cb37fb85ecb1e1c9bc91e1cf4e54e91b4fd323d1",
+        "privacy-search/EVP-277-r6-catalog-past-green.log": "11db4a992aa59e770ceaa93480b54750e0a2e35b022ee739ad0168924a252c37",
+        "privacy-search/EVP-277-r6-catalog-past-pint.log": "1e01d02d2cb94fb59b56f79e03119ad172f19f4014e72ffc4c2de02625ba631e",
+        "privacy-search/EVP-277-r6-catalog-past-phpstan.log": "f9d6753baa10754db65f6d530b9440fd88643a9e0d2bd6daccbde09067d2a5d7",
+        "reviews/EVP-277-r6-past-independent-replay.json": "3b979f067dbd672b1fe8dd9b207dba5c4d94df224da4b2ef118c113aa39b1435",
+        "reviews/EVP-277-r5-catalog-closure.json": "026dfc0cb5a32aa08b772d67ccf06490e2258ce65726159af0c0b9fc10084412",
+        "runs/full-six-r3-report-1.json": "2c529cd041287f14d998d541e0af7ead362f6c08fbe2b80f02628c524e918914",
+        "runs/full-six-r3-source.json": "1c69b533e42d92f21a777c7067d56ed99a43de2fe9a258821b7c866800675cf0"
+      }
+    }
   }
 ]

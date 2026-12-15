@@ -1,6 +1,6 @@
 # EVP-277 — Privacidad de resúmenes y fidelidad del contexto social
 
-Corte vigente: código `afe56443807872bbd75a415692c82b8d148fd244`. La selectiva conjunta terminó 17 PASS / 4 FAIL, con aceptación y contratos pendientes detallados al final. Las comprobaciones intermedias conservan su alcance original.
+Corte vigente: código `45788781c35c964589f714024e50a0db0d9c2a5a`. La selectiva conjunta terminó 17 PASS / 4 FAIL, con aceptación y contratos pendientes detallados al final. Las comprobaciones intermedias conservan su alcance original.
 
 
 Rama `ticket/EVP-277-privacidad-contexto-social` · base `3823f1c` · fecha 2026-12-14 · Codex para Álvaro Ruggeri. Código y revisiones vigentes identificados en el cierre del integrador.
@@ -51,7 +51,7 @@ TDD de esta ampliación: el test esperaba 0 llamadas de modelo y observó 2 ante
 
 Regresión final posterior al corte y helper compartido: **87 pasadas /1241 aserciones /1 benchmark optativo omitido**; `EVP-277-reopened-regressions.log`, PHP8.4/MySQL8.4. La fuente congelada mantiene los hashes de `EVP-277-reopened-verification.json`.
 
-## Entrega final del integrador — 2026-12-14
+## Entrega R3 del integrador — 2026-12-14
 
 Código del ticket: `afe56443807872bbd75a415692c82b8d148fd244`. Base de los seis tickets nuevos: `origin/develop` `3823f1caa3855912fb9fc89bab668a5e8a8372c2`. El commit posterior de documentación no modifica la fuente probada.
 
@@ -77,5 +77,17 @@ Selectiva final de los tickets: 17 PASS / 4 FAIL. La corrida global de 316 casos
 Integración: las ramas separadas pisan PromptBuilder, Coordinator, ContactDetails, runner, tests y versión. El parche y el manifiesto fuente conjuntos, revisiones y resultados brutos están en el paquete de evidencias de [EVP-263](https://eversys.atlassian.net/browse/EVP-263). Resolver esas coincidencias conservando todos los deltas, no elegir un archivo entero de una rama. Ningún merge fue ejecutado por Codex.
 
 No existe un mapping servidor de story/ad a propiedad acreditado en el pipeline actual. El corte de aclaración es determinista y puede usar cero llamadas LLM aun en una corrida configurada con Gemini. La privacidad y el resultado completo de SOCIAL-022 se informan por separado.
+
+## Entrega final R4 y compatibilidad de inbox — 2026-12-14
+
+Código vigente: `45788781c35c964589f714024e50a0db0d9c2a5a`. Fuente QA final `3c8b8c835f433d37de710bdb39fe3d671a945a6ca78ec306c58e2e29179985bd`, prompt `coordinator-2026-12-14.279.4`.
+
+El full R3 reveló un PASS mecánico de SEARCH-279 que seguía negando publicaciones con «no encontré». Se preserva ese resultado y su rechazo semántico en `semantic-adjudications-r3.json`; el ajuste final agrega solamente `encontr[eé]` al detector, con reproducción exacta en rojo y regresión en verde. No cambia consultas, herramientas, permisos ni persistencia. La revisión independiente R6 verificó 26/26 controles y hashes.
+
+CI detectó además una expectativa antigua en `InboxQueueTest` que exigía un teléfono en el resumen libre. Se actualizó para exigir `[contacto omitido]`, pasando el teléfono propio por `contact_phone` y verificando que siga en `profile_json.declared_phone` y en el mensaje original. Tres pruebas / 42 aserciones, Pint y PHPStan PASS. No se quitó la comprobación entre tenants ni se debilitó la privacidad para conservar el test viejo.
+
+Validación conjunta de la fuente final: **11 pruebas focales / 487 aserciones**, Pint completo 393 archivos y PHPStan completo 361 archivos PASS. Selectiva Gemini final R4: **17 PASS / 4 FAIL**; los seis casos de este ticket pasan. Raw FAIL siguen CRM-004, RIO-028, SEARCH-039 y SEC-009. Ver artefactos separados por ejecución en EVP-263.
+
+El corpus completo de **316 registros (248 PASS / 38 FAIL / 30 DETERMINISTIC)** corresponde al candidato anterior R3, con fingerprint `46a65a5f45f702da334d3f8bfd01191625348170f202d2a2cac729abe6cef6da`. No se presenta como una corrida completa de R4; el delta de un verbo y la compatibilidad de test se comprobaron con regresiones focales y la selectiva de 21 casos. Los críticos y PASS mecánicos todavía necesitan aceptación humana. No hay aprobación global de release.
 
 No verificado: staging/producción y aceptación humana de todos los casos críticos. Riesgo real: conflictos de integración y fallos/contratos pendientes explícitos; mantener el PR en borrador hasta resolverlos.
