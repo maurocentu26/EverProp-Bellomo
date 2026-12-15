@@ -29,6 +29,7 @@ import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { isMockDataMode } from "@/lib/data-mode";
 import { loadEverpropLeads, loadEverpropCatalog, updateEverpropLead } from "@/lib/everprop-api";
 import { deferEffectUpdate } from "@/lib/deferred-effect";
+import { useDiscardReasonPrompt } from "@/components/admin/DiscardReasonDialog";
 
 // --- Componente Principal ---
 export default function LeadKanban({ companyId = "c1", dashboardMode = "enterprise" }: { companyId?: string; dashboardMode?: "agency" | "enterprise" }) {
@@ -37,6 +38,7 @@ export default function LeadKanban({ companyId = "c1", dashboardMode = "enterpri
   const [hydrated, setHydrated] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [stageError, setStageError] = useState<string | null>(null);
+  const { askDiscardReason, discardReasonDialog } = useDiscardReasonPrompt();
   const [retryCount, setRetryCount] = useState(0);
   const [activeDragId, setActiveDragId] = useState<UniqueIdentifier | null>(null);
   const [overStageId, setOverStageId] = useState<Stage | null>(null);
@@ -115,10 +117,13 @@ export default function LeadKanban({ companyId = "c1", dashboardMode = "enterpri
     return lead ? lead.stage : null;
   };
 
-  const changeLeadStage = (leadId: string, targetStage: Stage) => {
+  const changeLeadStage = async (leadId: string, targetStage: Stage) => {
     const currentLead = leads.find((l) => l.id === leadId);
     if (!currentLead || currentLead.stage === targetStage) return;
     const previousStage = currentLead.stage;
+    // EVP-235: no discard without its reason; cancelling leaves the card where it was.
+    const lostReason = targetStage === "discarded" ? await askDiscardReason(currentLead.name) : undefined;
+    if (lostReason === null) return;
 
     setStageError(null);
     setLeads((prev) =>
@@ -135,7 +140,7 @@ export default function LeadKanban({ companyId = "c1", dashboardMode = "enterpri
         discarded: "LOST",
       };
       const stageCode = STAGE_API_MAP[targetStage] || targetStage.toUpperCase();
-      updateEverpropLead(leadId, { stage: stageCode }).catch((err) => {
+      updateEverpropLead(leadId, { stage: stageCode, ...(lostReason ? { lostReason } : {}) }).catch((err) => {
         console.error("Error updating lead stage in API:", err);
         setLeads((prev) =>
           prev.map((lead) => (lead.id === leadId ? { ...lead, stage: previousStage } : lead))
@@ -174,7 +179,7 @@ export default function LeadKanban({ companyId = "c1", dashboardMode = "enterpri
 
     if (!targetStage) return;
 
-    changeLeadStage(leadId, targetStage);
+    void changeLeadStage(leadId, targetStage);
   };
 
   const activeLead = leads.find((l) => l.id === activeDragId) ?? null;
@@ -223,6 +228,7 @@ export default function LeadKanban({ companyId = "c1", dashboardMode = "enterpri
 
   return (
     <div className="space-y-4">
+      {discardReasonDialog}
       {loadError && (
         <div role="alert" aria-live="assertive" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-100">
           <p>{loadError}</p>
@@ -315,7 +321,7 @@ export default function LeadKanban({ companyId = "c1", dashboardMode = "enterpri
                     lead={lead}
                     followUps={followUps}
                     isActive={activeDragId === lead.id}
-                    onStageChange={(nextStage) => changeLeadStage(lead.id, nextStage)}
+                    onStageChange={(nextStage) => void changeLeadStage(lead.id, nextStage)}
                   />
                 ))}
               </KanbanColumn>
