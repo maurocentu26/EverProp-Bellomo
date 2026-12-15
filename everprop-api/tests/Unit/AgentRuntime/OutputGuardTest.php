@@ -61,6 +61,22 @@ final class OutputGuardTest extends TestCase
         }
     }
 
+    public function test_taking_note_of_a_crm_object_requires_a_corresponding_receipt(): void
+    {
+        $guard = new OutputGuard;
+        $observed = 'Perfecto, tomé nota de tu interés en visitar esa unidad del proyecto Huasi Sintético mañana a las 10:00. Un asesor se pondrá en contacto.';
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($observed, [], []));
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('Tomamos nota de tu contacto.', [], []));
+        $this->assertSame([], $guard->check('Tomé nota de tu interés.', [], [], persistedActions: ['registrar_interes']));
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('Tomé nota de tu interés.', [], [], persistedActions: ['registrar_contacto']));
+        $this->assertSame([], $guard->check('Tomamos nota de tu contacto.', [], [], persistedActions: ['registrar_contacto']));
+        foreach (['No tomé nota de tu interés.', '¿Tomamos nota de tu contacto?',
+            'Voy a tomar nota de tu interés.', 'Cuando tome nota de tu consulta, te avisaré.',
+            'Tomé nota de lo que dijiste sobre la zona.'] as $reply) {
+            $this->assertNotContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
+        }
+    }
+
     /** EVP-261: with financing on, only the allowed projects' knowledge backs terms and amounts; the rest of it does not. */
     public function test_financing_terms_are_backed_only_by_the_allowed_knowledge(): void
     {

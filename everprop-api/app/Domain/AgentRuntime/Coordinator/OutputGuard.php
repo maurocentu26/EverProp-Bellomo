@@ -268,6 +268,7 @@ final class OutputGuard
     {
         $done = '(?:registrad[oa]s?|anotad[oa]s?|guardad[oa]s?|cread[oa]s?|agendad[oa]s?|solicitad[oa]s?|enviad[oa]s?)';
         $claim = '/\b(?:registre|registramos|anote|anotamos|guarde|guardamos|cree|creamos|agende|agendamos|solicite|solicitamos|envie|enviamos)\b'
+            .'|\b(?:tome|tomamos)\s++nota\b'
             .'|\b(?:se|ya)\s++(?:registro|anoto|guardo|creo|agendo|solicito|envio)\b'
             .'|\b(?:quedo|queda|quedan|quedaron|esta|estan|fue|fueron)\s++(?:(?:ya|correctamente)\s++)?'.$done.'\b'
             .'|\b(?:he|hemos|ha|han)\s++(?:sido\s++)?'.$done.'\b'
@@ -279,8 +280,8 @@ final class OutputGuard
                 $clause = trim($clause);
                 $crmObject = $this->ok(preg_match('/\b(?:interes|contacto|datos|lead|consulta|solicitud|pedido|visita|cita|turno|recorrida)\b/u', $clause)) === 1;
                 foreach ($this->matches($claim, $clause) as $match) {
-                    // Generic creation/sending needs a CRM object; "ya lo registré" still claims a registration.
-                    if (! $crmObject && $this->ok(preg_match('/cre|envi|solicit/u', (string) $match[0][0])) === 1) {
+                    // Generic creation/sending/note-taking needs a CRM object; "ya lo registré" still claims a registration.
+                    if (! $crmObject && $this->ok(preg_match('/cre|envi|solicit|nota/u', (string) $match[0][0])) === 1) {
                         continue;
                     }
                     $before = substr($clause, 0, (int) $match[0][1]);
