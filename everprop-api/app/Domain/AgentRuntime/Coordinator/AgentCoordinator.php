@@ -359,7 +359,7 @@ final class AgentCoordinator
     {
         $denial = false;
         foreach (preg_split('/[.!?\n]+/u', $text) ?: [] as $sentence) {
-            if (preg_match('/\bno\s+(?:figuran?|aparecen?|hay|encuentro|encontramos|tengo|tenemos|cuento|contamos|dispongo|disponemos)\s+(?:con\s+)?(?:informaci[oó]n\s+(?:sobre|de)\s+)?(?:(?:un|ning[uú]n|ninguna|ese|esa|el|la|los|las)\s+)?(?:cat[aá]logo|publicaciones?|registros?|propiedades?|lotes?|proyectos?|informaci[oó]n(?=\s*$))\b/iu', $sentence)
+            if (preg_match('/\bno\s+(?:figuran?|aparecen?|hay|encuentro|encontramos|tengo|tenemos|cuento|contamos|dispongo|disponemos)\s+(?:con\s+)?(?:informaci[oó]n\s+(?:sobre|de)\s+)?(?:(?:un|ning[uú]n|ninguna|ese|esa|el|la|los|las)\s+)?(?:cat[aá]logos?|publicaci(?:[oó]n|ones)|registros?|propiedad(?:es)?|lotes?|proyectos?|informaci[oó]n(?=\s*$))\b/iu', $sentence)
                 && ! preg_match('/\b(?:precios?|moneda|disponibilidad|cotizaci[oó]n|cuotas?|descuentos?|financiaci[oó]n|condiciones|pagos?)\b/iu', $sentence)) {
                 $denial = true;
                 break;

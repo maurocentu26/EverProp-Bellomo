@@ -2151,7 +2151,18 @@ final class AgentTurnTest extends TestCase
 
     public function test_positive_inventory_results_replace_a_catalog_denial_with_current_public_places(): void
     {
-        foreach (['buscar_propiedades', 'consultar_propiedad'] as $tool) {
+        $plural = 'No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?';
+        foreach ([
+            ['buscar_propiedades', $plural], ['consultar_propiedad', $plural],
+            ['buscar_propiedades', 'No encuentro esa publicación en el catálogo.'],
+            ['consultar_propiedad', 'No encuentro esa publicación en el catálogo.'],
+            ['buscar_propiedades', 'No encuentro esa publicacion en el catálogo.'],
+            ['consultar_propiedad', 'No encuentro esa publicacion en el catálogo.'],
+            ['buscar_propiedades', 'No encuentro esa propiedad en el catálogo.'],
+            ['consultar_propiedad', 'No encuentro esa propiedad en el catálogo.'],
+            ['buscar_propiedades', 'No tenemos catálogos.'],
+            ['consultar_propiedad', 'No tenemos catalogos.'],
+        ] as [$tool, $draft]) {
             $f = $this->fixture();
             $project = DB::table('projects')->insertGetId(['tenant_id' => $f['tenant']->id, 'public_id' => (string) Str::uuid(),
                 'name' => 'Valle Verde Sintético', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
@@ -2159,7 +2170,6 @@ final class AgentTurnTest extends TestCase
                 'slug' => 'evp277-catalog-'.$project, 'is_visible' => true, 'content' => '{}']);
             DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project, 'neighborhood' => 'Alto Comedero']);
             DB::table('properties')->where('public_id', $f['foreign'])->update(['city' => 'Ciudad Ajena']);
-            $draft = 'No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?';
             $llm = $this->llm([
                 ScriptedLlm::tool($tool, $tool === 'buscar_propiedades' ? ['neighborhood' => 'Alto Comedero'] : ['property_id' => $f['priced']]),
                 function (array $request) use ($draft) {
