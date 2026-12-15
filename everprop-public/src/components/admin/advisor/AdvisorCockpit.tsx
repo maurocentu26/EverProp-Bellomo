@@ -44,6 +44,8 @@ import { useDashboardMode } from "@/lib/dashboard-context";
 import { useLeadAdvisors } from "@/hooks/use-lead-advisors";
 import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
+import { useDiscardReasonPrompt } from "@/components/admin/DiscardReasonDialog";
+import type { DiscardReason } from "@/lib/lead-discard-reason";
 import { AdminMonthBalanceWidget } from "@/components/admin/advisor/AdminMonthBalanceWidget";
 import { AdvisorDayGuide } from "@/components/admin/advisor/AdvisorDayGuide";
 import { MONTH_BALANCE_EVENT, QuickActionsMenu, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
@@ -107,6 +109,7 @@ export default function AdvisorCockpit() {
   const [selectedProperties, setSelectedProperties] = useState<Record<string, string>>({});
   const [followUpLead, setFollowUpLead] = useState<Lead | null>(null);
   const [stageUpdateLead, setStageUpdateLead] = useState<Lead | null>(null);
+  const { askDiscardReason, discardReasonDialog } = useDiscardReasonPrompt();
   const [showMonthBalance, setShowMonthBalance] = useState(false);
   const { installments, error: collectionsError } = useCollections();
 
@@ -314,9 +317,12 @@ export default function AdvisorCockpit() {
   }, []);
 
   // Manejo de cambio de etapa en 1 clic (por activo o general)
-  async function handleStageChange(leadId: string, newStage: Lead["stage"], propertyId?: string) {
+  async function handleStageChange(leadId: string, newStage: Lead["stage"], propertyId?: string, reason?: DiscardReason) {
     const targetLead = leads.find((l) => l.id === leadId);
     if (!targetLead) return;
+    // EVP-235: a discard always carries its reason (the stage modal sends it; the day select asks here).
+    const lostReason = newStage === "discarded" && targetLead.stage !== "discarded" ? (reason ?? await askDiscardReason(targetLead.name)) : undefined;
+    if (lostReason === null) return;
 
     // Validación comercial: No se puede cambiar de etapa sin haber realizado al menos un seguimiento previo
     const hasFollowUp = hasRecordedContact(followUps, targetLead);
@@ -336,6 +342,7 @@ export default function AdvisorCockpit() {
         const promises: Promise<unknown>[] = [
           updateEverpropLead(leadId, {
             stage: stageConfig?.apiCode || "NEW",
+            ...(lostReason ? { lostReason } : {}),
           }),
         ];
 
@@ -420,10 +427,10 @@ export default function AdvisorCockpit() {
   }
 
   // Confirmación de nueva etapa post-seguimiento
-  async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">) {
+  async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">, lostReason?: DiscardReason) {
     if (!stageUpdateLead) return;
     const activePropId = stageUpdateLead.propertyIds?.[0] || stageUpdateLead.interests?.[0]?.propertyId;
-    await handleStageChange(stageUpdateLead.id, newStage, activePropId);
+    await handleStageChange(stageUpdateLead.id, newStage, activePropId, lostReason);
     setStageUpdateLead(null);
   }
 
@@ -483,6 +490,7 @@ export default function AdvisorCockpit() {
 
   return (
     <div className="advisor-workspace mi-day day-board">
+      {discardReasonDialog}
       <header className="day-heading">
         {/* EVP-220: one row on desktop — greeting left, advisor filter and a single "+ Crear" right. */}
         <div className="day-heading-title"><p className="day-muted">{todayFormatted}</p><h1>Hola, {user?.name?.split(" ")[0] || "de nuevo"}</h1></div>

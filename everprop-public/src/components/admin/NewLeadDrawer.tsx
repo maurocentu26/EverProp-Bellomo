@@ -541,7 +541,6 @@ export function NewLeadDrawer({
                         id="lead-name"
                         autoComplete="name"
                         autoFocus={!isCompleting}
-                        disabled={isCompleting && Boolean(initialLead?.name)}
                         aria-invalid={fieldState.invalid}
                         placeholder="Ejemplo: Marcos Gallardo"
                         className="h-10 border-slate-700 bg-slate-950 px-3 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-900"
