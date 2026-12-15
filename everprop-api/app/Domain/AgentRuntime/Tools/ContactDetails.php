@@ -39,6 +39,35 @@ final class ContactDetails
         return '+'.$digits;
     }
 
+    /** Free-text notes never carry contact coordinates; the visitor's own data has dedicated fields. */
+    public function redactSummary(string $text): string
+    {
+        $text = (string) \Normalizer::normalize($text, \Normalizer::FORM_KC);
+        $text = (string) preg_replace('/\p{Cf}/u', '', $text);
+        $text = (string) preg_replace('/(?<![\p{L}\p{N}._%+\-])[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/iu', '[contacto omitido]', $text);
+
+        return (string) preg_replace_callback('/(?<![\p{L}\p{N}])(?:\d{4}[-\/.]\d{2}[-\/.]\d{2}|\d{2}[-\/.]\d{2}[-\/.]\d{4}|(?:\+|\()?[\p{N}](?:[\s().\/-]*[\p{N}]){6,})(?![\p{L}\p{N}])/u', static function (array $match) use ($text): string {
+            [$number, $offset] = $match[0];
+            if (preg_match('/^(?:\d{4}[-\/.]\d{2}[-\/.]\d{2}|\d{2}[-\/.]\d{2}[-\/.]\d{4})$/', $number)) {
+                return $number;
+            }
+            $before = substr($text, 0, $offset);
+            $phoneContext = preg_match('/\b(?:tel[eé]fono|cel(?:ular)?|contacto|whatsapp)\b[^.!?\n]{0,40}$/iu', $before) === 1;
+            if (str_starts_with($number, '+') || str_starts_with($number, '(') || $phoneContext) {
+                return '[contacto omitido]';
+            }
+            $after = substr($text, $offset + strlen($number));
+            // A long amount or measurement is not a phone merely because it has many digits.
+            if (preg_match('/(?:\b(?:ARS|USD|pesos|d[oó]lares|presupuesto|superficie)|\$)\s*$/iu', $before)
+                || preg_match('/^\s*(?:de\s+)?(?:ARS|USD|pesos|d[oó]lares|presupuesto|m2|metros|hect[aá]reas)\b/iu', $after)) {
+                return $number;
+            }
+
+            // shortcut: redact long unlabeled numbers; use typed fields if further numeric note kinds are needed.
+            return '[contacto omitido]';
+        }, $text, flags: PREG_OFFSET_CAPTURE);
+    }
+
     /**
      * Must run inside the tool transaction.
      *
