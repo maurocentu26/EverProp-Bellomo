@@ -218,21 +218,19 @@ Todos son de solo lectura. Correrlos primero contra el restore de EVP-187 y desp
   - `2026-10-02.001` (4): con `ER_INNODB_MAX_ROW_VERSION`, correr a mano el `ALTER` con `ALGORITHM=INPLACE` y después re-ejecutar el archivo.
 - **Datos:** solo la unificación (14) no se puede deshacer en caliente. Restaurar el backup completo es el último recurso y pierde lo escrito desde el dump.
 
-## 5. Decisiones abiertas antes del merge (Mauro / producto)
+## 5. Cambios que se ven y decisiones antes del merge
 
 El mensaje al equipo decía "para el cliente no cambia nada". Es cierto para la IA y Meta, pero la release trae tres cambios que se ven:
 
-1. **Emails de cobranza a los compradores (EVP-53).**
+1. **Emails de cobranza a los compradores (EVP-53): decidido, salen.**
+   - Es el modelo Ecogas que Ramiro aprobó con Bellomo el 2026-10-21 (`EVP-53-cobranzas-ecogas-fase1.md`). Llega a producción con esta release.
    - Hoy `main` manda solo `UPCOMING` ("tu cuota está por vencer").
    - Con la release, `collections:notify-upcoming` también manda, solo:
      - `DUE_TODAY`;
      - `PAST_DUE`: cuotas con 3 a 10 días de atraso (`COLLECTIONS_PAST_DUE_DAYS` y `COLLECTIONS_PAST_DUE_MAX_DAYS`).
+   - La deuda de más de 10 días no recibe nada automático; eso sigue en manos de una persona (`collections:email`).
+   - Sale si producción tiene `COLLECTIONS_MAIL_ENABLED=true` (EVP-32), un tenant y datos de pago configurados. Revisar esa configuración en el deploy.
    - El tope de 200 (`COLLECTIONS_MAIL_MAX_PER_RUN`) es uno solo por corrida para los tres tipos. Se procesan en este orden: `DUE_TODAY`, `PAST_DUE` y `UPCOMING`. Si hay muchas cuotas vencidas, los tipos nuevos usan el cupo primero y el `UPCOMING` de hoy pasa a la corrida siguiente, una hora después.
-   - Pasa si producción tiene `COLLECTIONS_MAIL_ENABLED=true` (EVP-32), un tenant y datos de pago configurados.
-   - No hay una variable que apague solo los tipos nuevos. Las opciones:
-     - (a) aprobarlo;
-     - (b) desplegar con `COLLECTIONS_MAIL_ENABLED=false`, que también corta el `UPCOMING` de hoy;
-     - (c) un ticket con un flag por tipo antes de la release.
 2. **Loteo San Pablo (EVP-214).**
    - San Pablo 1 y 2 pasan a ser un solo proyecto "Loteo San Pablo" en el panel y en todo lo que lea `projects`.
    - Toca datos reales de Bellomo y no se deshace sin backup: confirmar con Bellomo que lo quieren ahora.
