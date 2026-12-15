@@ -32,6 +32,8 @@ import { useDashboardMode } from "@/lib/dashboard-context";
 import { useCurrentSession } from "@/hooks/use-current-session";
 import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
+import { useDiscardReasonPrompt } from "@/components/admin/DiscardReasonDialog";
+import { discardReasonText, type DiscardReason } from "@/lib/lead-discard-reason";
 
 type LeadStageFilter = "all" | "new" | "contacted" | "visiting" | "negotiation" | "closing" | "discarded";
 type AssetTypeFilter = "all" | "lote" | "departamento" | "comercial" | "tradicional";
@@ -115,6 +117,7 @@ function AllLeadsPage() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [followUpLead, setFollowUpLead] = useState<Lead | null>(null);
   const [stageUpdateLead, setStageUpdateLead] = useState<Lead | null>(null);
+  const { askDiscardReason, discardReasonDialog } = useDiscardReasonPrompt();
 
   useEffect(() => {
     let active = true;
@@ -264,9 +267,13 @@ function AllLeadsPage() {
   }, [allLeads, catalogProperties, originFilter, advisorFilter, searchQuery, activeStage, assetType, followUpFilter, followUps, isAdvisor, user, sortOrder]);
 
   // Actualización de estado en 1 clic
-  async function handleStageChange(leadId: string, newStage: Lead["stage"]) {
+  async function handleStageChange(leadId: string, newStage: Lead["stage"], reason?: DiscardReason) {
     const targetLead = allLeads.find((l) => l.id === leadId);
     if (!targetLead) return;
+    // EVP-235: a discard always carries its reason (the stage modal sends it; the table select asks here).
+    const lostReason = newStage === "discarded" && targetLead.stage !== "discarded" ? (reason ?? await askDiscardReason(targetLead.name)) : undefined;
+    if (lostReason === null) return;
+    const lostReasonText = lostReason ? discardReasonText(lostReason) : newStage === "discarded" ? targetLead.lostReason : undefined;
 
     // Validación comercial: No se puede cambiar de etapa sin haber realizado al menos un seguimiento previo
     const hasFollowUp = hasRecordedContact(followUps, targetLead);
@@ -289,8 +296,8 @@ function AllLeadsPage() {
 
     if (!isMockDataMode) {
       try {
-        await updateEverpropLead(leadId, { stage: stageMap[newStage] || "NEW" });
-        const updated = allLeads.map((l) => (l.id === leadId ? { ...l, stage: newStage } : l));
+        await updateEverpropLead(leadId, { stage: stageMap[newStage] || "NEW", ...(lostReason ? { lostReason } : {}) });
+        const updated = allLeads.map((l) => (l.id === leadId ? { ...l, stage: newStage, lostReason: lostReasonText } : l));
         setAllLeads(updated);
         saveLeadList(updated, "c1");
         toast.success(`Etapa cambiada a "${stageLabel}"`);
@@ -300,7 +307,7 @@ function AllLeadsPage() {
         throw err;
       }
     } else {
-      const updated = allLeads.map((l) => (l.id === leadId ? { ...l, stage: newStage } : l));
+      const updated = allLeads.map((l) => (l.id === leadId ? { ...l, stage: newStage, lostReason: lostReasonText } : l));
       setAllLeads(updated);
       saveLeadList(updated, "c1");
       toast.success(`Etapa cambiada a "${stageLabel}"`);
@@ -333,9 +340,9 @@ function AllLeadsPage() {
     if (isCommercialContact(recorded)) setStageUpdateLead(recordedLead);
   }
 
-  async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">) {
+  async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">, lostReason?: DiscardReason) {
     if (!stageUpdateLead) return;
-    await handleStageChange(stageUpdateLead.id, newStage);
+    await handleStageChange(stageUpdateLead.id, newStage, lostReason);
     setStageUpdateLead(null);
   }
 
@@ -403,6 +410,7 @@ function AllLeadsPage() {
 
   return (
     <div className="mi-day leads-workspace leads-list mx-auto max-w-[1500px] space-y-6 pb-10">
+      {discardReasonDialog}
       {/* Header */}
       <div className="flex flex-col justify-between gap-5 xl:flex-row xl:items-center">
         <div className="min-w-0">

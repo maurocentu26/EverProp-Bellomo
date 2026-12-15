@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRightLeft, CalendarCheck, Check, CheckCircle2, MessageSquare, TrendingUp } from "lucide-react";
+import { ArrowRightLeft, CalendarCheck, Check, CheckCircle2, MessageSquare, TrendingUp, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,6 +12,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { type Lead } from "@/data/admin-sample";
+import { DiscardReasonFields } from "@/components/admin/DiscardReasonFields";
+import { discardReasonError, type DiscardReason } from "@/lib/lead-discard-reason";
 import { cn } from "@/lib/utils";
 
 export interface StageOption {
@@ -61,6 +63,15 @@ const STAGE_OPTIONS: StageOption[] = [
     borderClass: "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/20 dark:border-emerald-800",
     badgeClass: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
   },
+  {
+    key: "discarded",
+    title: "Descartado",
+    badge: "Cierre perdido",
+    description: "El cliente no sigue adelante. Elegí el motivo: queda en la ficha y en el historial.",
+    icon: XCircle,
+    borderClass: "border-slate-500 bg-slate-50/60 dark:bg-slate-900/40 dark:border-slate-600",
+    badgeClass: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  },
 ];
 
 interface LeadStageUpdateModalProps {
@@ -71,7 +82,8 @@ interface LeadStageUpdateModalProps {
   /** Inmueble cuya etapa se actualiza (EVP-257). */
   propertyLabel?: string;
   onClose: () => void;
-  onConfirm: (selectedStage: Exclude<Lead["stage"], "new">) => Promise<void> | void;
+  /** EVP-235: lostReason comes with every move into Descartado. */
+  onConfirm: (selectedStage: Exclude<Lead["stage"], "new">, lostReason?: DiscardReason) => Promise<void> | void;
 }
 
 export function LeadStageUpdateModal({
@@ -90,11 +102,19 @@ export function LeadStageUpdateModal({
 
   const [selectedStage, setSelectedStage] = useState<Exclude<Lead["stage"], "new">>(initialStage);
   const [isSaving, setIsSaving] = useState(false);
+  const [reason, setReason] = useState<DiscardReason>({ code: "", detail: "" });
+  const [reasonError, setReasonError] = useState<string | null>(null);
+  const needsReason = selectedStage === "discarded" && currentStage !== "discarded";
 
   const handleSave = async () => {
+    const message = needsReason ? discardReasonError(reason) : null;
+    if (message) {
+      setReasonError(message);
+      return;
+    }
     setIsSaving(true);
     try {
-      await onConfirm(selectedStage);
+      await onConfirm(selectedStage, needsReason ? { code: reason.code, detail: reason.detail.trim() } : undefined);
       onClose();
     } catch (e) {
       console.error(e);
@@ -186,6 +206,11 @@ export function LeadStageUpdateModal({
               </button>
             );
           })}
+          {needsReason && (
+            <div className="rounded-xl border border-border bg-card p-3.5">
+              <DiscardReasonFields value={reason} onChange={(value) => { setReason(value); setReasonError(null); }} error={reasonError} />
+            </div>
+          )}
         </div>
 
         <DialogFooter className="shrink-0 border-t border-border bg-muted/20 px-5 py-3.5 sm:justify-between gap-2">

@@ -2,6 +2,7 @@ import type { Project, Property, PropertyFeature, Visit, Lead, LeadFollowUp, Lea
 import type { UserProfile, UserRole } from "@/data/auth-sample";
 import type { ExtendedProfilePayload, ProfileSuggestions } from "@/lib/lead-extended-profile";
 import type { PortfolioBadge } from "@/lib/portfolio-api";
+import type { DiscardReason } from "@/lib/lead-discard-reason";
 
 const CONFIGURED_API_URL =
   process.env.NEXT_PUBLIC_EVERPROP_API_URL ||
@@ -532,6 +533,8 @@ export type ApiLead = {
   budget?: number;
   currency?: string;
   notes?: string;
+  /** EVP-235: reason of the current discard; null once reopened. */
+  lost_reason?: string | null;
   agent_id?: number | string;
   agent_name?: string;
   last_touch_at?: string;
@@ -625,6 +628,7 @@ export function mapLead(apiLead: ApiLead): Lead {
     phone: apiLead.phone || undefined,
     email: apiLead.email || undefined,
     notes: cleanText(apiLead.notes) || undefined,
+    lostReason: cleanText(apiLead.lost_reason) || undefined,
     version: apiLead.version,
     profile: apiLead.profile ?? undefined,
     interests,
@@ -664,6 +668,9 @@ export async function loadEverpropLeadsPage(page: number): Promise<Lead[]> {
 
 const leadOriginCode = (origin: string) => ({ "WhatsApp": "WHATSAPP", "Web / Formulario": "WEB_FORM", "Web": "WEB_FORM", "Portal Inmobiliario": "PORTAL", "Portal": "PORTAL", "Referido": "REFERRAL", "Instagram": "INSTAGRAM", "Carga manual": "MANUAL" } as Record<string, string>)[origin] || "WEB_FORM";
 
+/** EVP-235: request fields of a discard (type-only import keeps this module free of runtime dependencies). */
+const lostReasonFields = (reason: DiscardReason) => ({ lost_reason: reason.code, lost_reason_detail: reason.code === "OTHER" ? reason.detail.trim() : null });
+
 export async function createEverpropLead(data: {
   origin?: string;
   name: string;
@@ -680,6 +687,8 @@ export async function createEverpropLead(data: {
   idempotencyKey?: string;
   /** EVP-180: payload already built by cleanProfile(); omitted when the form left it empty. */
   profile?: ExtendedProfilePayload;
+  /** EVP-235: required by the API when the lead is created as discarded. */
+  lostReason?: DiscardReason;
 }): Promise<Lead & { duplicate?: boolean }> {
   const response = await apiFetch<{ data: ApiLead; duplicate?: boolean }>("/api/v1/admin/leads", {
     method: "POST",
@@ -697,6 +706,7 @@ export async function createEverpropLead(data: {
       agent_id: data.agentId ? (typeof data.agentId === "number" ? data.agentId : String(data.agentId)) : null,
       property_id: data.propertyId || null,
       ...(data.profile ? { profile: data.profile } : {}),
+      ...(data.lostReason ? lostReasonFields(data.lostReason) : {}),
     }),
   });
 
@@ -717,6 +727,8 @@ export async function updateEverpropLead(
     agentId?: string | number | null;
     version?: number;
     profile?: ExtendedProfilePayload;
+    /** EVP-235: required by the API when the stage moves to discarded. */
+    lostReason?: DiscardReason;
   }
 ) {
   const payload: Record<string, any> = {};
@@ -732,6 +744,7 @@ export async function updateEverpropLead(
   }
   if (data.version !== undefined) payload.version = data.version;
   if (data.profile !== undefined) payload.profile = data.profile;
+  if (data.lostReason) Object.assign(payload, lostReasonFields(data.lostReason));
 
   return apiFetch<{ status: string; version?: number }>(`/api/v1/admin/leads/${leadPublicId}`, {
     method: "PUT",
