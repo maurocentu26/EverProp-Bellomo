@@ -68,6 +68,8 @@ interface LeadStageUpdateModalProps {
   open: boolean;
   leadName: string;
   currentStage?: string;
+  /** Inmueble cuya etapa se actualiza (EVP-257). */
+  propertyLabel?: string;
   onClose: () => void;
   onConfirm: (selectedStage: Exclude<Lead["stage"], "new">) => Promise<void> | void;
 }
@@ -77,6 +79,7 @@ export function LeadStageUpdateModal({
   open,
   leadName,
   currentStage,
+  propertyLabel,
   onClose,
   onConfirm,
 }: LeadStageUpdateModalProps) {
@@ -113,7 +116,7 @@ export function LeadStageUpdateModal({
                 Actualizar etapa del prospecto
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                ¿A qué etapa comercial avanza <strong className="text-foreground">{leadName}</strong>?
+                ¿A qué etapa comercial avanza <strong className="text-foreground">{leadName}</strong>{propertyLabel && <> en <strong className="text-foreground">{propertyLabel}</strong></>}?
               </DialogDescription>
             </div>
           </div>

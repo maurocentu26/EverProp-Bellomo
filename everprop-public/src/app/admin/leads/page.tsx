@@ -6,7 +6,8 @@ import { useState, useMemo, useEffect } from "react";
 import { RotatorLeadQueue } from "@/components/admin/RotatorLeadQueue";
 import LeadTable, { STAGE_LABELS } from "@/components/admin/LeadTable";
 import { Button } from "@/components/ui/button";
-import { Plus, Filter, Search, RotateCcw, AlertTriangle } from "lucide-react";
+import { Plus, Filter, Search, RotateCcw, AlertTriangle, ArrowRight, SlidersHorizontal } from "lucide-react";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import Link from "next/link";
 import {
   type Lead,
@@ -102,6 +103,7 @@ function AllLeadsPage() {
   const [advisorFilter, setAdvisorFilter] = useState("all");
   const [followUps, setFollowUps] = useState<LeadFollowUp[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [activeStage, setActiveStage] = useState<LeadStageFilter>("all");
   const [assetType, setAssetType] = useState<AssetTypeFilter>("all");
   const [followUpFilter, setFollowUpFilter] = useState<FollowUpFilter>("all");
@@ -367,6 +369,38 @@ function AllLeadsPage() {
 
   const nextLead = filteredLeads.find(lead => lead.stage !== "closing" && lead.stage !== "discarded" && needsFollowUp(getLeadFollowUpState(followUps, lead.id, lead.followUpUpdatedAt, new Date(), lead.companyId)));
 
+  // EVP-257: un solo bloque de filtros; en escritorio va en línea y en mobile dentro del panel inferior.
+  const sheetFilterCount = [assetType, originFilter, advisorFilter, followUpFilter].filter(value => value !== "all").length + (sortOrder !== "newest" ? 1 : 0);
+  const filterLine = (
+    <div className="leads-filter-line" aria-label="Filtros de clientes">
+      <div role="group" aria-label="Tipo de interés" className="leads-tabs">
+        {([['all', 'Todos'], ['lote', 'Loteos'], ['departamento', 'Edificios'], ['tradicional', 'Tradicional'], ['comercial', 'Comercial']] as const).map(([id, label]) =>
+          <button key={id} type="button" aria-pressed={assetType === id} onClick={() => setAssetType(id)}>{label}</button>)}
+      </div>
+      <label className="leads-stage-filter">Etapa<select aria-label="Filtrar por etapa comercial" value={activeStage} onChange={e => setActiveStage(e.target.value as LeadStageFilter)}>
+        {LEAD_STAGE_FILTERS.map(tab => <option key={tab.id} value={tab.id}>{tab.label} ({stageCounts[tab.id]})</option>)}
+      </select></label>
+      <label>Origen<select aria-label="Filtrar por origen" value={originFilter} onChange={e => setOriginFilter(e.target.value)}>
+        <option value="all">Todos</option>{[...new Set(allLeads.map(lead => lead.origin))].sort().map(origin => <option key={origin}>{origin}</option>)}
+      </select></label>
+      <label>Seguimiento<select aria-label="Filtrar por seguimiento" value={followUpFilter} onChange={e => setFollowUpFilter(e.target.value as FollowUpFilter)}>
+        {FOLLOW_UP_FILTERS.map(filter => <option key={filter.id} value={filter.id}>{filter.label}</option>)}
+      </select></label>
+      {!isAdvisor && <label>Asesor<select aria-label="Filtrar por asesor" value={advisorFilter} onChange={e => setAdvisorFilter(e.target.value)}>
+        <option value="all">Todos</option><option value="unassigned">Sin asignar</option>
+        {[...new Map(allLeads.filter(lead => lead.agentId).map(lead => [lead.agentId!, lead.agentName || "Asesor asignado"])).entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>}
+      <label>Ordenar<select aria-label="Ordenar clientes" value={sortOrder} onChange={(e) => {
+        const nextOrder = e.target.value as LeadSortOrder;
+        setSortOrder(nextOrder);
+        setSortAnnouncement(nextOrder);
+      }}>
+        {LEAD_SORT_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+      </select></label>
+      {hasActiveFilters && <Button variant="outline" onClick={handleClearFilters}><RotateCcw aria-hidden="true" /> Limpiar filtros</Button>}
+    </div>
+  );
+
   return (
     <div className="mi-day leads-workspace leads-list mx-auto max-w-[1500px] space-y-6 pb-10">
       {/* Header */}
@@ -378,8 +412,8 @@ function AllLeadsPage() {
           </p>
         </div>
 
-        <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center xl:w-auto">
-          <InputGroup className="w-full rounded-xl border-slate-200 bg-white shadow-sm sm:min-w-72 xl:w-72">
+        <div className="leads-header-actions flex w-full flex-row items-center gap-2 sm:gap-3 xl:w-auto">
+          <InputGroup className="min-w-0 flex-1 rounded-xl border-slate-200 bg-white shadow-sm sm:min-w-72 xl:w-72 xl:flex-none">
             <InputGroupAddon><Search className="h-4 w-4 text-slate-400" /></InputGroupAddon>
             <InputGroupInput
               aria-label="Buscar leads por nombre, teléfono o lote"
@@ -390,13 +424,25 @@ function AllLeadsPage() {
             />
           </InputGroup>
 
+          {/* EVP-257 · mobile: los filtros van en un panel desde abajo para que la lista arranque arriba. */}
+          <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <SheetTrigger render={<Button type="button" variant="outline" className="leads-filters-trigger relative min-h-11 min-w-11 px-0 md:hidden" aria-label={sheetFilterCount ? `Filtros (${sheetFilterCount} ${sheetFilterCount === 1 ? "activo" : "activos"})` : "Filtros"} />}>
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              {sheetFilterCount > 0 && <span className="leads-filters-count" aria-hidden="true">{sheetFilterCount}</span>}
+            </SheetTrigger>
+            <SheetContent side="bottom" className="admin-workspace mi-day leads-workspace leads-filters-sheet">
+              <SheetTitle>Filtros</SheetTitle>
+              <SheetDescription className="sr-only">Filtrá y ordená tus clientes</SheetDescription>
+              {filterLine}
+              <Button type="button" className="min-h-11 w-full" onClick={() => setFiltersOpen(false)}>Ver {filteredLeads.length} {filteredLeads.length === 1 ? "cliente" : "clientes"}</Button>
+            </SheetContent>
+          </Sheet>
+
           {!isEngineer && (
-            <div className="flex w-full gap-2 sm:w-auto">
-              <Button nativeButton={false} role="link" render={<Link href="/admin/leads/new" />} className="min-h-11 flex-1 sm:flex-none w-full gap-2 bg-blue-600 text-white hover:bg-blue-700 font-bold shadow-sm">
-                  <Plus className="h-4 w-4" />
-                  Nuevo lead
+              <Button nativeButton={false} role="link" render={<Link href="/admin/leads/new" />} aria-label="Nuevo lead" className="min-h-11 min-w-11 shrink-0 gap-2 bg-blue-600 px-0 text-white hover:bg-blue-700 font-bold shadow-sm sm:px-4">
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span className="max-sm:sr-only">Nuevo lead</span>
                 </Button>
-            </div>
           )}
         </div>
       </div>
@@ -408,40 +454,19 @@ function AllLeadsPage() {
         </div>
         {nextLead && <Link className="leads-white-action" href={`/admin/leads/${nextLead.id}`}>Abrir ficha de {nextLead.name}</Link>}
       </section>}
+      {/* Mobile: el próximo paso en una línea. */}
+      {!loadError && nextLead && <Link className="leads-focus-compact" href={`/admin/leads/${nextLead.id}`}>
+        <span>Próximo paso:</span> <strong>{nextLead.name}</strong><ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+      </Link>}
 
-      <div className="leads-filter-line" aria-label="Filtros de clientes">
-        <div role="group" aria-label="Tipo de interés" className="leads-tabs">
-          {([['all', 'Todos'], ['lote', 'Loteos'], ['departamento', 'Edificios'], ['tradicional', 'Tradicional'], ['comercial', 'Comercial']] as const).map(([id, label]) =>
-            <button key={id} type="button" aria-pressed={assetType === id} onClick={() => setAssetType(id)}>{label}</button>)}
-        </div>
-        <label>Etapa<select aria-label="Filtrar por etapa comercial" value={activeStage} onChange={e => setActiveStage(e.target.value as LeadStageFilter)}>
-          {LEAD_STAGE_FILTERS.map(tab => <option key={tab.id} value={tab.id}>{tab.label} ({stageCounts[tab.id]})</option>)}
-        </select></label>
-        <label>Origen<select aria-label="Filtrar por origen" value={originFilter} onChange={e => setOriginFilter(e.target.value)}>
-          <option value="all">Todos</option>{[...new Set(allLeads.map(lead => lead.origin))].sort().map(origin => <option key={origin}>{origin}</option>)}
-        </select></label>
-        <label>Seguimiento<select aria-label="Filtrar por seguimiento" value={followUpFilter} onChange={e => setFollowUpFilter(e.target.value as FollowUpFilter)}>
-          {FOLLOW_UP_FILTERS.map(filter => <option key={filter.id} value={filter.id}>{filter.label}</option>)}
-        </select></label>
-        {!isAdvisor && <label>Asesor<select aria-label="Filtrar por asesor" value={advisorFilter} onChange={e => setAdvisorFilter(e.target.value)}>
-          <option value="all">Todos</option><option value="unassigned">Sin asignar</option>
-          {[...new Map(allLeads.filter(lead => lead.agentId).map(lead => [lead.agentId!, lead.agentName || "Asesor asignado"])).entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select></label>}
-        <label>Ordenar<select aria-label="Ordenar clientes" value={sortOrder} onChange={(e) => {
-          const nextOrder = e.target.value as LeadSortOrder;
-          setSortOrder(nextOrder);
-          setSortAnnouncement(nextOrder);
-        }}>
-          {LEAD_SORT_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-        </select></label>
-        {hasActiveFilters && <Button variant="outline" onClick={handleClearFilters}><RotateCcw aria-hidden="true" /> Limpiar filtros</Button>}
-      </div>
+      <div className="leads-filter-inline">{filterLine}</div>
       <p role="status" className="sr-only">
         {sortAnnouncement
           ? `Clientes ordenados por ${LEAD_SORT_OPTIONS.find((option) => option.id === sortAnnouncement)?.label.toLowerCase()}, ${filteredLeads.length} ${filteredLeads.length === 1 ? "cliente" : "clientes"}.`
           : ""}
       </p>
       <div className="leads-stage-counts" aria-label="Clientes cargados por etapa">
+        <button type="button" className="leads-stage-all" aria-pressed={activeStage === "all"} onClick={() => setActiveStage("all")}><span>Todos</span><strong>{stageCounts.all}</strong></button>
         {LEAD_STAGE_FILTERS.filter(stage => stage.id !== "all").map(stage => <button type="button" key={stage.id} aria-pressed={activeStage === stage.id} onClick={() => setActiveStage(stage.id)}><span>{stage.label}</span><strong>{stageCounts[stage.id]}</strong></button>)}
       </div>
 

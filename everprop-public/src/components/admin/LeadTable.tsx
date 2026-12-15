@@ -19,7 +19,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { LeadFollowUpStatus } from "@/components/admin/LeadFollowUpStatus";
-import { LeadMessagesLink } from "@/components/admin/LeadMessagesLink";
 import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
 import { leadConversationHref } from "@/lib/conversation-presentation";
 import { leadPortfolioBadge } from "@/lib/portfolio-api";
@@ -39,17 +38,28 @@ export const STAGE_LABELS: Record<string, { label: string; class: string }> = Ob
 
 type LeadActionsProps = {
   lead: Lead;
-  showLabels?: boolean;
-  onView: () => void;
   onFollowUp?: () => void;
 };
 
-function LeadActions({ lead, onView, onFollowUp, showLabels = true }: LeadActionsProps) {
+// EVP-257 opción A: una columna de íconos en la misma fila; la fila y el nombre ya abren la ficha.
+function LeadActions({ lead, onFollowUp }: LeadActionsProps) {
   const whatsappNumber = lead.phone?.replace(/\D/g, "");
+  const messagesHref = leadConversationHref(lead);
 
   return (
-    <div className={cn("flex flex-wrap items-center justify-end gap-2", showLabels && "lead-actions-expanded")}>
-      <LeadMessagesLink lead={lead} />
+    <div className="flex flex-nowrap items-center justify-end gap-1.5">
+      {messagesHref && (
+        <a
+          href={messagesHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+          aria-label={`Mensajes de ${lead.name} (se abre en otra pestaña)`}
+          title="Mensajes"
+        >
+          <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </a>
+      )}
       {whatsappNumber && (
         <Button
           variant="ghost"
@@ -65,7 +75,7 @@ function LeadActions({ lead, onView, onFollowUp, showLabels = true }: LeadAction
           aria-label={`Enviar WhatsApp a ${lead.name}`}
           title="Contactar por WhatsApp"
         >
-          <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />{showLabels && <span>WhatsApp</span>}
+          <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
         </Button>
       )}
       {lead.phone && (
@@ -75,7 +85,7 @@ function LeadActions({ lead, onView, onFollowUp, showLabels = true }: LeadAction
           aria-label={`Llamar a ${lead.name}`}
           title="Llamar"
         >
-          <Phone className="h-4 w-4 shrink-0" aria-hidden="true" />{showLabels && <span>Llamar</span>}
+          <Phone className="h-4 w-4 shrink-0" aria-hidden="true" />
         </a>
       )}
       {onFollowUp && (
@@ -88,20 +98,9 @@ function LeadActions({ lead, onView, onFollowUp, showLabels = true }: LeadAction
           aria-label={`Registrar seguimiento de ${lead.name}`}
           title="Registrar seguimiento"
         >
-          <ClipboardCheck className="h-4 w-4 shrink-0" aria-hidden="true" />{showLabels && <span>Seguimiento</span>}
+          <ClipboardCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
         </Button>
       )}
-      <Button
-        variant="ghost"
-        size="icon"
-        data-lead-action={!onFollowUp ? "crm-start" : undefined}
-        className="h-9 w-9 border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
-        onClick={onView}
-        aria-label={`Abrir ficha de ${lead.name}`}
-        title="Abrir ficha del lead"
-      >
-        <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />{showLabels && <span>Ver ficha</span>}
-      </Button>
     </div>
   );
 }
@@ -133,11 +132,12 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
   return (
     <div className="leads-table @container min-w-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-card shadow-sm">
       {/* Vista Mobile / Tablet */}
-      <div className="lead-mobile-list divide-y divide-slate-100 dark:divide-slate-800 @min-[70rem]:hidden">
+      <div className="lead-mobile-list divide-y divide-slate-100 dark:divide-slate-800 @min-[58rem]:hidden">
         {leads.map((lead) => {
           const property = properties.find((item) => item.id === lead.propertyIds[0]);
           const currentStage = STAGE_OPTIONS.find((s) => s.id === lead.stage) || STAGE_OPTIONS[0];
           const whatsappNumber = lead.phone?.replace(/\D/g, "");
+          const callHref = lead.phone ? `tel:${lead.phone.replace(/[^+\d]/g, "")}` : undefined;
           const messagesHref = leadConversationHref(lead);
           const openWhatsApp = () => {
             if (!whatsappNumber) return;
@@ -164,9 +164,12 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
                     {getInitials(lead.name)}
                   </AvatarFallback>
                 </Avatar>
-                <Link href={`/admin/leads/${lead.id}`} className="lead-mobile-name">
-                  {lead.name}
-                </Link>
+                <div className="lead-mobile-title">
+                  <Link href={`/admin/leads/${lead.id}`} className="lead-mobile-name">
+                    {lead.name}
+                  </Link>
+                  <LeadFollowUpStatus leadId={lead.id} companyId={lead.companyId} followUps={followUps} legacyUpdatedAt={lead.followUpUpdatedAt} compact />
+                </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     type="button"
@@ -203,85 +206,45 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
                 </DropdownMenu>
               </div>
 
-              {/* Zona 1b: Badges + Origen (ancho completo, debajo del nombre) */}
+              {/* EVP-257 · Inmueble y etapa en una línea. Sin precio ni selector: igual que Mi Día,
+                  la etapa se cambia registrando un seguimiento. */}
+              <p className="lead-mobile-interest">
+                <span className="lead-mobile-property">{property?.title || "Sin activo"}</span>
+                <span className="lead-mobile-stage">Etapa: <strong>{currentStage.label}</strong></span>
+              </p>
+
               <div className="lead-mobile-meta-row">
-                <LeadFollowUpStatus leadId={lead.id} companyId={lead.companyId} followUps={followUps} legacyUpdatedAt={lead.followUpUpdatedAt} compact />
                 <LeadPortfolioBadge badge={leadPortfolioBadge(lead)} />
-                <span className="lead-mobile-origin">
-                  <span className="size-1.5 rounded-full bg-slate-400 dark:bg-slate-500 shrink-0" aria-hidden="true" />
-                  <span>Vía {lead.origin}</span>
-                </span>
+                <span className="lead-mobile-origin">Vía {lead.origin}</span>
               </div>
 
-              {/* Zona 2: Interés + Precio */}
-              <div className="lead-mobile-interest">
-                <p className="lead-mobile-property">{property?.title || "Sin activo"}</p>
-                <p className="lead-mobile-price">
-                  {property ? `${property.currency} ${property.price.toLocaleString("es-AR", { maximumFractionDigits: 2 })}` : "Precio a consultar"}
-                </p>
-              </div>
-
-              {/* Zona 3: Etapa */}
-              <label className="lead-mobile-stage">
-                <span>Etapa</span>
-                <div className="relative inline-flex min-w-0 flex-1 items-center">
-                  {updatingStageLeadId === lead.id && (
-                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 flex items-center z-10 pointer-events-none">
-                      <Loader2 className="size-3.5 animate-spin text-blue-600 dark:text-blue-400" />
-                    </span>
-                  )}
-                  <select
-                    aria-label={`Cambiar estado de ${lead.name}`}
-                    disabled={updatingStageLeadId === lead.id}
-                    value={lead.stage}
-                    onChange={(e) => handleStageSelect(lead.id, e.target.value as Lead["stage"])}
-                    className={cn(
-                      "w-full cursor-pointer rounded-xl border font-bold focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-60 disabled:cursor-not-allowed",
-                      updatingStageLeadId === lead.id && "pl-7",
-                      currentStage.class
-                    )}
-                  >
-                    {STAGE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id} className="bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100 font-medium">
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </label>
-
-              {/* Zona 4: Acciones primarias (1 fila) */}
+              {/* Acciones: Llamar primero; WhatsApp y Seguimiento como íconos. */}
               <div className="lead-mobile-actions">
-                {whatsappNumber && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={openWhatsApp}
-                    className="lead-mobile-btn-wa"
-                  >
-                    <MessageCircle aria-hidden="true" />
-                    <span>WhatsApp</span>
-                  </Button>
-                )}
-                {onFollowUp ? (
-                  <Button
-                    type="button"
-                    data-lead-action="crm-start"
-                    onClick={() => onFollowUp(lead)}
-                    className={cn("lead-mobile-btn-primary", !whatsappNumber && "col-span-full")}
-                  >
+                {callHref ? (
+                  <a href={callHref} className="lead-mobile-btn-primary" onClick={() => onFollowUp?.(lead)}>
+                    <Phone aria-hidden="true" />
+                    <span>Llamar</span>
+                  </a>
+                ) : onFollowUp ? (
+                  <Button type="button" data-lead-action="crm-start" onClick={() => onFollowUp(lead)} className="lead-mobile-btn-primary">
                     <ClipboardCheck aria-hidden="true" />
                     <span>Seguimiento</span>
                   </Button>
                 ) : (
-                  <Link
-                    href={`/admin/leads/${lead.id}`}
-                    data-lead-action="crm-start"
-                    className={cn("lead-mobile-btn-primary inline-flex items-center justify-center gap-2 rounded-xl font-semibold", !whatsappNumber && "col-span-full")}
-                  >
+                  <Link href={`/admin/leads/${lead.id}`} className="lead-mobile-btn-primary">
                     <Eye aria-hidden="true" />
                     <span>Ver ficha</span>
                   </Link>
+                )}
+                {whatsappNumber && (
+                  <Button type="button" variant="outline" onClick={openWhatsApp} className="lead-mobile-icon" aria-label={`WhatsApp a ${lead.name}`} title="WhatsApp">
+                    <MessageCircle aria-hidden="true" />
+                  </Button>
+                )}
+                {callHref && onFollowUp && (
+                  <Button type="button" variant="outline" data-lead-action="crm-start" onClick={() => onFollowUp(lead)} className="lead-mobile-icon" aria-label={`Registrar seguimiento de ${lead.name}`} title="Registrar seguimiento">
+                    <ClipboardCheck aria-hidden="true" />
+                  </Button>
                 )}
               </div>
             </article>
@@ -294,17 +257,17 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
         tabIndex={0}
         role="region"
         aria-label="Lista de leads"
-        className="hidden @min-[70rem]:block overflow-x-auto overflow-y-auto max-h-[70vh] rounded-2xl relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="hidden @min-[58rem]:block overflow-x-auto overflow-y-auto max-h-[70vh] rounded-2xl relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         <table className="w-full table-fixed text-left border-collapse">
-          <colgroup><col style={{ width: "26%" }}/><col style={{ width: "22%" }}/><col style={{ width: "17%" }}/><col style={{ width: "12%" }}/><col style={{ width: "23%" }}/></colgroup>
+          <colgroup><col style={{ width: "28%" }}/><col/><col style={{ width: "9.5rem" }}/><col style={{ width: "20%" }}/><col style={{ width: "13rem" }}/></colgroup>
           <thead className="sticky top-0 z-10">
             <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/95 backdrop-blur dark:bg-slate-900/95">
-              <th className="px-4 py-4 text-[11px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Cliente</th>
-              <th className="px-4 py-4 text-[11px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Activo / Precio</th>
-              <th className="px-4 py-4 text-[11px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Etapa comercial</th>
-              <th className="px-4 py-4 text-[11px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Origen</th>
-              <th className="px-4 py-4 text-[11px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">Por qué ahora</th>
+              <th className="px-4 py-3 font-semibold">Cliente</th>
+              <th className="px-4 py-3 font-semibold">Activo / Precio</th>
+              <th className="px-4 py-3 font-semibold">Etapa</th>
+              <th className="px-4 py-3 font-semibold">Por qué ahora</th>
+              <th className="px-4 py-3 font-semibold text-right">Acciones</th>
             </tr>
           </thead>
           {leads.map((lead) => {
@@ -322,41 +285,40 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
               >
                 <tr>
                   {/* Columna: Interesado */}
-                  <td className="px-4 py-4">
+                  <td>
                     <div className="flex items-center gap-3 min-w-0">
                       <Avatar className="h-9 w-9 shrink-0 border border-slate-100 dark:border-slate-800">
-                        <AvatarFallback className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                        <AvatarFallback className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold">
                           {getInitials(lead.name)}
                         </AvatarFallback>
                       </Avatar>
                       <div className="flex flex-col min-w-0">
                         <Link
                           href={`/admin/leads/${lead.id}`}
-                          className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-tight hover:text-blue-600 dark:hover:text-blue-400 underline-offset-4 hover:underline focus-visible:underline transition-colors"
+                          className="leads-cell-title text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 underline-offset-4 hover:underline focus-visible:underline transition-colors"
                         >
                           {lead.name}
                         </Link>
-                        <span className="text-xs text-slate-500 dark:text-slate-400 truncate">{lead.email || lead.phone || "Sin contacto"}</span>
-                        <LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" />
+                        <span className="leads-cell-meta truncate">{lead.email || lead.phone || "Sin contacto"} · vía {lead.origin}</span>
                       </div>
                     </div>
                   </td>
 
                   {/* Columna: Activo */}
-                  <td className="px-4 py-4">
+                  <td>
                     <div className="flex flex-col min-w-0">
-                      <span className="text-sm text-slate-700 dark:text-slate-300 min-w-0 truncate font-medium">
+                      <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-300" title={props?.title}>
                         {props?.title || "Sin activo"}
                       </span>
-                      <span className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                      <span className="leads-cell-meta leads-cell-price font-bold tabular-nums">
                         {props ? `${props.currency} ${props.price.toLocaleString("es-AR", { maximumFractionDigits: 2 })}` : "-"}
                       </span>
                     </div>
                   </td>
 
                   {/* Columna: Estado con Dropdown Inline */}
-                  <td className="px-4 py-4">
-                    <div className="relative inline-flex items-center">
+                  <td>
+                    <div className="relative flex items-center">
                       {updatingStageLeadId === lead.id && (
                         <span className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center z-10 pointer-events-none">
                           <Loader2 className="size-3 animate-spin text-blue-600 dark:text-blue-400" />
@@ -368,7 +330,7 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
                         value={lead.stage}
                         onChange={(e) => handleStageSelect(lead.id, e.target.value as Lead["stage"])}
                         className={cn(
-                          "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-bold shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-60 disabled:cursor-not-allowed",
+                          "leads-stage-select w-full cursor-pointer rounded-lg border px-2.5 font-bold shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-60 disabled:cursor-not-allowed",
                           updatingStageLeadId === lead.id && "pl-6",
                           currentStage.class
                         )}
@@ -382,28 +344,17 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
                     </div>
                   </td>
 
-                  {/* Columna: Origen */}
-                  <td className="px-4 py-4">
-                    <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300 dark:bg-slate-600" />
-                      {lead.origin}
-                    </span>
+                  {/* Columna: Seguimiento + cartera */}
+                  <td>
+                    <div className="leads-cell-status">
+                      <LeadFollowUpStatus leadId={lead.id} companyId={lead.companyId} followUps={followUps} legacyUpdatedAt={lead.followUpUpdatedAt} compact />
+                      <LeadPortfolioBadge badge={leadPortfolioBadge(lead)} />
+                    </div>
                   </td>
 
-                  {/* Columna: Seguimiento */}
-                  <td className="px-4 py-4">
-                    <LeadFollowUpStatus leadId={lead.id} companyId={lead.companyId} followUps={followUps} legacyUpdatedAt={lead.followUpUpdatedAt} compact />
-                  </td>
-                </tr>
-
-                {/* Fila de acciones a todo el ancho de la fila */}
-                <tr>
-                  <td colSpan={5} className="leads-row-actions-cell">
-                    <LeadActions
-                      lead={lead}
-                      onView={() => router.push(`/admin/leads/${lead.id}`)}
-                      onFollowUp={onFollowUp ? () => onFollowUp(lead) : undefined}
-                    />
+                  {/* Columna: Acciones (íconos, misma fila) */}
+                  <td>
+                    <LeadActions lead={lead} onFollowUp={onFollowUp ? () => onFollowUp(lead) : undefined} />
                   </td>
                 </tr>
               </tbody>

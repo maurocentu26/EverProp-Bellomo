@@ -79,6 +79,13 @@ test('EVP-257: stylesheets enforce Container Queries, uniform KPI heights, selec
   assert.match(read('../src/components/admin/advisor/AdvisorCockpit.tsx'), /day-mobile-all-filter/);
   assert.doesNotMatch(read('../src/components/sidebar/Sidebar.tsx'), /SidebarRail/);
   assert.match(read('../src/components/admin/LeadTable.tsx'), /lead-mobile-card[\s\S]*lead-more-trigger[\s\S]*lead-mobile-interest[\s\S]*lead-mobile-stage[\s\S]*lead-mobile-actions/);
+  // EVP-257: la card mobile de Mis Leads sigue a Mi Día: etapa de solo lectura, sin precio y Llamar como acción principal.
+  const mobileCard = read('../src/components/admin/LeadTable.tsx').match(/lead-mobile-card[\s\S]*?Vista Desktop/)[0];
+  assert.doesNotMatch(mobileCard, /<select|Precio a consultar|toLocaleString/);
+  assert.match(mobileCard, /href=\{callHref\} className="lead-mobile-btn-primary"[\s\S]*Llamar/);
+  const leadsPage = read('../src/app/admin/leads/page.tsx');
+  assert.match(leadsPage, /<SheetContent side="bottom"[\s\S]*\{filterLine\}/);
+  assert.match(leadsPage, /className="leads-filter-inline">\{filterLine\}/);
   assert.match(read('../src/components/admin/advisor/AdvisorCockpit.tsx'), /day-mobile-more[\s\S]*day-property-box/);
   assert.match(designCss, /\.lead-mobile-card[\s\S]*\.day-property-box/);
 
