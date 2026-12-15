@@ -256,7 +256,7 @@ final class AgentCoordinator
         // A draft is for an advisor who is already here: business hours only shape the assistant's own turn.
         $timezone = rescue(fn () => app(BusinessHours::class)->settings($context->tenantId)['timezone'], 'America/Argentina/Buenos_Aires');
         $system = $this->prompts->system($tenantName, $channelType, CarbonImmutable::now($timezone)->toDateString(), $sources, $copilot,
-            $copilot ? null : $this->hours($context->tenantId), $financingProjects);
+            $copilot ? null : $this->hours($context->tenantId), $financingProjects, $timezone);
         $definitions = $this->tools->definitions();
         if ($copilot) {
             $definitions = array_values(array_filter($definitions, fn (array $d): bool => in_array($d['name'], self::COPILOT_TOOLS, true)));

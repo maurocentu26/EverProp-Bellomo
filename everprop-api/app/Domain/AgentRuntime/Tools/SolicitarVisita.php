@@ -2,6 +2,7 @@
 
 namespace App\Domain\AgentRuntime\Tools;
 
+use App\Domain\Conversations\Services\BusinessHours;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -21,7 +22,7 @@ final class SolicitarVisita implements AgentTool
     /** Open requests per conversation in 24 h: stops a visitor (or an injected loop) from flooding advisors. */
     private const MAX_OPEN_PER_DAY = 3;
 
-    public function __construct(private readonly PublicInventory $inventory, private readonly ContactDetails $contacts) {}
+    public function __construct(private readonly PublicInventory $inventory, private readonly ContactDetails $contacts, private readonly BusinessHours $hours) {}
 
     public function name(): string
     {
@@ -31,7 +32,8 @@ final class SolicitarVisita implements AgentTool
     public function description(): string
     {
         return 'Registra una SOLICITUD de visita con 1 a 3 franjas preferidas. No confirma la visita: un asesor la confirma después. '
-            .'Cada franja lleva inicio y fin (ISO 8601) y zona horaria IANA (por ejemplo America/Argentina/Jujuy).'.PublicInventory::PROPERTY_REF_HINT;
+            .'Cada franja lleva inicio y fin en hora LOCAL del tenant (YYYY-MM-DDTHH:MM, sin convertir a UTC), y su zona IANA informada por el servidor. '
+            .'No agregues Z; un offset solo se acepta si coincide con esa hora local. La zona y el offset nunca pueden cambiar la hora que pidió el cliente.'.PublicInventory::PROPERTY_REF_HINT;
     }
 
     public function schema(): array
@@ -39,9 +41,9 @@ final class SolicitarVisita implements AgentTool
         $slot = [
             'type' => 'object', 'additionalProperties' => false, 'required' => ['start', 'end', 'timezone'],
             'properties' => [
-                'start' => ['type' => 'string', 'format' => 'date-time', 'maxLength' => 40],
-                'end' => ['type' => 'string', 'format' => 'date-time', 'maxLength' => 40],
-                'timezone' => ['type' => 'string', 'format' => 'timezone', 'maxLength' => 64],
+                'start' => ['type' => 'string', 'maxLength' => 40, 'description' => 'Inicio en hora local del tenant, YYYY-MM-DDTHH:MM. Sin Z ni conversión a UTC.'],
+                'end' => ['type' => 'string', 'maxLength' => 40, 'description' => 'Fin en hora local del tenant, YYYY-MM-DDTHH:MM. Sin Z ni conversión a UTC.'],
+                'timezone' => ['type' => 'string', 'format' => 'timezone', 'maxLength' => 64, 'description' => 'Zona IANA del tenant indicada por el servidor.'],
             ],
         ];
 
@@ -63,7 +65,8 @@ final class SolicitarVisita implements AgentTool
     {
         $propertyId = $this->inventory->idOrFail($context->tenantId, $arguments['property_id'], $context->channelType === 'WEB_CHAT');
         $this->contacts->assertReachable($context, $arguments);
-        $slots = array_map(fn (array $slot): array => $this->slot($slot), $arguments['preferred_slots']);
+        $timezone = $this->hours->settings($context->tenantId)['timezone'];
+        $slots = array_map(fn (array $slot): array => $this->slot($slot, $timezone), $arguments['preferred_slots']);
 
         return $executions->once($context, $this->name(), $arguments, function () use ($context, $arguments, $propertyId, $slots): array {
             $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v');
@@ -101,13 +104,27 @@ final class SolicitarVisita implements AgentTool
 
     /** @param array{start: string, end: string, timezone: string} $slot
      * @return array{start_utc: string, end_utc: string, timezone: string} */
-    private function slot(array $slot): array
+    private function slot(array $slot, string $timezone): array
     {
+        foreach (['start', 'end'] as $boundary) {
+            if (preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)?$/D', $slot[$boundary]) !== 1) {
+                throw new ToolError('VALIDATION_ERROR', 'La franja requiere fecha y hora local ISO explícitas, sin fracciones ni expresiones relativas.');
+            }
+        }
         try {
-            $start = CarbonImmutable::parse($slot['start'], $slot['timezone']);
-            $end = CarbonImmutable::parse($slot['end'], $slot['timezone']);
+            $start = CarbonImmutable::parse($slot['start'], $timezone);
+            $end = CarbonImmutable::parse($slot['end'], $timezone);
         } catch (\Throwable) {
             throw new ToolError('VALIDATION_ERROR', 'Franja horaria inválida.');
+        }
+        foreach ([[$start, $slot['start']], [$end, $slot['end']]] as [$at, $written]) {
+            $local = preg_replace('/(?:Z|[+-]\d{2}:\d{2})$/D', '', $written) ?? '';
+            $format = strlen($local) === 16 ? 'Y-m-d\TH:i' : 'Y-m-d\TH:i:s';
+            // Reject conflicting instants; never discard a UTC offset and reinterpret it as local time.
+            if ($at->setTimezone($timezone)->format($format) !== $local
+                || $at->setTimezone($slot['timezone'])->format($format) !== $local) {
+                throw new ToolError('VALIDATION_ERROR', 'Enviá la franja en la hora local y zona del tenant, sin convertirla a UTC.');
+            }
         }
         $now = CarbonImmutable::now('UTC');
         if ($start->lessThan($now->addMinutes(self::MIN_LEAD_MINUTES)) || $start->greaterThan($now->addDays(self::MAX_DAYS_AHEAD))) {
@@ -117,6 +134,6 @@ final class SolicitarVisita implements AgentTool
             throw new ToolError('VALIDATION_ERROR', 'La franja debe terminar después de empezar y durar como máximo '.self::MAX_SLOT_HOURS.' horas.');
         }
 
-        return ['start_utc' => $start->utc()->toIso8601String(), 'end_utc' => $end->utc()->toIso8601String(), 'timezone' => $slot['timezone']];
+        return ['start_utc' => $start->utc()->toIso8601String(), 'end_utc' => $end->utc()->toIso8601String(), 'timezone' => $timezone];
     }
 }
