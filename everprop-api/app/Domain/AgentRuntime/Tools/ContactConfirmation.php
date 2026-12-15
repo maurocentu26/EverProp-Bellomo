@@ -4,7 +4,6 @@ namespace App\Domain\AgentRuntime\Tools;
 
 use App\Domain\AgentRuntime\Coordinator\OutputGuard;
 use App\Domain\Conversations\Services\ConversationControl;
-use App\Domain\Conversations\Services\InboundMessageService;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -16,37 +15,15 @@ final class ContactConfirmation
 
     public const PHRASE = 'Confirmo mis datos';
 
-    /** @param list<string> $messages Visitor messages, newest first; never advisor/profile text. */
+    /** @param list<string> $messages Visitor messages, newest first. */
     public static function requestsPhoneContact(array $messages): bool
     {
-        foreach ($messages as $message) {
-            foreach (array_reverse(preg_split('/[.!?;,\n]+|\b(?:y|pero|sino)\b/', strtolower(Str::ascii($message))) ?: []) as $text) {
-                if (preg_match('/\bno\s+(?:quiero\s+que\s+)?(?:me\s+)?llam|\bno\s+(?:quiero\s+que\s+)?(?:me\s+)?(?:escrib|contact)[^.!?]{0,50}\b(?:whatsapp|telefono)\b|\b(?:prefiero|mejor)\b[^.!?]{0,60}\b(?:por|este)\s+chat\b/', $text)) {
-                    return false;
-                }
-                if (preg_match('/\b(?:llamame|llamenme)\b|\bme\s+(?:(?:pueden|podrian|podes|podrias)\s+)?llam(?:e|en|ar|aran|arian|as|es)\b|\b(?:me\s+escrib(?:a|an|as)|escribime|escribanme|me\s+contact(?:e|en))\b[^.!?]{0,50}\b(?:whatsapp|telefono)\b/', $text)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return ContactDetails::requestsPhoneContact($messages);
     }
 
     public function phoneRequested(ToolContext $context): bool
     {
-        $registered = DB::table('tool_executions as e')->join('chatbot_runs as r', fn ($j) => $j->on('r.id', '=', 'e.run_id')->on('r.tenant_id', '=', 'e.tenant_id'))
-            ->where('e.tenant_id', $context->tenantId)->where('e.conversation_id', $context->conversationId)->where('e.status', 'SUCCEEDED')
-            ->where('r.conversation_id', $context->conversationId)->whereIn('e.tool_name', ['registrar_contacto', 'registrar_interes'])
-            ->where('r.id', '<', $context->runId)->max('r.input_sequence');
-        // A persisted, confirmed registration consumes the request; later ordinary handoffs stay unchanged.
-        // Include messages whose agent job was superseded: the request exists before any model run.
-        $first = (int) $registered + 1;
-
-        return self::requestsPhoneContact(DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
-            ->whereBetween('sequence', [$first, $context->inputSequence])
-            ->where('direction', 'INBOUND')->where('sender_type', 'CONTACT')->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)
-            ->orderByDesc('sequence')->pluck('text_body')->map(fn ($text): string => (string) $text)->all());
+        return app(ContactDetails::class)->phoneRequested($context);
     }
 
     /** At least one of these must appear: the word that actually says "yes". */
