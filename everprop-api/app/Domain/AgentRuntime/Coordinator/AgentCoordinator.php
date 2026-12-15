@@ -257,6 +257,11 @@ final class AgentCoordinator
         $timezone = rescue(fn () => app(BusinessHours::class)->settings($context->tenantId)['timezone'], 'America/Argentina/Buenos_Aires');
         $system = $this->prompts->system($tenantName, $channelType, CarbonImmutable::now($timezone)->toDateString(), $sources, $copilot,
             $copilot ? null : $this->hours($context->tenantId), $financingProjects);
+        if (! $copilot && app(ContactConfirmation::class)->phoneRequested($context)) {
+            $system .= "\nPEDIDO TELEFÓNICO PENDIENTE: el servidor detectó que el visitante quiere una llamada. "
+                .'Antes de buscar o derivar, revisá los datos que escribió: si falta el nombre o el teléfono, pedí solo lo faltante (no ofrezcas email como reemplazo del teléfono; WhatsApp aporta el número). '
+                .'Si ya están, no repitas la pregunta: invocá registrar_contacto con contact_name y contact_phone como campos separados, no solamente en notes o summary. El servidor pide el sí; nunca lo supongas.';
+        }
         $definitions = $this->tools->definitions();
         if ($copilot) {
             $definitions = array_values(array_filter($definitions, fn (array $d): bool => in_array($d['name'], self::COPILOT_TOOLS, true)));

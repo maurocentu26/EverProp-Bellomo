@@ -28,7 +28,8 @@ final class RegistrarContacto implements AgentTool
     {
         return 'Registra los datos de contacto del visitante (nombre, teléfono o email) para dar de alta el lead y que un asesor comercial pueda contactarlo. '
             .'Primero prepara un resumen corto; el sistema le pide al cliente que diga que sí y solo entonces registra la consulta. '
-            .'No pidas datos que el canal ya aporta; si no hay teléfono ni email, pedí uno y pasalo en contact_phone o contact_email (en Instagram o Messenger no lo pidas: derivá). No inventes datos de contacto.';
+            .'En un pedido explícito de llamada, usá esta herramienta antes de buscar o derivar; tomá nombre y teléfono ya escritos por el visitante y pasalos en contact_name y contact_phone, nunca solo en notes. Pedí solo el dato faltante. '
+            .'No pidas datos que el canal ya aporta; si no hay teléfono ni email, pedí uno y pasalo en contact_phone o contact_email (en Instagram o Messenger, salvo pedido de llamada, no lo pidas: derivá). No inventes datos de contacto.';
     }
 
     public function schema(): array

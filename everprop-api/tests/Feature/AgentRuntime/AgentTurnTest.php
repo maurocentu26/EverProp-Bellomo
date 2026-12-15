@@ -17,6 +17,7 @@ use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Queue\ClearableQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -730,11 +731,13 @@ final class AgentTurnTest extends TestCase
     {
         $a = $this->fixture();
         $b = $this->fixture();
-        $this->llm([ScriptedLlm::text('¿Me pasás tu nombre y teléfono?')]);
+        $callback = $this->llm([ScriptedLlm::text('¿Me pasás tu nombre y teléfono?')]);
         $this->visitorSays($a, 'Quiero que me llamen.');
-        $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una persona por este chat.',
+        $ordinary = $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una persona por este chat.',
             'contact_name' => 'Prueba Otro Tenant', 'contact_phone' => '+1 202-555-0199'])]);
         $this->visitorSays($b, 'Quiero hablar por este chat con un asesor. Soy Prueba Otro Tenant, mi teléfono es +1 202-555-0199.');
+        $this->assertStringContainsString('PEDIDO TELEFÓNICO PENDIENTE:', $callback->calls[0]['system']);
+        $this->assertStringNotContainsString('PEDIDO TELEFÓNICO PENDIENTE:', $ordinary->calls[0]['system']);
         $this->assertSame('AI_ACTIVE', $this->state($a)->control_state);
         $this->assertSame('WAITING_HUMAN', $this->state($b)->control_state);
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $a['tenant']->id)->count());
@@ -1774,7 +1777,9 @@ final class AgentTurnTest extends TestCase
             $this->travel(3)->seconds();
             $work();
         } finally {
-            Queue::connection($connection)->clear($queue);
+            /** @var ClearableQueue $connectionQueue */
+            $connectionQueue = Queue::connection($connection);
+            $connectionQueue->clear($queue);
         }
 
         $this->assertCount(1, $llm->calls);
