@@ -343,7 +343,42 @@ final class AgentCoordinator
             return $this->prompts->handoffNotice($this->back($context->tenantId));
         }
 
-        return $this->finalText($final);
+        $text = $this->finalText($final);
+
+        return ! $copilot && $context->handoff === null
+            && array_all($trace['tools'], fn (array $tool): bool => $tool['ok'] && in_array($tool['name'], self::COPILOT_TOOLS, true))
+            ? $this->catalogReply($text, $trace['facts']) : $text;
+    }
+
+    /**
+     * A model cannot negate a positive lookup. Only this turn's public places back the replacement, still screened below.
+     *
+     * @param  list<array<string, mixed>>  $facts
+     */
+    private function catalogReply(string $text, array $facts): string
+    {
+        $denial = false;
+        foreach (preg_split('/[.!?\n]+/u', $text) ?: [] as $sentence) {
+            if (preg_match('/\bno\s+(?:figuran?|aparecen?|hay|encuentro|encontramos|tengo|tenemos|cuento|contamos|dispongo|disponemos)\s+(?:con\s+)?(?:informaci[oó]n\s+(?:sobre|de)\s+)?(?:(?:un|ning[uú]n|ninguna|ese|esa|el|la|los|las)\s+)?(?:cat[aá]logo|publicaciones?|registros?|propiedades?|lotes?|proyectos?|informaci[oó]n(?=\s*$))\b/iu', $sentence)
+                && ! preg_match('/\b(?:precios?|moneda|disponibilidad|cotizaci[oó]n|cuotas?|descuentos?|financiaci[oó]n|condiciones|pagos?)\b/iu', $sentence)) {
+                $denial = true;
+                break;
+            }
+        }
+        if (! $denial) {
+            return $text;
+        }
+        $places = [];
+        foreach ($facts as $fact) {
+            foreach (['project', 'city', 'neighborhood'] as $field) {
+                if (is_string($fact[$field] ?? null) && trim($fact[$field]) !== '') {
+                    $places[] = trim($fact[$field]);
+                }
+            }
+        }
+        $places = array_values(array_unique($places));
+
+        return $places === [] ? $text : 'En el catálogo figuran publicaciones en '.implode(', ', $places).'.';
     }
 
     /**

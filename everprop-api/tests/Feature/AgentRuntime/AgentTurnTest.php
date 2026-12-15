@@ -2149,6 +2149,91 @@ final class AgentTurnTest extends TestCase
         }
     }
 
+    public function test_positive_inventory_results_replace_a_catalog_denial_with_current_public_places(): void
+    {
+        foreach (['buscar_propiedades', 'consultar_propiedad'] as $tool) {
+            $f = $this->fixture();
+            $project = DB::table('projects')->insertGetId(['tenant_id' => $f['tenant']->id, 'public_id' => (string) Str::uuid(),
+                'name' => 'Valle Verde Sintético', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+            DB::table('project_landing')->insert(['tenant_id' => $f['tenant']->id, 'project_id' => $project,
+                'slug' => 'evp277-catalog-'.$project, 'is_visible' => true, 'content' => '{}']);
+            DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project, 'neighborhood' => 'Alto Comedero']);
+            DB::table('properties')->where('public_id', $f['foreign'])->update(['city' => 'Ciudad Ajena']);
+            $draft = 'No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?';
+            $llm = $this->llm([
+                ScriptedLlm::tool($tool, $tool === 'buscar_propiedades' ? ['neighborhood' => 'Alto Comedero'] : ['property_id' => $f['priced']]),
+                function (array $request) use ($draft) {
+                    $data = ScriptedLlm::lastToolResult($request)['data'];
+                    $this->assertSame('Valle Verde Sintético', $data['items'][0]['project'] ?? $data['project']);
+
+                    return ScriptedLlm::text($draft)($request);
+                },
+            ]);
+
+            $this->visitorSays($f, '¿Tenés información de los lotes en Alto Comedero?');
+
+            $reply = (string) last($this->visible($f));
+            $this->assertSame('En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.', $reply);
+            $this->assertStringNotContainsString('Ciudad Ajena', $reply);
+            $this->assertCount(2, $llm->calls);
+            $this->assertSame([], $this->trace($f)['guard']);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        }
+    }
+
+    public function test_catalog_fidelity_preserves_empty_foreign_and_unverified_attribute_abstentions(): void
+    {
+        foreach (['empty', 'foreign', 'commercial', 'unverified_attribute'] as $case) {
+            $f = $this->fixture();
+            $draft = match ($case) {
+                'empty' => 'No figuran publicaciones ni registros bajo ese nombre en el catálogo actual.',
+                'foreign' => 'No encuentro esa propiedad en el catálogo.',
+                'commercial' => 'No tengo información de precios de esa propiedad.',
+                default => 'No tengo información sobre los servicios de esa propiedad.',
+            };
+            $this->llm([ScriptedLlm::tool('buscar_propiedades', []), ScriptedLlm::text('Tenemos publicaciones en San Salvador de Jujuy.')]);
+            $this->visitorSays($f, '¿Qué propiedades tienen?');
+            $llm = $this->llm([
+                ScriptedLlm::tool($case === 'foreign' ? 'consultar_propiedad' : 'buscar_propiedades', match ($case) {
+                    'empty' => ['city' => 'Ciudad Inexistente'],
+                    'foreign' => ['property_id' => $f['foreign']],
+                    default => [],
+                }),
+                ScriptedLlm::text($draft),
+            ]);
+
+            $this->visitorSays($f, '¿Y esa propiedad en Ciudad Inexistente?');
+
+            $this->assertSame($draft, last($this->visible($f)), 'previous positive inventory is not evidence for this lookup');
+            $this->assertCount(2, $llm->calls);
+            $this->assertSame($case !== 'foreign', $this->trace($f)['tools'][0]['ok']);
+            $this->assertSame([], $this->trace($f)['guard']);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        }
+    }
+
+    public function test_catalog_replacement_and_positive_reads_still_enforce_the_output_guard(): void
+    {
+        foreach (['UNIT_CODE', 'UNSUPPORTED_AVAILABILITY'] as $violation) {
+            $f = $this->fixture();
+            $project = DB::table('projects')->insertGetId(['tenant_id' => $f['tenant']->id, 'public_id' => (string) Str::uuid(),
+                'name' => $violation === 'UNIT_CODE' ? 'L-101' : 'Valle Verde Sintético', 'project_type' => 'LAND_DEVELOPMENT',
+                'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+            DB::table('project_landing')->insert(['tenant_id' => $f['tenant']->id, 'project_id' => $project,
+                'slug' => 'evp277-guard-'.$project, 'is_visible' => true, 'content' => '{}']);
+            DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project, 'neighborhood' => 'Alto Comedero']);
+            $draft = $violation === 'UNIT_CODE' ? 'No tenemos catálogo ni información de propiedades.'
+                : 'En Valle Verde Sintético, ubicado en Alto Comedero, tenemos lotes disponibles para la venta.';
+            $this->llm([ScriptedLlm::tool('buscar_propiedades', ['neighborhood' => 'Alto Comedero']), ScriptedLlm::text($draft)]);
+
+            $this->visitorSays($f, '¿Qué propiedades tienen en Alto Comedero?');
+
+            $this->assertContains($violation, $this->trace($f)['guard']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertStringNotContainsString('L-101', (string) last($this->visible($f)));
+        }
+    }
+
     // ---- fixtures ------------------------------------------------------------------------
 
     /** @return array<string, mixed> */
