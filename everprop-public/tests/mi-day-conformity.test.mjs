@@ -11,7 +11,7 @@ function load(path, dependencies = {}) {
 }
 const followUp = load('src/lib/lead-follow-up.ts');
 const whatsapp = load('src/lib/lead-whatsapp-message.ts');
-const { commercialQueueGroups } = load('src/lib/commercial-queue.ts', { './lead-follow-up': followUp });
+const { commercialQueueGroups, hasRecordedContact } = load('src/lib/commercial-queue.ts', { './lead-follow-up': followUp });
 const now = new Date('2026-10-25T15:00:00Z');
 const leads = ['current', 'new', 'today', 'late'].map(id => ({ id, name: id, companyId: 'c1', stage: 'new', propertyIds: [] }));
 const records = ['current', 'today', 'late'].map(id => ({ id, leadId: id, companyId: 'c1', type: 'call', occurredAt: '2026-10-24T12:00:00Z', nextContactAt: id === 'late' ? '2026-10-24T12:00:00Z' : id === 'today' ? now.toISOString() : undefined }));
@@ -32,12 +32,13 @@ function renderCockpit({ rows = leads, contacts = records, properties = [], proj
     'next/link': { default: 'Link' }, 'lucide-react': {}, sonner: { toast: { success() {}, error() {} } },
     '@/lib/release-visibility': {}, '@/hooks/use-collections': { useCollections: () => ({ installments: [] }) },
     '@/data/admin-sample': {}, '@/lib/admin-storage': {}, '@/lib/installment-notifications': { getTodayDateString: () => '2026-10-25' }, '@/lib/notifications': {}, '@/lib/lead-whatsapp-message': whatsapp,
-    '@/lib/commercial-queue': { commercialDay: () => '2026-10-25', commercialQueueGroups: () => commercialQueueGroups(rows, contacts, now) },
+    '@/lib/commercial-queue': { commercialDay: () => '2026-10-25', commercialQueueGroups: () => commercialQueueGroups(rows, contacts, now), hasRecordedContact },
     '@/lib/portfolio-alerts': { loadExpiringPortfolio: portfolioLoad }, '@/lib/lead-follow-up': followUp, '@/lib/data-mode': { isMockDataMode: false }, '@/lib/everprop-api': api,
     '@/hooks/use-current-session': { useCurrentSession: () => ({ user: { id: 'u', name: 'Nombre Completo', role } }) },
     '@/lib/dashboard-context': { useDashboardMode: () => ({ globalSelectedAgentId: 'all' }) }, '@/hooks/use-lead-advisors': { useLeadAdvisors: () => ({ advisors: [] }) },
     '@/components/admin/QuickActionsSheet': { QuickActionsSheet: 'QuickActionsSheet', QuickActionsMenu: 'QuickActionsMenu', MONTH_BALANCE_EVENT: 'everprop:month-balance' },
-    '@/components/admin/LeadFollowUpEditor': { LeadFollowUpEditor: 'LeadFollowUpEditor' }, '@/components/admin/LeadStageUpdateModal': {}, '@/components/admin/DiscardReasonDialog': { useDiscardReasonPrompt: () => ({ askDiscardReason: async () => null, discardReasonDialog: null }) }, '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
+    '@/components/admin/LeadFollowUpEditor': { LeadFollowUpEditor: 'LeadFollowUpEditor' }, '@/components/admin/LeadStageUpdateModal': { LeadStageUpdateModal: 'LeadStageUpdateModal' }, '@/components/admin/DiscardReasonDialog': { useDiscardReasonPrompt: () => ({ askDiscardReason: async () => null, discardReasonDialog: null }) },
+    '@/lib/lead-interests': load('src/lib/lead-interests.ts', { '@/data/admin-sample': { inferLeadInterestCategory: () => undefined } }), '@/components/admin/advisor/AdminMonthBalanceWidget': {}, '@/components/admin/advisor/AdvisorDayGuide': {},
     '@/lib/portfolio-api': { leadPortfolioBadge: () => null }, '@/components/admin/LeadPortfolioBadge': { LeadPortfolioBadge: () => null },
     '@/lib/advisor-day-guide': { leadInitials: name => name[0] }, '@/components/ui/button': {}, '@/components/ui/dropdown-menu': { DropdownMenu: 'DropdownMenu', DropdownMenuContent: 'DropdownMenuContent', DropdownMenuItem: 'DropdownMenuItem', DropdownMenuTrigger: 'DropdownMenuTrigger' }, '@/lib/utils': { cn: (...parts) => parts.join(' ') }, '@/lib/inventory-labels': load('src/lib/inventory-labels.ts'),
   });
@@ -141,7 +142,12 @@ test('card states equal traffic counts even when contacted clients have no follo
   assert.deepEqual([count('Vencido'), count('Vence hoy'), count('Sin contacto previo')], counts.slice(0, 3));
   assert.equal(count('Al día'), cards.length - counts.slice(0, 3).reduce((sum, value) => sum + value, 0));
   const cardFor = id => cards.find(card => nodes(card).some(node => node.props?.href === `/admin/leads/${id}`));
-  assert.match(text(cardFor('new')), /Todavía no hay contactos registrados/);
+  // EVP-257: el badge "Sin contacto previo" ya lo dice; no se repite debajo.
+  assert.match(text(cardFor('new')), /Sin contacto previo/);
+  assert.doesNotMatch(text(cardFor('new')), /Último contacto|Todavía no hay contactos/);
+  // EVP-257: la etapa se lee en la card y se cambia solo al registrar un seguimiento.
+  assert.match(text(cardFor('new')), /Etapa:\s*Nuevo/);
+  assert.equal(nodes(cardFor('new')).some(node => node.type === 'option' && node.props?.value === 'contacted'), false);
   assert.doesNotMatch(text(cardFor('contacted-unknown')), /Último contacto|Todavía no hay contactos/);
   assert.match(text(cardFor('contacted-activity')), /Último contacto:.*23\/10/);
   assert.match(text(cardFor('contacted-date')), /Último contacto:.*22\/10/);
@@ -180,6 +186,25 @@ test('EVP-233 a successful follow-up refreshes the portfolio light from the serv
   assert.deepEqual(capture.state[5], []);
   const card = nodes(nodes(capture.render()).find(node => node.props?.id === 'day-focus-track')).filter(node => node.type === 'section').at(-1);
   assert.match(text(card), /No tenés cartera por vencer/);
+});
+
+test('EVP-257 the stage after a follow-up changes only the property chosen in the card', async () => {
+  const target = { id: 'multi', name: 'Multi', companyId: 'c1', stage: 'contacted', propertyIds: ['p1', 'p2'], agentId: 'u' };
+  const recorded = { ...records[0], leadId: target.id, type: 'call' };
+  const patched = [];
+  const capture = {};
+  const properties = [{ id: 'p1', title: 'Lote 1' }, { id: 'p2', title: 'Lote 2' }];
+  const view = renderCockpit({ rows: [target], contacts: [], properties, selected: { multi: 'p2' }, followUpTarget: target, capture,
+    api: { createEverpropLeadFollowUp: async () => recorded, updateEverpropLead: async () => ({}), updateEverpropLeadProperty: async (_, id) => { patched.push(id); } } });
+  const form = nodes(view).find(node => node.type === 'LeadFollowUpEditor');
+  assert.equal(form.props.propertyLabel, 'Lote 2');
+  await form.props.onConfirm(recorded);
+  const modal = nodes(capture.render()).find(node => node.type === 'LeadStageUpdateModal');
+  assert.equal(modal.props.propertyLabel, 'Lote 2');
+  await modal.props.onConfirm('visiting');
+  assert.deepEqual(patched, ['p2']);
+  const stages = Object.fromEntries(capture.state[0][0].interests.map(interest => [interest.propertyId, interest.status]));
+  assert.deepEqual(stages, { p1: 'contacted', p2: 'visiting' });
 });
 
 test('EVP-219 QuickActionsSheet shows Ver estadísticas for Admin and Balance del mes for Advisor', () => {
