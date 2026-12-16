@@ -25,14 +25,14 @@ final class ImportLandingAssets extends Command
             'assets.*' => ['required', 'array:project_public_id,url,mime_type,title'],
             'assets.*.project_public_id' => ['required', 'uuid'], 'assets.*.url' => ['required', 'string', 'max:2048'],
             'assets.*.title' => ['required', 'string', 'max:160'],
-            'assets.*.mime_type' => ['required', Rule::in(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'application/pdf'])],
+            'assets.*.mime_type' => ['required', Rule::in(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'application/pdf', 'video/mp4'])],
         ])->validate();
         $tenant = Tenant::query()->where('public_id', $data['tenant_public_id'])->firstOrFail();
         DB::transaction(function () use ($data, $tenant): void {
             foreach ($data['assets'] as $asset) {
                 $extension = strtolower(pathinfo(rawurldecode($asset['url']), PATHINFO_EXTENSION));
                 $expected = match ($extension) {
-                    'jpg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'avif' => 'image/avif', 'pdf' => 'application/pdf', default => null
+                    'jpg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'avif' => 'image/avif', 'pdf' => 'application/pdf', 'mp4' => 'video/mp4', default => null
                 };
                 if (! ProjectLanding::validAssetUrl($asset['url']) || $expected !== $asset['mime_type']) {
                     throw ValidationException::withMessages(['assets' => 'URL o tipo de archivo no permitido.']);

@@ -27,7 +27,7 @@ final class ProjectLanding
     public const NEW_FIELDS = [
         'slogan' => null, 'commercial_status' => null, 'status_detail' => null,
         'lot_size' => null, 'services' => [], 'key_fact' => null,
-        'maps_url' => null, 'coordinates' => null,
+        'maps_url' => null, 'coordinates' => null, 'videos' => [],
     ];
 
     public const ASSET_PREFIX = 'https://pub-6e84e10f99f7480da92cffa0fbe4b8b3.r2.dev/assets/';
@@ -38,9 +38,12 @@ final class ProjectLanding
         'image/webp' => 'webp',
         'image/avif' => 'avif',
         'application/pdf' => 'pdf',
+        'video/mp4' => 'mp4',
     ];
 
     public const MAX_ASSET_BYTES = 15 * 1024 * 1024; // 15 MB
+
+    public const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
 
     public static function validAssetUrl(string $url): bool
     {
@@ -108,21 +111,9 @@ final class ProjectLanding
     {
         $published = ($input['is_visible'] ?? false) === true;
         $text = $published ? 'required' : 'present';
-        $assetRows = $this->assets($project);
-        $asset = static function (string $attribute, mixed $value, \Closure $fail) use ($assetRows): void {
-            $document = str_starts_with($attribute, 'documents.');
-            $allowed = array_filter($assetRows, static fn ($row) => $row->url === $value
-                && ($document ? $row->mime_type === 'application/pdf' : in_array($row->mime_type, ['image/jpeg', 'image/png', 'image/webp', 'image/avif'], true)));
-            if (! is_string($value) || ! self::validAssetUrl($value) || $allowed === []) {
-                $fail('Seleccioná un archivo público aprobado de este proyecto.');
-            }
-        };
-        $plain = static function (string $attribute, mixed $value, \Closure $fail): void {
-            if (is_string($value) && $value !== strip_tags($value)) {
-                $fail('Usá texto plano, sin HTML.');
-            }
-        };
-        $rules = [
+        $asset = $this->assetRule($project);
+        $plain = self::plainTextRule();
+        $rules = array_merge([
             'tenant_id' => ['prohibited'], 'public_id' => ['prohibited'], 'updated_at' => ['prohibited'],
             'is_visible' => ['required', 'boolean', static function ($a, $v, $fail): void {
                 if (! is_bool($v)) {
@@ -172,20 +163,8 @@ final class ProjectLanding
             'coordinates.lng' => ['required_with:coordinates', 'numeric', 'between:-180,180'],
             'sort_order' => ['required', 'integer', 'min:0', 'max:4294967295'],
             'featured_order' => ['required', 'integer', 'min:0', 'max:4294967295'],
-            'cover' => ['present', 'nullable', 'array:url,alt,kind', 'required_array_keys:url,alt,kind'], 'logo' => ['present', 'nullable', 'array:url,alt', 'required_array_keys:url,alt'],
-            'gallery' => ['present', 'array', 'list', 'max:100'],
-            'gallery.*' => ['required', 'array:url,alt,kind'],
             'features' => ['present', 'array', 'list', 'max:100'], 'features.*' => ['required', 'string', 'max:300', $plain],
-            'documents' => ['present', 'array', 'list', 'max:30'], 'documents.*' => ['required', 'array:title,url'],
-            'documents.*.title' => ['required', 'string', 'max:160', $plain], 'documents.*.url' => ['required', 'string', 'max:2048', $asset],
-        ];
-        foreach (['cover', 'logo', 'gallery.*'] as $prefix) {
-            $rules[$prefix.'.url'] = ['required_with:'.$prefix, 'string', 'max:2048', $asset];
-            $rules[$prefix.'.alt'] = ['required_with:'.$prefix, 'string', 'max:300', $plain];
-            if ($prefix !== 'logo') {
-                $rules[$prefix.'.kind'] = ['required_with:'.$prefix, Rule::in(['PHOTO', 'RENDER'])];
-            }
-        }
+        ], $this->mediaRules($asset, $plain, 'present', true));
         $validator = Validator::make($input, $rules);
         $validator->after(static function ($validator) use ($input, $existing, $published): void {
             if (($input['is_visible'] ?? false) && ($input['is_featured'] ?? false) && empty($input['cover'])) {
@@ -219,6 +198,7 @@ final class ProjectLanding
         });
         $data = $validator->validate();
         $data = array_merge(self::NEW_FIELDS, $data);
+        $data['videos'] = self::normalizeVideos($data['videos'] ?? []);
         if ($data['lot_size'] !== null) {
             $data['lot_size']['from_m2'] = (int) $data['lot_size']['from_m2'];
             $data['lot_size']['to_m2'] = isset($data['lot_size']['to_m2']) ? (int) $data['lot_size']['to_m2'] : null;
@@ -239,14 +219,123 @@ final class ProjectLanding
         return $data;
     }
 
+    /**
+     * Valida una actualización exclusiva de multimedia sobre una presentación existente,
+     * preservando intactos los textos y metadatos editoriales (incluidos registros v1.0).
+     *
+     * @param  array<string, mixed>  $patch
+     * @return array<string, mixed>
+     */
+    public function validateMediaSync(Project $project, array $patch, object $existing): array
+    {
+        $existingContent = json_decode((string) $existing->content, true, flags: JSON_THROW_ON_ERROR);
+        $asset = $this->assetRule($project);
+        $plain = self::plainTextRule();
+        $rules = $this->mediaRules($asset, $plain, 'sometimes', false);
+
+        $validator = Validator::make($patch, $rules);
+        $validator->after(static function ($validator) use ($patch, $existing, $existingContent): void {
+            $nextCover = array_key_exists('cover', $patch) ? $patch['cover'] : ($existingContent['cover'] ?? null);
+            if (((bool) $existing->is_visible) && ((bool) ($existingContent['is_featured'] ?? false)) && empty($nextCover)) {
+                $validator->errors()->add('cover', 'Un destacado necesita portada.');
+            }
+        });
+
+        $validatedPatch = $validator->validate();
+        $merged = array_merge(self::NEW_FIELDS, $existingContent, $validatedPatch);
+        $merged['videos'] = self::normalizeVideos($merged['videos'] ?? []);
+
+        return $merged;
+    }
+
+    private function assetRule(Project $project): \Closure
+    {
+        $assetRows = $this->assets($project);
+
+        return static function (string $attribute, mixed $value, \Closure $fail) use ($assetRows): void {
+            $document = str_starts_with($attribute, 'documents.');
+            $video = str_starts_with($attribute, 'videos.') && str_ends_with($attribute, '.url');
+            $allowed = array_filter($assetRows, static fn ($row) => $row->url === $value
+                && ($document
+                    ? $row->mime_type === 'application/pdf'
+                    : ($video
+                        ? $row->mime_type === 'video/mp4'
+                        : in_array($row->mime_type, ['image/jpeg', 'image/png', 'image/webp', 'image/avif'], true))));
+            if (! is_string($value) || ! self::validAssetUrl($value) || $allowed === []) {
+                $fail('Seleccioná un archivo público aprobado de este proyecto.');
+            }
+        };
+    }
+
+    private static function plainTextRule(): \Closure
+    {
+        return static function (string $attribute, mixed $value, \Closure $fail): void {
+            if (is_string($value) && $value !== strip_tags($value)) {
+                $fail('Usá texto plano, sin HTML.');
+            }
+        };
+    }
+
+    /** @return array<string, mixed> */
+    private function mediaRules(\Closure $asset, \Closure $plain, string $presence, bool $includeLogo): array
+    {
+        $rules = [
+            'cover' => [$presence, 'nullable', 'array:url,alt,kind', 'required_array_keys:url,alt,kind'],
+            'gallery' => [$presence, 'array', 'list', 'max:100'],
+            'gallery.*' => ['required', 'array:url,alt,kind'],
+            'documents' => [$presence, 'array', 'list', 'max:30'],
+            'documents.*' => ['required', 'array:title,url'],
+            'documents.*.title' => ['required', 'string', 'max:160', $plain],
+            'documents.*.url' => ['required', 'string', 'max:2048', $asset],
+            'videos' => $presence === 'present'
+                ? ['sometimes', 'nullable', 'array', 'list', 'max:10']
+                : ['sometimes', 'array', 'list', 'max:10'],
+            'videos.*' => ['required', 'array:title,url,poster,duration_seconds'],
+            'videos.*.title' => ['required', 'string', 'max:160', $plain],
+            'videos.*.url' => ['required', 'string', 'max:2048', $asset],
+            'videos.*.poster' => ['required', 'string', 'max:2048', $asset],
+            'videos.*.duration_seconds' => ['required', 'integer', 'min:1', 'max:7200'],
+        ];
+        $prefixes = ['cover', 'gallery.*'];
+        if ($includeLogo) {
+            $rules['logo'] = [$presence, 'nullable', 'array:url,alt', 'required_array_keys:url,alt'];
+            $prefixes[] = 'logo';
+        }
+        foreach ($prefixes as $prefix) {
+            $rules[$prefix.'.url'] = ['required_with:'.$prefix, 'string', 'max:2048', $asset];
+            $rules[$prefix.'.alt'] = ['required_with:'.$prefix, 'string', 'max:300', $plain];
+            if ($prefix !== 'logo') {
+                $rules[$prefix.'.kind'] = ['required_with:'.$prefix, Rule::in(['PHOTO', 'RENDER'])];
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $videos
+     * @return list<array{title: string, url: string, poster: string, duration_seconds: int}>
+     */
+    private static function normalizeVideos(array $videos): array
+    {
+        return array_values(array_map(static fn (array $video): array => [
+            'title' => (string) $video['title'],
+            'url' => (string) $video['url'],
+            'poster' => (string) $video['poster'],
+            'duration_seconds' => (int) $video['duration_seconds'],
+        ], $videos));
+    }
+
     /** @return array{upload_url: string, public_url: string, upload_token: string, key: string, headers: array<string, mixed>, expires_in_seconds: int} */
     public function createUploadUrl(Project $project, string $tenantPublicId, string $filename, string $mimeType, int $fileSize): array
     {
         if (! isset(self::ALLOWED_MIME_TYPES[$mimeType])) {
             throw ValidationException::withMessages(['mime_type' => 'Tipo de archivo no permitido.']);
         }
-        if ($fileSize < 1 || $fileSize > self::MAX_ASSET_BYTES) {
-            throw ValidationException::withMessages(['file_size' => 'El tamaño del archivo debe ser entre 1 byte y 15 MB.']);
+        $maxBytes = $mimeType === 'video/mp4' ? self::MAX_VIDEO_BYTES : self::MAX_ASSET_BYTES;
+        if ($fileSize < 1 || $fileSize > $maxBytes) {
+            $limitLabel = $mimeType === 'video/mp4' ? '100 MB' : '15 MB';
+            throw ValidationException::withMessages(['file_size' => "El tamaño del archivo debe ser entre 1 byte y {$limitLabel}."]);
         }
 
         $extension = self::ALLOWED_MIME_TYPES[$mimeType];
@@ -326,9 +415,10 @@ final class ProjectLanding
         }
 
         $disk = Storage::disk('r2');
+        $maxBytes = $mimeType === 'video/mp4' ? self::MAX_VIDEO_BYTES : self::MAX_ASSET_BYTES;
         try {
             $size = $disk->size($ticket['pending_key']);
-            if ($size !== $ticket['file_size'] || $size < 1 || $size > self::MAX_ASSET_BYTES) {
+            if ($size !== $ticket['file_size'] || $size < 1 || $size > $maxBytes) {
                 throw ValidationException::withMessages(['url' => 'El tamaño del archivo subido no coincide con la carga autorizada.']);
             }
             $stream = $disk->readStream($ticket['pending_key']);
@@ -336,7 +426,7 @@ final class ProjectLanding
                 abort(503, 'No se pudo verificar el archivo en R2.');
             }
             try {
-                $bytes = stream_get_contents($stream, self::MAX_ASSET_BYTES + 1);
+                $bytes = stream_get_contents($stream, $maxBytes + 1);
             } finally {
                 fclose($stream);
             }
