@@ -45,11 +45,11 @@ final class ProjectLandingTest extends TestCase
         return $tenant;
     }
 
-    private function project(Tenant $tenant): object
+    private function project(Tenant $tenant, string $type = 'BUILDING'): object
     {
         $id = DB::table('projects')->insertGetId([
             'tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'name' => 'Inventory name',
-            'project_type' => 'BUILDING', 'status' => 'PRE_SALE', 'total_units' => 0, 'city' => 'Jujuy', 'province' => 'Jujuy',
+            'project_type' => $type, 'status' => 'PRE_SALE', 'total_units' => 0, 'city' => 'Jujuy', 'province' => 'Jujuy',
         ]);
 
         return DB::table('projects')->find($id);
@@ -691,7 +691,7 @@ final class ProjectLandingTest extends TestCase
     public function test_sync_media_preserves_legacy_v10_published_rows_without_v11_editorial_fields(): void
     {
         $tenant = $this->identity();
-        $project = Project::factory()->for($tenant)->land()->create();
+        $project = $this->project($tenant, 'LAND_DEVELOPMENT');
         $coverUrl = ProjectLanding::ASSET_PREFIX.'proyectos/legacy/foto-aerea/portada.webp';
         $videoUrl = ProjectLanding::ASSET_PREFIX.'proyectos/legacy/videos/recorrido.mp4';
 
@@ -755,7 +755,7 @@ final class ProjectLandingTest extends TestCase
             $invalidManifest['projects'][0]['cover'] = null;
             file_put_contents($manifestPath, json_encode($invalidManifest, JSON_THROW_ON_ERROR));
 
-            $this->expectException(\Illuminate\Validation\ValidationException::class);
+            $this->expectException(ValidationException::class);
             $this->artisan('everprop:landing-sync-media', ['manifest' => $manifestPath, '--apply' => true]);
         } finally {
             unlink($manifestPath);
