@@ -35,7 +35,7 @@ final class SyncLandingMedia extends Command
         DB::beginTransaction();
         try {
             $this->call('everprop:landing-assets', ['manifest' => $path]);
-            foreach ($data['projects'] as $entry) {
+            foreach ($manifest['projects'] as $entry) {
                 $project = Project::withoutGlobalScopes()
                     ->where('tenant_id', $tenant->id)
                     ->where('public_id', $entry['public_id'])

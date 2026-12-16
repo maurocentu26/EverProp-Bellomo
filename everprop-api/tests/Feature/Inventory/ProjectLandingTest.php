@@ -717,7 +717,6 @@ final class ProjectLandingTest extends TestCase
                 'features' => ['Agua potable'],
                 'documents' => [],
             ], JSON_THROW_ON_ERROR),
-            'created_at' => now(),
             'updated_at' => now(),
         ]);
 
@@ -755,8 +754,12 @@ final class ProjectLandingTest extends TestCase
             $invalidManifest['projects'][0]['cover'] = null;
             file_put_contents($manifestPath, json_encode($invalidManifest, JSON_THROW_ON_ERROR));
 
-            $this->expectException(ValidationException::class);
-            $this->artisan('everprop:landing-sync-media', ['manifest' => $manifestPath, '--apply' => true]);
+            try {
+                $this->artisan('everprop:landing-sync-media', ['manifest' => $manifestPath, '--apply' => true])->run();
+                $this->fail('Se esperaba ValidationException al quitar portada de un destacado.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('cover', $exception->errors());
+            }
         } finally {
             unlink($manifestPath);
         }
