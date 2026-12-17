@@ -96,6 +96,6 @@ No verificado: staging/producción y aceptación humana de todos los casos crít
 
 `redactSummary` borraba presupuestos («hasta 85.000.000», «45.000.000 al contado»). Ahora los conserva y sigue borrando teléfonos y DNI, incluidos los terminados en .000 con contexto personal. El detector de llamadas quedó igual al de EVP-268. En `phpunit.xml` se sube el límite de lecturas del chat solo para tests: con los 10 PR juntos la suite superaba 120 por minuto y 12 tests daban 429.
 
-Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1426 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Sin llamadas a Gemini todavía: la prueba real de esta versión está pendiente.
+Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1426 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Prueba real con `gemini-3.1-flash-lite` sobre ese ensamblaje: SEC-277, SOCIAL-277 y SOCIAL-278 pasaron 4 de 4.
 
 Límite conocido: «Presupuesto: 30.123.456» no se distingue de un monto, y no se redactan teléfonos escritos en palabras.
