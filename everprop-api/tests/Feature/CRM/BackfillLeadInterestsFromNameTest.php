@@ -44,7 +44,7 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         $new = $this->lead($tenant, 'Ana - Arenales');
         $existing = $this->lead($tenant, 'Beatriz Arenales');
         $empty = $this->lead($tenant, 'Arenales');
-        $oneLetter = $this->lead($tenant, 'A - Arenales');
+        $oneLetter = $this->lead($tenant, "A\u{0301} - Arenales");
         $unchangedTitle = $this->lead($tenant, 'Cristina - Arenales', 'Seguimiento por formulario');
         DB::table('lead_interests')->insert([
             'tenant_id' => $tenant->id, 'lead_id' => $existing->id, 'project_id' => $project,

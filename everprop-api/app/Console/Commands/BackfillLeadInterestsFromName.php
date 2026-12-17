@@ -115,8 +115,9 @@ final class BackfillLeadInterestsFromName extends Command
         if (! $alreadyExists && $existing->isNotEmpty()) {
             return [$id, $name, $project, $name, 'AMBIGUO'];
         }
-        $proposedLength = mb_strlen($match['proposedName']);
-        $cleanable = $proposedLength >= 2 && $proposedLength <= 200 && preg_match('/\p{L}/u', $match['proposedName']) === 1;
+        $cleanable = mb_strlen($match['proposedName']) <= 200
+            && preg_match('/\X{2}/u', $match['proposedName']) === 1
+            && preg_match('/\p{L}/u', $match['proposedName']) === 1;
         $proposed = $cleanable ? $match['proposedName'] : $name;
         $result = $cleanable ? ($alreadyExists ? 'YA_TENÍA' : 'CREAR') : 'NOMBRE_NO_LIMPIABLE';
 
