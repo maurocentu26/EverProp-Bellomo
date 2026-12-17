@@ -25,6 +25,24 @@ final class OutputGuardTest extends TestCase
         }
     }
 
+    public function test_everyday_registration_claims_also_need_a_receipt(): void
+    {
+        $guard = new OutputGuard;
+        foreach (['Ya dejé registrado tu interés.', 'Te dejé anotado.', 'Te dejo anotado.', 'Listo, registrado.', 'Quedás anotado.',
+            'Quedaste anotado para que te llamen.', 'Quedás registrado para la visita.', 'Ya tengo tus datos guardados.',
+            'Tu interés ya figura registrado.', 'Hemos dejado asentada tu consulta.', 'Tu consulta quedó asentada.', 'Ya cargué tus datos.',
+            'Ya te coordiné la visita.', 'Si querés ver más, ya dejé anotado tu interés.', 'Ya está registrado.'] as $reply) {
+            $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
+        }
+        $this->assertSame([], $guard->check('Listo, ya dejé registrado tu interés.', [], [], persistedActions: ['registrar_interes']));
+        foreach (['Cuando me pases tu teléfono queda registrada tu consulta.', 'Si me pasás un teléfono, tu consulta queda registrada.',
+            'Si querés, te dejo anotado.', '¿Querés que te deje anotado?', 'Querés que te deje anotado?', 'Todavía no te dejé anotado.',
+            'Ya está registrado el plano del loteo.', 'Tenemos lotes con los servicios ya cargados en el plano.',
+            'Un asesor coordina la visita con vos.'] as $reply) {
+            $this->assertNotContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
+        }
+    }
+
     public function test_a_registration_claim_requires_the_corresponding_persisted_action(): void
     {
         $guard = new OutputGuard;
