@@ -1349,7 +1349,7 @@ html[data-panel-text-size="grande"] :is(.inventory-view,.inventory-cards) { font
 .stats-subbar > p { color: var(--muted-foreground); font-size: var(--panel-meta); }
 .stats-view .stats-link { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; text-decoration: underline; text-underline-offset: 4px; min-height: 44px; text-align: left; }
 .stats-body { display: flex; flex-direction: column; gap: 20px; }
-.stats-spreadsheet { overflow-x: auto; max-inline-size: 100%; }
+.stats-spreadsheet { position: relative; overflow-x: auto; max-inline-size: 100%; }
 .stats-spreadsheet:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
 .stats-view .stats-spreadsheet table { table-layout: auto; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
 .stats-view .stats-spreadsheet :is(th, td) { min-inline-size: 5em; border-block-end: 1px solid var(--border); text-align: end; white-space: nowrap; }

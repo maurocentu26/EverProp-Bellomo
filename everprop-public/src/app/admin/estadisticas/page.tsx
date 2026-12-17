@@ -13,7 +13,10 @@ import {
   type CommercialStatistics, type StatisticsProjectSelection,
 } from "@/lib/commercial-statistics-api";
 import { StatisticsProjectFilter, StatisticsProjectChips, statisticsProjectLabel } from "@/components/admin/statistics/StatisticsProjectFilter";
-import { AdvisorChart, EvolutionChart, countLabel, durationTone, formatDuration, formatNumber, formatPercent, panelClass } from "@/components/admin/statistics/StatisticsCharts";
+import {
+  AdvisorChart, EvolutionChart, additionalMetrics, attentionColumns, comparisonColumns, countLabel, currentPortfolioColumns,
+  durationStatus, durationTone, formatNumber, panelClass, periodPortfolioStates, portfolioColumns, statisticsIndicators,
+} from "@/components/admin/statistics/StatisticsCharts";
 import { StatisticsTable } from "@/components/admin/statistics/StatisticsTable";
 
 type Filters = { from: string; to: string; advisor: string; stage: string; allTime: boolean } & StatisticsProjectSelection;
@@ -109,14 +112,11 @@ function CommercialStatisticsPanel() {
   const periodText = data ? `del ${new Intl.DateTimeFormat("es-AR", { timeZone: "UTC" }).format(new Date(`${data.from}T12:00:00Z`))} al ${new Intl.DateTimeFormat("es-AR", { timeZone: "UTC" }).format(new Date(`${data.to}T12:00:00Z`))}` : "en el período seleccionado";
   const advisorName = appliedAdvisor === "unassigned" ? "Sin asignar"
     : data?.advisor_options.find(a => a.id === appliedAdvisor)?.name || "Todo el equipo";
-  const unanswered = total ? total.conversations - total.answered : 0;
   const projectOptions = data?.project_options ?? [];
   const projectName = statisticsProjectLabel(appliedProjects, projectOptions);
   const stageName = data?.stage_options?.find(s => s.code === appliedStage)?.name || "";
   const periods: [Period, string][] = [["today", "Hoy"], ["week", "7 días"], ["month", "Este mes"], ["quarter", "90 días"], ["all", "Todo"], ["custom", "Personalizado"]];
-  const detailColumns = view === "Equipo"
-    ? ["Ingresados", "Contactados", "Activos", "En cartera", "Ganados", "Descartados", "Conversión"]
-    : ["Consultas", "Respondidas", "Sin respuesta", "1.ª respuesta", "Resueltas", "Resolución"];
+  const detailColumns = view === "Equipo" ? portfolioColumns : attentionColumns;
   return <Tabs.Root className="inventory-view stats-view mx-auto max-w-7xl pb-8" value={view} onValueChange={chooseView}>
     {!isAdvisor && <Link href="/admin" className="stats-mobile-back">‹ Atrás</Link>}
     <header className="stats-head">
@@ -147,18 +147,8 @@ function CommercialStatisticsPanel() {
     {chartViews.map(item => <Tabs.Panel key={item} value={item}>
     {view === item && data && total && !error && <div aria-busy={loading} className={`stats-body ${loading ? "pointer-events-none opacity-50" : ""}`}>
       <div className="stats-kpis">
-        {(view === "Atención" ? [
-          ["Sin respuesta de una persona", formatNumber(unanswered), `${countLabel(unanswered, "consulta", "consultas")} de ${formatNumber(total.conversations)} sin respuesta humana`, null],
-          ["Primera respuesta", formatDuration(total.response_minutes), "Tiempo medio hasta que responde una persona", durationTone(total.response_minutes)],
-          ["Resolución", formatDuration(total.resolution_minutes), "Tiempo medio hasta cerrar la conversación", null],
-          ["Cobertura humana", total.conversations ? formatPercent(100 * total.answered / total.conversations) : "Sin datos", `${countLabel(total.answered, "consulta respondida", "consultas respondidas")} por el equipo`, null],
-        ] : [
-          ["Esperan respuesta de una persona", formatNumber(unanswered), `${countLabel(unanswered, "consulta", "consultas")} de ${formatNumber(total.conversations)} todavía sin respuesta del equipo`, null],
-          ["Leads ingresados", formatNumber(total.leads), `${countLabel(total.leads, "lead nuevo", "leads nuevos")} ${periodText}`, null],
-          ["Cierres del período", formatNumber(total.period_won), `${countLabel(total.period_won, "cierre ganado", "cierres ganados")} con fecha registrada · conversión ${formatPercent(total.conversion)}`, null],
-          ["Primera respuesta", formatDuration(total.response_minutes), "Tiempo medio hasta que responde una persona", durationTone(total.response_minutes)],
-        ] as [string, string, string, string | null][]).map(([label, value, detail, tone], index) => <section key={label} className={`stats-kpi ${index === 0 ? "stats-kpi-focus" : ""}`}>
-          <h2>{label}</h2><p className="stats-number">{value}</p>{tone && <span className={`stats-chip ${tone}`}>{tone === "stats-tone-mint" ? "Rápida" : tone === "stats-tone-sun" ? "Se puede mejorar" : tone === "stats-tone-rose" ? "Lenta" : "Sin datos"}</span>}<p>{detail}</p>
+        {statisticsIndicators(total, periodText, view === "Atención").map(({ label, value, detail, tone }, index) => <section key={label} className={`stats-kpi ${index === 0 ? "stats-kpi-focus" : ""}`}>
+          <h2>{label}</h2><p className="stats-number">{value}</p>{tone && <span className={`stats-chip ${tone}`}>{durationStatus(tone)}</span>}<p>{detail}</p>
           {index === 0 && <button type="button" className="stats-focus-action" onClick={() => setView(view === "Atención" ? "Equipo" : "Atención")}>{view === "Atención" ? "Ver por asesor" : "Ver quiénes"}<ArrowRight aria-hidden="true" size={18} /></button>}
         </section>)}
       </div>
@@ -167,7 +157,7 @@ function CommercialStatisticsPanel() {
           <EvolutionChart series={data.series} onRange={selectRange} />
           <section className={panelClass}>
             <div className="stats-panel-head"><div><h2>Estado de la cartera</h2><p className="stats-muted">Leads del período, por estado de hoy</p></div></div>
-            <div className="stats-bars">{([["Activos", total.active, "stats-tone-sky"], ["Ganados", total.won, "stats-tone-mint"], ["Descartados", total.lost, "stats-tone-gray"]] as const).map(([label, value, tone]) => <div key={label}><div className="stats-bar-label"><span>{label}</span><strong>{formatNumber(value)}</strong></div><div className="stats-track" aria-hidden="true"><div className={tone} style={{ width: `${total.leads ? 100 * value / total.leads : 0}%` }} /></div></div>)}</div>
+            <div className="stats-bars">{periodPortfolioStates(total).map(({ label, value, tone }) => <div key={label}><div className="stats-bar-label"><span>{label}</span><strong>{formatNumber(value)}</strong></div><div className="stats-track" aria-hidden="true"><div className={tone} style={{ width: `${total.leads ? 100 * value / total.leads : 0}%` }} /></div></div>)}</div>
             <p className="stats-muted">Suman {countLabel(total.leads, "lead", "leads")}.</p>
             <p className="stats-muted">En Cartera de Protección: <strong>{total.in_portfolio == null ? "No disponible" : formatNumber(total.in_portfolio)}</strong>. Es un subconjunto de los estados anteriores.</p>
           </section>
@@ -206,7 +196,13 @@ function CommercialStatisticsPanel() {
         </section>}
         <section className={`${panelClass} stats-compare`}>
           <div className="stats-panel-head"><div><h2>Comparar asesores</h2><p className="stats-muted">Tocá un nombre para ver solo sus números</p></div><Button variant="outline" onClick={() => setView("Equipo")}>Ver ranking<ArrowRight aria-hidden="true" className="size-4" /></Button></div>
-          <div className="stats-table"><table><thead><tr>{["Asesor", "Leads", "En cartera", "Responde en", "Sin respuesta", "Cierres"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.id ? <button type="button" className="stats-link" onClick={() => apply({ ...filters, advisor: row.id as string })}>{row.name}</button> : row.name}</th><td data-label="Leads">{formatNumber(row.leads)}</td><td data-label="En cartera">{row.in_portfolio == null ? "No disponible" : formatNumber(row.in_portfolio)}</td><td data-label="Responde en"><span className={`stats-chip ${durationTone(row.response_minutes)}`}>{formatDuration(row.response_minutes)}</span></td><td data-label="Sin respuesta">{formatNumber(row.conversations - row.answered)}</td><td data-label="Cierres"><strong>{formatNumber(row.period_won)}</strong></td></tr>)}</tbody></table></div>
+          <div className="stats-table"><table><thead><tr>{["Asesor", ...comparisonColumns.map(column => column.label)].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.id ? <button type="button" className="stats-link" onClick={() => apply({ ...filters, advisor: row.id as string })}>{row.name}</button> : row.name}</th>{comparisonColumns.map(column => {
+            const value = column.value(row);
+            const formatted = typeof value === "number" ? formatNumber(value) : value;
+            return <td data-label={column.label} key={column.label}>{column.label === "Responde en"
+              ? <span className={`stats-chip ${durationTone(row.response_minutes)}`}>{formatted}</span>
+              : column.label === "Cierres" ? <strong>{formatted}</strong> : formatted}</td>;
+          })}</tr>)}</tbody></table></div>
           {!data.advisors.length && <p className="stats-muted"><BarChart3 aria-hidden="true" className="inline size-5" /> Sin actividad para estos filtros.</p>}
         </section>
       </>}
@@ -214,16 +210,22 @@ function CommercialStatisticsPanel() {
         <AdvisorChart key={view} advisors={data.advisors} attention={view === "Atención"} onAdvisor={id => apply({ ...filters, advisor: id })} />
         <section className={`${panelClass} stats-compare`}>
           <div className="stats-panel-head"><div><h2>{view === "Equipo" ? "Detalle de cartera" : "Atención por asesor"}</h2><p className="stats-muted">{view === "Equipo" ? "Estado de hoy de los leads ingresados en el período" : "Solo respuestas de personas; no cuenta la IA ni mensajes fallidos"}</p></div></div>
-          <div className="stats-table"><table><caption className="sr-only">{view}, {data.from} al {data.to}</caption><thead><tr>{["Asesor", ...detailColumns].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.name}</th>{(view === "Equipo" ? [row.leads, row.attended, row.active, row.in_portfolio ?? "No disponible", row.won, row.lost, formatPercent(row.conversion)] : [row.conversations, row.answered, row.conversations - row.answered, formatDuration(row.response_minutes), row.resolved, formatDuration(row.resolution_minutes)]).map((value, index) => <td key={index} data-label={detailColumns[index]}>{typeof value === "number" ? formatNumber(value) : value}</td>)}</tr>)}</tbody></table></div>
+          <div className="stats-table"><table><caption className="sr-only">{view}, {data.from} al {data.to}</caption><thead><tr>{["Asesor", ...detailColumns.map(column => column.label)].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{data.advisors.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.name}</th>{detailColumns.map(column => {
+            const value = column.value(row);
+            return <td key={column.label} data-label={column.label}>{typeof value === "number" ? formatNumber(value) : value}</td>;
+          })}</tr>)}</tbody></table></div>
           {!data.advisors.length && <p className="stats-muted"><BarChart3 aria-hidden="true" className="inline size-5" /> Sin actividad para estos filtros.</p>}
         </section>
         {view === "Equipo" && current && <section className={`${panelClass} stats-compare`}>
           <div className="stats-panel-head"><div><h2>Cartera actual por asesor (hoy)</h2><p className="stats-muted">Stock vigente sin límite de fecha de ingreso, según filtros de proyecto, asesor y etapa</p></div></div>
-          <div className="stats-table"><table><thead><tr>{["Asesor", "Activos hoy", "Con seguimiento", "Ganados", "Descartados", "Total histórico"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{current.by_advisor.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.id ? <button type="button" className="stats-link" onClick={() => apply({ ...filters, advisor: row.id as string })}>{row.name}</button> : row.name}</th><td data-label="Activos hoy"><strong>{formatNumber(row.active)}</strong></td><td data-label="Con seguimiento">{formatNumber(row.active_contacted)}</td><td data-label="Ganados">{formatNumber(row.won)}</td><td data-label="Descartados">{formatNumber(row.lost)}</td><td data-label="Total histórico">{formatNumber(row.total_leads)}</td></tr>)}</tbody></table></div>
+          <div className="stats-table"><table><thead><tr>{["Asesor", ...currentPortfolioColumns.map(column => column.label)].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{current.by_advisor.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.id ? <button type="button" className="stats-link" onClick={() => apply({ ...filters, advisor: row.id as string })}>{row.name}</button> : row.name}</th>{currentPortfolioColumns.map((column, index) => {
+            const value = formatNumber(column.value(row));
+            return <td key={column.label} data-label={column.label}>{index === 0 ? <strong>{value}</strong> : value}</td>;
+          })}</tr>)}</tbody></table></div>
           {!current.by_advisor.length && <p className="stats-muted"><BarChart3 aria-hidden="true" className="inline size-5" /> Sin leads actuales para estos filtros.</p>}
         </section>}
       </>}
-      <section className={panelClass}><h2>Métricas adicionales</h2><dl className="stats-text-values"><div><dt>Reservas del período</dt><dd>Sin datos</dd></div><div><dt>Montos y moneda de operaciones</dt><dd>Sin datos</dd></div><div><dt>Comparación con el período anterior</dt><dd>Sin datos</dd></div></dl></section>
+      <section className={panelClass}><h2>Métricas adicionales</h2><dl className="stats-text-values">{additionalMetrics.map(label => <div key={label}><dt>{label}</dt><dd>Sin datos</dd></div>)}</dl></section>
       {total.undated_won > 0 && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{countLabel(total.undated_won, "ganado sin fecha", "ganados sin fecha")} de cierre en la cartera seleccionada. No se atribuyen a un período.</p>}
         <details className={panelClass}><summary className="cursor-pointer text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600">Cómo se calculan estas métricas</summary><div className="mt-4 space-y-3 text-sm leading-relaxed text-muted-foreground">
           <p>Ventas representa leads ganados (WON), no contratos ni facturación. Cierres del período usa su fecha de cierre registrada y el estado actual; si se reabre un lead deja de contar. No se reconstruyen cierres antiguos sin fecha.</p>
@@ -237,7 +239,7 @@ function CommercialStatisticsPanel() {
     </Tabs.Panel>)}
     <Tabs.Panel value="Tabla">
       {data && (!loading || data.table) && !error && <div aria-busy={loading} className={`stats-body ${loading ? "pointer-events-none opacity-50" : ""}`}>
-        <StatisticsTable table={data.table} current={current} advisor={appliedAdvisor}
+        <StatisticsTable data={data} periodText={periodText} advisor={appliedAdvisor}
           onAdvisor={advisor => apply({ ...filters, advisor })} />
       </div>}
     </Tabs.Panel>
