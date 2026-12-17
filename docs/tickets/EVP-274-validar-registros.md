@@ -91,6 +91,6 @@ No verificado: staging/producción y aceptación humana de todos los casos crít
 
 «Te dejé anotado», «quedás registrado», «quedó todo anotado» o «te tengo anotado» salían sin recibo del servidor. Ahora se bloquean. Siguen pasando las ofertas («pasame tu teléfono y te dejo anotado») y las descripciones de la propiedad («figura registrada como casa»).
 
-Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1424 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Sin llamadas a Gemini todavía: la prueba real de esta versión está pendiente.
+Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1424 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Prueba real con `gemini-3.1-flash-lite` sobre ese ensamblaje: corpus completo 246 PASS, 40 FAIL y 30 deterministas. La prueba mostró un falso positivo («pasame tu número así lo registramos»), corregido con regresión; después, CRM-568 pasó 8 de 8.
 
 Sin cubrir: «ya le pasé tus datos a un asesor» y «coordiné la visita» sin «ya».
