@@ -191,11 +191,11 @@ export function loadSampleCommercialStatistics(filters: {
       advisors: selected.map((advisor, idx) => ({
         ...advisor,
         ...metrics([sampleAdvisors.indexOf(advisor)], periodDayIndexes, byAdvisor[idx]?.active ?? 0),
-      })),
+      })).filter(row => row.leads + row.period_won + row.undated_won + row.conversations > 0),
       advisor_options: advisorOptions,
       project_options: projectOptions,
       stage_options: stageOptions,
-      current: { ...currentTotal, by_stage: byStage, by_advisor: byAdvisor },
+      current: { ...currentTotal, by_stage: byStage, by_advisor: byAdvisor.filter(row => row.total_leads > 0) },
       table: {
         months,
         from: months.length === 12 ? [from, `${months[0]}-01`].sort()[1] : from,

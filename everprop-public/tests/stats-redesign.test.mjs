@@ -131,6 +131,7 @@ test('EVP-76 mock renders sample without API calls, filters dates/advisors and s
  const sample={exports:{}};vm.runInNewContext(compile('../src/data/statistics-sample.ts'),sample);
  const empty=sample.exports.loadSampleCommercialStatistics({from:'2000-01-01',to:'2000-01-02',advisor:''}).data;
  assert.equal(empty.total.leads,0);assert.equal(empty.total.conversion,null);assert.equal(empty.series.length,0);
+ assert.equal(empty.advisors.length,0);
  const menu=read('../src/components/admin/AdminNavigationMenu.tsx');
  assert.match(menu,/canViewCommercialStats: isMockDataMode \|\| \(user\?\.source === "api" && \["TENANT_ADMIN", "SALES_MANAGER"\]/);
  const navigation={exports:{},require(name){if(name==='@/lib/release-visibility')return {isReleaseRouteVisible:()=>true};return new Proxy({}, {get:(_,key)=>key});}};
