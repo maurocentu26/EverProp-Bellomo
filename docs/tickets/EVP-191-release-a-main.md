@@ -18,6 +18,7 @@ El PR tiene que traer:
   - **Cuando #245 entre a `develop`**, mergear `origin/develop` en esta rama antes del merge a `main`. No se esperan cambios de contenido.
   - Hasta entonces, el PR a `main` incluye cambios que todavía no se revisaron en `develop`.
 - **2026-12-17:** se mergeó `origin/develop` @ `c0e5c5b` (lo que staging ya desplegó). Suma EVP-257 (leads compactos en Mi Día y Mis Leads mobile, etapa por inmueble) y EVP-L02 (videos de landing y sync de multimedia desde R2, `composer.lock` sin CVEs). Sin conflictos ni forwards nuevos. Panel: tsc y lint sin errores, build OK, `node --test` 299 pasan y 5 fallan igual que en `develop`. Backend: CI del PR.
+- **2026-12-17 (2):** el CI de la API falló por GHSA-jxpx-53gf-mvvw (Guzzle < 7.19.1, publicado ese día). Se corrigió con EVP-299: hotfix a `main` (#261, desplegado en producción), #260 a `develop` y `main` en `develop` (#262). Se mergeó `origin/develop` @ `2e1fa0f` en esta rama: `composer audit` sin advisories y `main`/`develop` con el mismo `composer.lock`.
 - Sin código nuevo. Esta rama solo suma este informe y dos punteros de documentación: en el informe del PR 1 y en `go-live.md`.
 - `check-pr-policy.mjs` desde `develop` (`BASE=main HEAD=release/evp-191-ia-conversaciones-a-main`): `OK`.
 
