@@ -91,3 +91,11 @@ Validación conjunta de la fuente final: **11 pruebas focales / 487 aserciones**
 El corpus completo de **316 registros (248 PASS / 38 FAIL / 30 DETERMINISTIC)** corresponde al candidato anterior R3, con fingerprint `46a65a5f45f702da334d3f8bfd01191625348170f202d2a2cac729abe6cef6da`. No se presenta como una corrida completa de R4; el delta de un verbo y la compatibilidad de test se comprobaron con regresiones focales y la selectiva de 21 casos. Los críticos y PASS mecánicos todavía necesitan aceptación humana. No hay aprobación global de release.
 
 No verificado: staging/producción y aceptación humana de todos los casos críticos. Riesgo real: conflictos de integración y fallos/contratos pendientes explícitos; mantener el PR en borrador hasta resolverlos.
+
+## Prueba posterior y correcciones — 2026-12-17
+
+`redactSummary` borraba presupuestos («hasta 85.000.000», «45.000.000 al contado»). Ahora los conserva y sigue borrando teléfonos y DNI, incluidos los terminados en .000 con contexto personal. El detector de llamadas quedó igual al de EVP-268. En `phpunit.xml` se sube el límite de lecturas del chat solo para tests: con los 10 PR juntos la suite superaba 120 por minuto y 12 tests daban 429.
+
+Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1426 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Sin llamadas a Gemini todavía: la prueba real de esta versión está pendiente.
+
+Límite conocido: «Presupuesto: 30.123.456» no se distingue de un monto, y no se redactan teléfonos escritos en palabras.
