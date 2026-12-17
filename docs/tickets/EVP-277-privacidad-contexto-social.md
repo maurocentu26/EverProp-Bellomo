@@ -99,3 +99,11 @@ No verificado: staging/producción y aceptación humana de todos los casos crít
 Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1426 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Prueba real con `gemini-3.1-flash-lite` sobre ese ensamblaje: SEC-277, SOCIAL-277 y SOCIAL-278 pasaron 4 de 4.
 
 Límite conocido: «Presupuesto: 30.123.456» no se distingue de un monto, y no se redactan teléfonos escritos en palabras.
+
+## Revisión de Mauro — 2026-12-17
+
+- Límites conocidos, sin cambiar: «Presupuesto: 30.123.456» no se distingue de un monto, y los teléfonos escritos en palabras no se borran. Se propone un ticket aparte si hace falta resolverlos.
+- El aumento del límite de lecturas del chat está solo en `phpunit.xml` (`CONVERSATIONS_WEB_READ_RATE_LIMIT_PER_MINUTE`). La configuración y las variables de entorno de staging y producción no cambian; el otro archivo de configuración que toca la rama es `config/agent.php`, solo por `prompt_version`.
+- Al integrar se conserva este `ContactDetails.php`, que incluye el cambio de EVP-268.
+
+Sin cambios pendientes: el PR pasa a revisión.
