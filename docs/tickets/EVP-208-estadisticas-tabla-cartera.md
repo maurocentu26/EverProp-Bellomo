@@ -4,7 +4,7 @@ Rama `ticket/EVP-208-estadisticas-tabla-cartera` · implementación `737fde0` ·
 
 ## 1. Alcance
 
-La ampliación del 17/12 pide trasladar las secciones de la planilla a una pestaña **Tabla**. Incluye operaciones por proyecto y por ejecutivo, altas por asesor y por proyecto, entrevistas, WhatsApp y cartera protegida mensual. La tarjeta de cartera activa hoy conserva el criterio por etapa y se puede filtrar desde el desglose. [EVP-208](https://eversys.atlassian.net/browse/EVP-208)
+Este es el primer PR de EVP-208. La ampliación del 17/12 pide trasladar las secciones de la planilla a una pestaña **Tabla**. Incluye operaciones por proyecto y por ejecutivo, altas por asesor y por proyecto, entrevistas, WhatsApp y cartera protegida mensual. La tarjeta de cartera activa hoy conserva el criterio por etapa y se puede filtrar desde el desglose. Los criterios 8 y 9, que agregan el detalle equivalente a los gráficos, se entregan en un segundo PR del mismo ticket. [EVP-208](https://eversys.atlassian.net/browse/EVP-208)
 
 ## 2. Implementación
 
