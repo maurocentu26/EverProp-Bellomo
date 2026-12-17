@@ -86,3 +86,11 @@ Recomendación: pedir la visita directo. `solicitar_visita` valida en el servido
 **Falso positivo de `VISIT_NOT_MARKED_PENDING`, anterior a estos PR:** la regla exige que «asesor» y «confirm…» estén a menos de 60 caracteres en la misma oración. En «Un asesor revisará el pedido y se pondrá en contacto con vos por este medio para confirmarlo» hay 72, así que bloquea una respuesta correcta. Causó dos de las fallas de CRM-004. Se propone un ticket aparte.
 
 Al integrar, conservar ambos lados en `AgentCoordinator.php` (con EVP-268) y en `ModelEvalTest.php` (con EVP-278).
+
+### Decisión de producto — 2026-12-17
+
+Ramiro definió que la visita se pide directo, sin buscar antes la unidad, que es lo que ya dice el prompt. CRM-004 no se cambia en este ticket porque es un caso ciego: queda para que el dueño del dataset le saque `tools_any` según esta decisión. En la corrida real de la noche siguió en 0 de 4 solo por esa exigencia; en todas, el modelo pidió la visita directo.
+
+Sigue abierto: qué hacer cuando el cliente da solo la hora de inicio («a las 10»). Hoy el modelo completa de 10 a 11 aunque el prompt le pide no inventar la duración. Falta decidir si se acepta esa hora por defecto o si se pregunta.
+
+Con el contrato definido, el PR pasa a revisión.
