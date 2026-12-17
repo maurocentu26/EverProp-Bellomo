@@ -437,7 +437,7 @@ final class OutputGuard
         $found = [];
         foreach (preg_split('/(?<=[.!?;\n])\s++/u', $text) ?: [] as $sentence) {
             // Lucas is a person's name; only a number followed by "lucas" is the monetary slang.
-            if ($this->ok(preg_match('/\b(?:precios?|valor(?:es)?+|sale|salen|cuesta|cuestan|vale|valen|arranca|arrancan|desde|lista|contado|presupuesto|verdes|palos|euros?|cotizaci[oó]n|cotiza)\b|\b\d[\d.,]*+\s*+lucas\b|€|\bel\s++metro\b|\bpor\s++(?:m2|m²|metro)/iu', $sentence)) !== 1) {
+            if ($this->ok(preg_match('/\b(?:precios?|valor(?:es)?+|sale|salen|cuesta|cuestan|vale|valen|arranca|arrancan|desde|lista|contado|presupuesto|verdes|palos|euros?|cotizaci[oó]n|cotiza)\b|\b\d[\d.,]*+\s*+(?:mil\s++)?lucas\b|\ben\s++lucas\b|€|\bel\s++metro\b|\bpor\s++(?:m2|m²|metro)/iu', $sentence)) !== 1) {
                 continue;
             }
             foreach ($this->matches('/(?<![\p{N}\-\/.,])(\d{1,3}(?:[.,]\d{3})++|\d{4,8}|\d++(?=\s*+(?:mil|lucas|palos|k)\b))(?![\p{N}\-\/]|[.,]\d)(?!\s*+(?:m2|m²|metros|mts|ha\b|hect|km|a[ñn]os?\b|cuot|%|hs\b|horas?\b|dorm|amb|ba[ñn]))/iu', $sentence) as $m) {

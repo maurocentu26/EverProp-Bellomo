@@ -46,7 +46,8 @@ final class OutputGuardTest extends TestCase
 
     public function test_monetary_slang_stays_blocked_with_joined_and_unicode_whitespace(): void
     {
-        foreach (['Son 100 lucas.', "Son 100\nlucas.", 'Son 100lucas.', "Son 100\u{00A0}lucas."] as $reply) {
+        foreach (['Son 100 lucas.', "Son 100\nlucas.", 'Son 100lucas.', "Son 100\u{00A0}lucas.",
+            'Son unas 100 mil lucas.', 'En lucas son 45000.'] as $reply) {
             $this->assertContains('UNSUPPORTED_AMOUNT', (new OutputGuard)->check($reply, [], []), $reply);
         }
     }
