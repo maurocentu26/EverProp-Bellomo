@@ -76,3 +76,11 @@ Integración: las ramas separadas pisan PromptBuilder, Coordinator, ContactDetai
 Los negativos deterministas cubren montos, cuotas, espacios y saltos de línea. Un PASS mecánico de Gemini sigue sujeto a revisión semántica humana.
 
 No verificado: staging/producción y aceptación humana de todos los casos críticos. Riesgo real: conflictos de integración y fallos/contratos pendientes explícitos; mantener el PR en borrador hasta resolverlos.
+
+## Prueba posterior y correcciones — 2026-12-17
+
+«100 mil lucas», «2 millones de lucas» y «en lucas son 45000» no activaban UNSUPPORTED_AMOUNT. Ahora sí, y «podés confiar en Lucas, su interno es 4555» no se trata como moneda.
+
+Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1423 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Sin llamadas a Gemini todavía: la prueba real de esta versión está pendiente.
+
+Preexistente, sin cambiar: «A las 10 Lucas te llama» todavía se lee como monto.
