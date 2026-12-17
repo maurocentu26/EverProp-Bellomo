@@ -29,4 +29,6 @@ Se reutilizan el endpoint, la política y los controles del panel. Los predicado
 
 ## 5. Pendientes y riesgos
 
+Los conteos de un proyecto pueden bajar respecto de la versión anterior si incluían unidades o intereses descartados, o vínculos a proyectos dados de baja. «Sin proyecto» considera los vínculos vigentes. Las unidades convertidas siguen contando.
+
 La vista Tabla usa este filtro al integrarse con [EVP-208](https://eversys.atlassian.net/browse/EVP-208). El filtro de origen depende de [EVP-304](https://eversys.atlassian.net/browse/EVP-304). QA local con datos sintéticos. Pendiente de validar con el entorno de staging después de la revisión.
