@@ -12,6 +12,7 @@ Los proyectos escritos en el nombre de una ficha pasan a intereses por proyecto,
 - [Detección](../../everprop-api/app/Domain/CRM/Services/LeadNameProjectMatcher.php). Compara palabras completas sin diferencias de tildes, mayúsculas y términos genéricos de proyecto. Conserva las posiciones del texto original para quitar únicamente el fragmento detectado. Una coincidencia específica, como `Arbolada 2`, prevalece sobre otra contenida. Empates, menciones independientes, nombres mezclados con datos de contacto y contactos asociados a más de una ficha no eliminada pasan a revisión manual. Los intereses descartados o eliminados, cuando son el único antecedente del proyecto, también se revisan a mano para respetar el descarte comercial.
 - [LeadInterests](../../everprop-api/app/Domain/CRM/Services/LeadInterests.php). El comando comparte con el alta del panel la creación del interés. Usa `SALE` y deja vacía la unidad. Una transacción por lead protege la creación, el nombre visible, la versión y la auditoría de sistema `BACKFILL_NAME` con referencia a EVP-305. El título se ajusta si deriva del nombre. Cuando tiene un valor propio, se conserva.
 - El CSV distingue `CREAR`, `YA_TENÍA`, `AMBIGUO`, `SIN_COINCIDENCIA` y `NOMBRE_NO_LIMPIABLE`. Cuando el nombre resultante queda vacío o demasiado corto, se registra el interés y se conserva el nombre. La auditoría evita recortar por segunda vez un nombre procesado y evita recrear un interés de esta migración que luego se dio de baja.
+- La [revisión de Mauro](https://github.com/maurocentu26/EverProp-Bellomo/pull/266#issuecomment-7821524641) se incorporó conservando el nombre completo limpio en `display_name` y su primera palabra en `first_name`, con el límite de 120 caracteres de la columna. Un proyecto que empieza por «El», como «El Rocío», admite una mención abreviada. La coincidencia completa tiene prioridad cuando se escribe el artículo. Las partículas que quedan fuera del fragmento del proyecto se conservan.
 
 ## 3. Decisiones
 
@@ -21,10 +22,10 @@ Se usa el nombre visible de la ficha y las referencias existentes del tenant. El
 
 Se usó Docker con PHP 8.4 y MySQL 8.4. La simulación sintética de tres fichas reportó **2 `CREAR`**, **1 `SIN_COINCIDENCIA`** y cero escrituras. No se llevó a cabo una simulación con datos de Bellomo.
 
-- `php artisan test tests/Feature/CRM/BackfillLeadInterestsFromNameTest.php tests/Feature/CRM/LeadInterestsTest.php`. 17 aprobadas, 191 aserciones, incluidas idempotencia, rollback, CSV, aislamiento entre tenants y denegación de aplicación sin confirmación.
+- `php artisan test tests/Feature/CRM/BackfillLeadInterestsFromNameTest.php tests/Feature/CRM/LeadInterestsTest.php`. 19 aprobadas, 206 aserciones, incluidas idempotencia, rollback, CSV, aislamiento entre tenants y denegación de aplicación sin confirmación. Los dos casos de la revisión fallaban antes del cambio y pasan con nombres Unicode, el límite de la columna y las variantes completa y abreviada de «El Rocío», incluida una abreviatura ambigua.
 - Pint global aprobó 397 archivos y Pint aprobó los cambios posteriores de la revisión.
 - PHPStan aprobó los cinco archivos PHP modificados. El análisis completo detectó un hallazgo preexistente en `tests/Feature/AgentRuntime/AgentTurnTest.php:1644` (`Queue::clear()` fuera de la interfaz de cola). Esa línea coincide con `develop`.
-- Revisión de aislamiento independiente. El operador selecciona un tenant existente en la consola. Las lecturas, los bloqueos, las escrituras y la auditoría aplican ese mismo tenant. Las pruebas negativas verifican un proyecto y una ficha ajenos, y protegen contactos compartidos.
+- Revisión de aislamiento independiente. El operador selecciona un tenant existente en la consola. Las lecturas, los bloqueos, las escrituras y la auditoría aplican ese mismo tenant. Las pruebas negativas verifican un proyecto y una ficha ajenos, y protegen contactos compartidos. La revisión del ajuste confirmó que se conservan el alcance por tenant y contacto, el bloqueo y la auditoría. El artículo opcional mantiene «Del» en el nombre del contacto y el empate entre proyectos sigue siendo ambiguo.
 
 ## 5. Ejecución y riesgos
 

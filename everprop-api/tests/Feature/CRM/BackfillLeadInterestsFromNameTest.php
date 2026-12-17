@@ -88,6 +88,50 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         $this->assertDatabaseHas('leads', ['id' => $new->id, 'version' => 2]);
     }
 
+    public function test_apply_stores_the_first_word_separately_from_the_clean_full_name(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $this->project($tenant, 'Arenales');
+        $lead = $this->lead($tenant, "Álvaro\u{00A0}del Valle - Arenales");
+        $longFirstName = str_repeat('Á', 125);
+        $longLead = $this->lead($tenant, $longFirstName.' Núñez - Arenales');
+
+        $this->runCommand($tenant, apply: true);
+
+        $contact = DB::table('contacts')->where('id', $lead->contact_id)->first(['display_name', 'first_name']);
+        $this->assertSame(['display_name' => 'Álvaro del Valle', 'first_name' => 'Álvaro'], (array) $contact);
+        $longContact = DB::table('contacts')->where('id', $longLead->contact_id)->first(['display_name', 'first_name']);
+        $this->assertSame([
+            'display_name' => $longFirstName.' Núñez', 'first_name' => str_repeat('Á', 120),
+        ], (array) $longContact);
+    }
+
+    public function test_dry_run_matches_a_project_with_or_without_its_leading_el(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $this->project($tenant, 'El Rocío');
+        $this->project($tenant, 'Arenales');
+        $short = $this->lead($tenant, 'Lucía Del Valle - Rocio');
+        $full = $this->lead($tenant, 'Mauro Pérez - EL ROCÍO');
+        $particle = $this->lead($tenant, 'Miguel Del Arenales — Valle');
+        $otherParticle = $this->lead($tenant, 'Juan El Arenales — Vidal');
+        $prefix = $this->lead($tenant, 'Emilia Rocioland');
+
+        $rows = $this->runCommand($tenant);
+
+        $this->assertSame(['Lucía Del Valle - Rocio', 'El Rocío', 'Lucía Del Valle', 'CREAR'], $rows[$short->public_id]);
+        $this->assertSame(['Mauro Pérez - EL ROCÍO', 'El Rocío', 'Mauro Pérez', 'CREAR'], $rows[$full->public_id]);
+        $this->assertSame(['Miguel Del Arenales — Valle', 'Arenales', 'Miguel Del Valle', 'CREAR'], $rows[$particle->public_id]);
+        $this->assertSame(['Juan El Arenales — Vidal', 'Arenales', 'Juan El Vidal', 'CREAR'], $rows[$otherParticle->public_id]);
+        $this->assertSame('SIN_COINCIDENCIA', $rows[$prefix->public_id][3]);
+
+        $this->project($tenant, 'Rocío');
+        $rows = $this->runCommand($tenant);
+
+        $this->assertSame('AMBIGUO', $rows[$short->public_id][3]);
+        $this->assertSame('CREAR', $rows[$full->public_id][3]);
+    }
+
     public function test_rerun_does_not_restore_a_removed_interest_when_a_name_could_not_be_cleaned(): void
     {
         $tenant = Tenant::factory()->create();

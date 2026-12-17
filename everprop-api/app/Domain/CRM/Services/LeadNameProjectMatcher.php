@@ -17,7 +17,12 @@ final class LeadNameProjectMatcher
         foreach ($projects as $project) {
             $words = array_values(array_diff(array_column($this->tokens($project->name), 'word'), self::GENERIC_WORDS));
             if ($words !== []) {
-                $this->projects[] = ['id' => $project->id, 'name' => $project->name, 'words' => $words];
+                $reference = ['id' => $project->id, 'name' => $project->name];
+                $this->projects[] = $reference + ['words' => $words];
+                // La variante completa permite retirar el artículo solo cuando forma parte del proyecto.
+                if ($words[0] === 'el' && count($words) > 1) {
+                    $this->projects[] = $reference + ['words' => array_slice($words, 1)];
+                }
             }
         }
     }

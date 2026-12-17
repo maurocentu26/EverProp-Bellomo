@@ -125,8 +125,9 @@ final class BackfillLeadInterestsFromName extends Command
             $interestId = $alreadyExists ? null : $interests->create($tenantId, $leadId, ['project_id' => $projectId, 'operation' => 'SALE']);
             $now = Carbon::now('UTC');
             if ($proposed !== $name) {
+                $firstName = explode(' ', $proposed, 2)[0];
                 DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $lead->contact_id)->update([
-                    'display_name' => $proposed, 'first_name' => mb_substr($proposed, 0, 120), 'updated_at' => $now,
+                    'display_name' => $proposed, 'first_name' => mb_substr($firstName, 0, 120), 'updated_at' => $now,
                 ]);
             }
             $newTitle = $proposed === $name ? $title : match ($title) {
