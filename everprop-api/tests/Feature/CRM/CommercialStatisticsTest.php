@@ -196,6 +196,68 @@ final class CommercialStatisticsTest extends TestCase
         $this->getJson($path.'&project_id=invalid')->assertUnprocessable();
     }
 
+    public function test_multiple_projects_and_unassigned_project_filter_share_a_tenant_scoped_lead_cohort(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $admin = User::factory()->for($tenant)->create(['role_code' => RoleCode::TENANT_ADMIN->value]);
+        $advisor = User::factory()->for($tenant)->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $otherTenant = Tenant::factory()->create();
+        $foreignAdvisor = User::factory()->for($otherTenant)->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $projects = [];
+        foreach ([$tenant, $tenant, $tenant, $otherTenant] as $index => $owner) {
+            $uuid = (string) Str::uuid();
+            $id = DB::table('projects')->insertGetId(['tenant_id' => $owner->id, 'public_id' => $uuid, 'name' => 'Synthetic '.$index,
+                'project_type' => 'BUILDING', 'status' => 'PLANNING', 'progress' => 0, 'total_units' => 2, 'city' => 'Salta', 'province' => 'Salta']);
+            $projects[] = ['id' => $id, 'uuid' => $uuid];
+        }
+        $date = '2026-10-01 10:00:00';
+        $both = $this->lead($tenant, $advisor, 'NEW', $date);
+        $onlySecond = $this->lead($tenant, $admin, 'CONTACTED', $date);
+        $neither = $this->lead($tenant, $advisor, 'NEW', $date);
+        $onlyThird = $this->lead($tenant, $advisor, 'NEW', $date);
+        $onlySecondOld = $this->lead($tenant, $advisor, 'NEW', '2026-09-01 10:00:00');
+        $foreign = $this->lead($otherTenant, $foreignAdvisor, 'NEW', $date);
+        $propertyId = DB::table('properties')->insertGetId(['tenant_id' => $tenant->id, 'project_id' => $projects[0]['id'],
+            'public_id' => (string) Str::uuid(), 'title' => 'Synthetic unit', 'operation' => 'SALE', 'category' => 'HOUSE',
+            'status' => 'AVAILABLE', 'city' => 'Salta', 'province' => 'Salta']);
+        $bothId = DB::table('leads')->where('tenant_id', $tenant->id)->where('public_id', $both)->value('id');
+        DB::table('lead_properties')->insert(['tenant_id' => $tenant->id, 'lead_id' => $bothId, 'property_id' => $propertyId]);
+        foreach ([
+            [$tenant, $both, 1, null], [$tenant, $onlySecond, 1, null], [$tenant, $onlySecondOld, 1, null],
+            [$tenant, $neither, 0, now()], [$tenant, $onlyThird, 2, null], [$otherTenant, $foreign, 3, null],
+        ] as [$owner, $lead, $project, $deletedAt]) {
+            DB::table('lead_interests')->insert(['public_id' => (string) Str::uuid(), 'tenant_id' => $owner->id, 'operation' => 'SALE',
+                'project_id' => $projects[$project]['id'], 'lead_id' => DB::table('leads')->where('tenant_id', $owner->id)->where('public_id', $lead)->value('id'),
+                'deleted_at' => $deletedAt]);
+        }
+        $this->conversation($tenant, $both, $advisor, $date);
+        $this->conversation($tenant, $onlySecond, $admin, $date);
+        $this->conversation($tenant, $neither, $advisor, $date);
+        $this->conversation($tenant, $onlyThird, $advisor, $date);
+        $this->conversation($otherTenant, $foreign, $foreignAdvisor, $date);
+
+        $this->actingAs($admin)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
+        $path = '/api/v1/admin/commercial-statistics?from=2026-10-01&to=2026-10-01';
+        $single = '&project_ids[]='.$projects[0]['uuid'];
+        $multiple = $single.'&project_ids[]='.$projects[1]['uuid'];
+        $this->getJson($path.$single)->assertOk()->assertJsonPath('data.total.leads', 1)->assertJsonPath('data.total.conversations', 1);
+        $this->getJson($path.$multiple)->assertOk()
+            ->assertJsonPath('data.total.leads', 2)->assertJsonPath('data.series.0.leads', 2)
+            ->assertJsonPath('data.current.total_leads', 3)->assertJsonPath('data.total.conversations', 2);
+        $this->getJson($path.$multiple.'&advisor='.$advisor->public_id.'&stage=NEW')->assertOk()
+            ->assertJsonPath('data.total.leads', 1)->assertJsonPath('data.current.total_leads', 2)->assertJsonPath('data.total.conversations', 1);
+        $this->getJson($path.'&without_project=1')->assertOk()
+            ->assertJsonPath('data.total.leads', 1)->assertJsonPath('data.current.total_leads', 1)->assertJsonPath('data.total.conversations', 1);
+        $this->getJson($path.$multiple.'&without_project=1')->assertOk()->assertJsonPath('data.total.leads', 3)->assertJsonPath('data.total.conversations', 3);
+        $this->getJson($path.$single.'&project_id='.$projects[1]['uuid'])->assertOk()->assertJsonPath('data.total.leads', 2);
+        $this->getJson($path.$single.'&project_ids[]='.$projects[3]['uuid'])->assertNotFound();
+        $this->getJson($path.$single.'&project_ids[]='.(string) Str::uuid())->assertNotFound();
+        $this->getJson($path.str_repeat($single, 51))->assertUnprocessable();
+        $this->getJson($path.'&project_ids[invalid]='.$projects[0]['uuid'])->assertUnprocessable();
+        $this->getJson($path.'&project_ids[]=invalid')->assertUnprocessable();
+        $this->actingAs($advisor)->getJson($path.$multiple)->assertForbidden();
+    }
+
     public function test_all_time_stage_filter_and_current_portfolio_snapshot_respect_tenant_boundaries(): void
     {
         $tenant = Tenant::factory()->create();

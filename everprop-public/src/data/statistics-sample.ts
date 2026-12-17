@@ -3,6 +3,7 @@ import type {
   CommercialStatistics,
   CurrentPortfolioAdvisor,
   CurrentPortfolioStage,
+  StatisticsProjectSelection,
 } from "@/lib/commercial-statistics-api";
 
 const advisorOptions = [
@@ -27,8 +28,8 @@ const stageOptions = [
 
 // A fixed 90-day window relative to today keeps previews useful as the calendar changes.
 export function loadSampleCommercialStatistics(filters: {
-  from: string; to: string; advisor: string; projectId: string; stage?: string; allTime?: boolean;
-}): { data: CommercialStatistics } {
+  from: string; to: string; advisor: string; projectId?: string; stage?: string; allTime?: boolean;
+} & Partial<StatisticsProjectSelection>): { data: CommercialStatistics } {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date());
@@ -40,19 +41,39 @@ export function loadSampleCommercialStatistics(filters: {
   const days = filters.allTime ? allDays : allDays.filter(day => day.date >= filters.from && day.date <= filters.to);
   const selected = advisorOptions.filter(advisor => !filters.advisor || advisor.id === filters.advisor);
   const stageFilter = filters.stage || "";
+  const projectIds = new Set(filters.projectIds ?? []);
+  if (filters.projectId) projectIds.add(filters.projectId);
+  // Fixed synthetic cohorts include a lead with two projects and a lead without one.
+  const memberships = [
+    [0],
+    [1],
+    [0, 1],
+    [],
+    [2],
+  ];
+  const projectFilter = projectIds.size > 0 || filters.withoutProject;
+  function matchesProject(index: number) {
+    const projects = memberships[index % memberships.length];
+    return !projectFilter || projects.some(project => projectIds.has(projectOptions[project].id))
+      || (filters.withoutProject && projects.length === 0);
+  }
 
   function metrics(indexes: number[], dayIndexes: number[], currentActiveForAdvisor = 0): CommercialMetrics {
     let leads = 0, won = 0, lost = 0, attended = 0, conversations = 0, answered = 0, resolved = 0;
     let responseTotal = 0, resolutionTotal = 0;
     for (const index of indexes) for (const day of dayIndexes) {
-      const baseLeads = filters.projectId ? 2 + (day + index) % 2 : 2 + (day + index) % 4;
+      const baseLeads = 2 + (day + index) % 4;
       const baseWon = (day + index) % 5 === 0 ? 1 : 0;
       const baseLost = (day + index) % 3 === 0 ? 1 : 0;
-      const dailyLeads = stageFilter
-        ? (stageFilter === "WON" ? baseWon : stageFilter === "LOST" ? baseLost : Math.max(0, baseLeads - baseWon - baseLost))
-        : baseLeads;
-      const dailyWon = stageFilter && stageFilter !== "WON" ? 0 : (stageFilter === "WON" ? dailyLeads : baseWon);
-      const dailyLost = stageFilter && stageFilter !== "LOST" ? 0 : (stageFilter === "LOST" ? dailyLeads : baseLost);
+      let dailyLeads = 0, dailyWon = 0, dailyLost = 0;
+      for (let lead = 0; lead < baseLeads; lead++) {
+        if (!matchesProject(day + index + lead)) continue;
+        const stage = lead < baseWon ? "WON" : lead < baseWon + baseLost ? "LOST" : "OPEN";
+        if (stageFilter && stage !== (stageFilter === "WON" || stageFilter === "LOST" ? stageFilter : "OPEN")) continue;
+        dailyLeads++;
+        if (stage === "WON") dailyWon++;
+        if (stage === "LOST") dailyLost++;
+      }
       leads += dailyLeads; won += dailyWon; lost += dailyLost;
       attended += Math.min(dailyLeads, Math.max(0, dailyLeads - 1));
       // Conversations follow the filtered leads, like the API does for project and stage.

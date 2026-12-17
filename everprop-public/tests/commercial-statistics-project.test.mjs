@@ -80,3 +80,49 @@ test('preview data responds to project, stage and allTime and exposes current po
   assert.equal(full.all_time, true);
   assert.equal(full.series.length, 90);
 });
+
+test('project selections coexist with advisor and stage and use repeated API parameters', async () => {
+  let url;
+  const client = load('lib/commercial-statistics-api.ts', { '@/lib/everprop-api': { apiFetch: async value => { url = value; return { data: {} }; } } });
+  await client.loadCommercialStatistics(
+    { from: '2026-11-01', to: '2026-11-30', advisor: 'advisor-id', projectIds: ['project-a', 'project-b'], withoutProject: true, stage: 'NEW' },
+    new AbortController().signal,
+  );
+  const query = new URL(url, 'https://example.invalid').searchParams;
+  assert.deepEqual(query.getAll('project_ids[]'), ['project-a', 'project-b']);
+  assert.equal(query.get('without_project'), '1');
+  assert.equal(query.get('advisor'), 'advisor-id');
+  assert.equal(query.get('stage'), 'NEW');
+  assert.equal(query.get('project_id'), null);
+});
+
+test('project URL filters round trip and reset while preserving other query parameters', () => {
+  const { readStatisticsProjects, writeStatisticsProjects } = load('lib/commercial-statistics-api.ts');
+  const params = new URLSearchParams('view=tabla&project_id=legacy&without_project=1');
+  assert.equal(readStatisticsProjects(params).projectIds[0], 'legacy');
+  writeStatisticsProjects(params, { projectIds: ['a', 'b'], withoutProject: true });
+  assert.deepEqual(params.getAll('project_ids[]'), ['a', 'b']);
+  assert.equal(params.get('view'), 'tabla');
+  assert.equal(params.has('project_id'), false);
+  assert.equal(readStatisticsProjects(params).withoutProject, true);
+  writeStatisticsProjects(params, { projectIds: [], withoutProject: false });
+  assert.equal(params.toString(), 'view=tabla');
+});
+
+test('mock project groups overlap without duplicating and Sin proyecto can be combined', () => {
+  const client = load('lib/commercial-statistics-api.ts');
+  const { loadSampleCommercialStatistics } = load('data/statistics-sample.ts', { '@/lib/commercial-statistics-api': client });
+  const filters = { from: '', to: '', advisor: '', allTime: true };
+  const summary = (projectIds, withoutProject = false) => loadSampleCommercialStatistics({ ...filters, projectIds, withoutProject }).data;
+  const first = summary(['stats-colinas-2']);
+  const second = summary(['stats-loteo-san-pablo']);
+  const both = summary(['stats-colinas-2', 'stats-loteo-san-pablo']);
+  const none = summary([], true);
+  const bothPlusNone = summary(['stats-colinas-2', 'stats-loteo-san-pablo'], true);
+  assert.ok(both.total.leads > first.total.leads && both.total.leads > second.total.leads);
+  assert.ok(both.total.leads < first.total.leads + second.total.leads);
+  assert.ok(none.total.leads > 0);
+  assert.equal(bothPlusNone.total.leads, both.total.leads + none.total.leads);
+  assert.equal(bothPlusNone.total.conversations, both.total.conversations + none.total.conversations);
+  assert.equal(both.series.reduce((sum, row) => sum + row.leads, 0), both.total.leads);
+});
