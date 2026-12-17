@@ -29,19 +29,25 @@ final class ContactConfirmationTest extends TestCase
         foreach (['¿Pueden llamarme?', '¿Me puede llamar un asesor?', '¿Me podría llamar alguien?', '¿No me pueden llamar?', 'Llámeme.',
             'Quiero que puedan llamarme.', 'Quisiera recibir una llamada.', 'Prefiero una llamada.', 'Podrían llamarme al +1 202-555-0148.',
             '¿Me llama un asesor?', '¿Me pegás un llamado?', 'Espero su llamado.', 'Contactame por WhatsApp.', 'Escríbanme al wsp.',
-            'Que me manden un WhatsApp.', 'Comunicate conmigo por teléfono.'] as $text) {
+            'Que me manden un WhatsApp.', 'Comunicate conmigo por teléfono.', '¿Me llaman?', 'Me llaman cuando puedan.', 'Llamen al 3885550166.',
+            'Contactame al 3885550166.', 'Dale, espero tu llamado.', 'Pegame un llamado.', 'Escribime al wasap.', 'No dejen de llamarme.'] as $text) {
             $this->assertTrue(ContactConfirmation::requestsPhoneContact([$text]), $text);
         }
         foreach (['No hace falta que me llamen.', 'No me pueden llamar ahora, escribime por acá.', 'No necesito que me llamen.',
             'No quiero llamadas.', 'Ni me llamen.', 'Me llama la atención ese lote.', 'Me llamo Juan.', 'Ya me llamaron ayer.',
-            'Mandame el teléfono de la oficina.', '¿Cómo se llama el proyecto?'] as $text) {
+            'Mandame el teléfono de la oficina.', 'Escribime el teléfono de la oficina.', 'Dejen de llamarme, quiero hablar con un asesor por acá.',
+            'Basta de llamarme.', 'No me manden un WhatsApp.', 'No quiero que nadie me llame.', 'No quiero que un asesor me llame.', 'No me gusta que me llamen.',
+            'Mi hijo me llama por teléfono.', 'Me llaman por trabajo a cada rato.', 'Quiero el llamado a licitación.', '¿Cómo se llama el proyecto?'] as $text) {
             $this->assertFalse(ContactConfirmation::requestsPhoneContact([$text]), $text);
         }
         // Neither an opinion on a lot nor a complaint cancels the pending request.
         foreach (['Ese lote no me llama la atención.', 'Todavía no me llamaron.'] as $later) {
             $this->assertTrue(ContactConfirmation::requestsPhoneContact([$later, 'Quiero que me llamen.']), $later);
         }
-        $this->assertFalse(ContactConfirmation::requestsPhoneContact(['No hace falta que me llamen.', 'Quiero que me llamen.']));
+        foreach (['No hace falta que me llamen.', 'No quiero dar mi teléfono.', 'No tengo teléfono.', 'Mejor sigamos por acá.',
+            'Pasame con una persona por acá.'] as $later) {
+            $this->assertFalse(ContactConfirmation::requestsPhoneContact([$later, 'Quiero que me llamen.']), $later);
+        }
     }
 
     public function test_a_plain_natural_yes_is_an_affirmation_and_anything_else_is_not(): void
