@@ -74,3 +74,15 @@ Integración: las ramas separadas pisan PromptBuilder, Coordinator, ContactDetai
 AC275 sobre CRM-004 sigue parcial: pide solamente inicio, mientras la herramienta requiere inicio y fin; no hay duración por defecto acreditada. La suite ciega conserva además un lookup extra. Un end inferido no se acepta como evidencia semántica. CRM-575 acredita solo la ventana explícita 10–11.
 
 No verificado: staging/producción y aceptación humana de todos los casos críticos. Riesgo real: conflictos de integración y fallos/contratos pendientes explícitos; mantener el PR en borrador hasta resolverlos.
+
+## Revisión de Mauro — 2026-12-17
+
+**CRM-004 (0/4, ciego): falta una definición de producto.** El caso exige consultar el catálogo y pedir la visita en el mismo turno. El prompt vigente dice lo contrario: con un código exacto y una franja, pedir la visita directo, sin buscar antes. Además el coordinador no permite las dos cosas en orden: después de una herramienta de lectura, la segunda llamada solo puede derivar (EVP-269). Solo sería posible si el modelo llamara a las dos herramientas a la vez en la primera llamada.
+
+Recomendación: pedir la visita directo. `solicitar_visita` valida en el servidor el código exacto y el tenant. Si la unidad no existe, devuelve NOT_FOUND y deriva (EVP-269), así que la búsqueda previa no agrega seguridad y cuesta tokens. Si se aprueba, el dueño del dataset tendría que sacar `tools_any` del caso ciego como decisión de producto, no para que dé verde. Queda otro punto abierto: «mañana a las 10» no trae hora de fin, y en todas las corridas el modelo completó de 10 a 11 aunque el prompt dice que no invente la duración. Hay que decidir si se acepta una hora por defecto o si se pregunta. El PR sigue en borrador hasta esta definición.
+
+**CRM-575 (11/12):** la falla fue un bloqueo `UNSUPPORTED_FACT`. El runner no guarda el borrador bloqueado (decisión de EVP-278) y la guarda informa solo el código, sin la subregla, así que no se puede reconstruir el motivo sin otra corrida paga. Las respuestas que pasaron tienen el mismo contenido: pedido recibido, franja y confirmación del asesor. Se propone registrar la subregla de `UNSUPPORTED_FACT` en los diagnósticos.
+
+**Falso positivo de `VISIT_NOT_MARKED_PENDING`, anterior a estos PR:** la regla exige que «asesor» y «confirm…» estén a menos de 60 caracteres en la misma oración. En «Un asesor revisará el pedido y se pondrá en contacto con vos por este medio para confirmarlo» hay 72, así que bloquea una respuesta correcta. Causó dos de las fallas de CRM-004. Se propone un ticket aparte.
+
+Al integrar, conservar ambos lados en `AgentCoordinator.php` (con EVP-268) y en `ModelEvalTest.php` (con EVP-278).
