@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Tabs } from "@base-ui/react/tabs";
 import { isMockDataMode } from "@/lib/data-mode";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -13,9 +14,12 @@ import {
 } from "@/lib/commercial-statistics-api";
 import { StatisticsProjectFilter, StatisticsProjectChips, statisticsProjectLabel } from "@/components/admin/statistics/StatisticsProjectFilter";
 import { AdvisorChart, EvolutionChart, countLabel, durationTone, formatDuration, formatNumber, formatPercent, panelClass } from "@/components/admin/statistics/StatisticsCharts";
+import { StatisticsTable } from "@/components/admin/statistics/StatisticsTable";
 
 type Filters = { from: string; to: string; advisor: string; stage: string; allTime: boolean } & StatisticsProjectSelection;
-type View = "Resumen" | "Equipo" | "Atención";
+const chartViews = ["Resumen", "Equipo", "Atención"] as const;
+const views = [...chartViews, "Tabla"] as const;
+type View = typeof views[number];
 type Period = "today" | "week" | "month" | "quarter" | "all" | "custom";
 function today() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -50,12 +54,13 @@ function CommercialStatisticsPanel() {
   const [loading, setLoading] = useState(true);
   const [appliedStage, setAppliedStage] = useState("");
   const [appliedAllTime, setAppliedAllTime] = useState(false);
+  const includeTable = view === "Tabla";
   useEffect(() => {
     if (!allowed) return;
     const controller = new AbortController();
     const request = isMockDataMode
       ? import("@/data/statistics-sample").then(({ loadSampleCommercialStatistics }) => loadSampleCommercialStatistics(filters))
-      : loadCommercialStatistics(filters, controller.signal);
+      : loadCommercialStatistics({ ...filters, includeTable }, controller.signal);
     void request.then(result => {
       if (!controller.signal.aborted) {
         setData(result.data);
@@ -70,7 +75,7 @@ function CommercialStatisticsPanel() {
       if (!controller.signal.aborted) { setError(reason instanceof Error ? reason.message : "No se pudieron cargar las estadísticas."); setLoading(false); }
     });
     return () => controller.abort();
-  }, [allowed, filters]);
+  }, [allowed, filters, includeTable]);
   function apply(next: Filters) {
     const url = new URL(window.location.href);
     writeStatisticsProjects(url.searchParams, next);
@@ -91,12 +96,19 @@ function CommercialStatisticsPanel() {
     else if (next !== "custom") apply({ ...filters, ...dates(next), allTime: false });
   }
   function selectRange(from: string, to: string) { setPeriod("custom"); apply({ ...filters, from, to, allTime: false }); }
+  function chooseView(value: unknown) {
+    const next = views.find(item => item === value);
+    if (!next) return;
+    if ((next === "Tabla") !== includeTable) { setLoading(true); setError(""); }
+    setView(next);
+  }
   if (!isReady || !user) return <p role="status">Cargando sesión…</p>;
   if (!allowed) return <p role="alert" className={panelClass}>Estadísticas está disponible para gerentes y administradores.</p>;
   const total = data?.total;
   const current = data?.current;
   const periodText = data ? `del ${new Intl.DateTimeFormat("es-AR", { timeZone: "UTC" }).format(new Date(`${data.from}T12:00:00Z`))} al ${new Intl.DateTimeFormat("es-AR", { timeZone: "UTC" }).format(new Date(`${data.to}T12:00:00Z`))}` : "en el período seleccionado";
-  const advisorName = data?.advisor_options.find(a => a.id === appliedAdvisor)?.name || "Todo el equipo";
+  const advisorName = appliedAdvisor === "unassigned" ? "Sin asignar"
+    : data?.advisor_options.find(a => a.id === appliedAdvisor)?.name || "Todo el equipo";
   const unanswered = total ? total.conversations - total.answered : 0;
   const projectOptions = data?.project_options ?? [];
   const projectName = statisticsProjectLabel(appliedProjects, projectOptions);
@@ -105,13 +117,13 @@ function CommercialStatisticsPanel() {
   const detailColumns = view === "Equipo"
     ? ["Ingresados", "Contactados", "Activos", "En cartera", "Ganados", "Descartados", "Conversión"]
     : ["Consultas", "Respondidas", "Sin respuesta", "1.ª respuesta", "Resueltas", "Resolución"];
-  return <div className="inventory-view stats-view mx-auto max-w-7xl pb-8">
+  return <Tabs.Root className="inventory-view stats-view mx-auto max-w-7xl pb-8" value={view} onValueChange={chooseView}>
     {!isAdvisor && <Link href="/admin" className="stats-mobile-back">‹ Atrás</Link>}
     <header className="stats-head">
       <div><h1>Estadísticas</h1><p>Cómo vende y cómo atiende el equipo</p></div>
       <div className="stats-controls">
         <div className="stats-pills" role="group" aria-label="Período">{periods.map(([value, label]) => <button key={value} type="button" aria-pressed={period === value} onClick={() => choosePeriod(value)}>{label}</button>)}</div>
-        <label className="stats-advisor"><span>Asesor</span><select value={period === "custom" ? draft.advisor : filters.advisor} onChange={e => period === "custom" ? setDraft({ ...draft, advisor: e.target.value }) : apply({ ...filters, advisor: e.target.value })}><option value="">Todo el equipo</option>{data?.advisor_options.map(advisor => <option key={advisor.id} value={advisor.id}>{advisor.name}</option>)}</select></label>
+        <label className="stats-advisor"><span>Asesor</span><select value={period === "custom" ? draft.advisor : filters.advisor} onChange={e => period === "custom" ? setDraft({ ...draft, advisor: e.target.value }) : apply({ ...filters, advisor: e.target.value })}><option value="">Todo el equipo</option><option value="unassigned">Sin asignar</option>{data?.advisor_options.map(advisor => <option key={advisor.id} value={advisor.id}>{advisor.name}</option>)}</select></label>
         <StatisticsProjectFilter options={projectOptions} selection={projectSelection} onChange={selectProjects} />
         <label className="stats-advisor"><span>Etapa</span><select value={period === "custom" ? draft.stage : filters.stage} onChange={e => period === "custom" ? setDraft({ ...draft, stage: e.target.value }) : apply({ ...filters, stage: e.target.value })}><option value="">Todas las etapas</option>{data?.stage_options?.map(stage => <option key={stage.code} value={stage.code}>{stage.name}</option>)}</select></label>
       </div>
@@ -123,14 +135,17 @@ function CommercialStatisticsPanel() {
       <Button type="submit" disabled={loading}>Ver este período</Button>
     </form>}
     <div className="stats-subbar">
-      <nav aria-label="Vistas de estadísticas" className="stats-pills">{(["Resumen", "Equipo", "Atención"] as const).map(item => <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>)}</nav>
+      <Tabs.List aria-label="Vistas de estadísticas" className="stats-pills stats-views">
+        {views.map(item => <Tabs.Tab key={item} value={item}>{item}</Tabs.Tab>)}
+      </Tabs.List>
       {data && <p aria-live="polite">{appliedAllTime ? `Todo el historial (${periodText})` : periodText[0].toUpperCase() + periodText.slice(1)} · {advisorName} · {projectName}{stageName ? ` · ${stageName}` : ""}</p>}
       {(period !== "month" || filters.advisor || filters.projectIds.length > 0 || filters.withoutProject || filters.stage) && <button type="button" className="stats-link" onClick={() => { setPeriod("month"); apply(initialFilters()); }}><X aria-hidden="true" size={18} />Restablecer filtros</button>}
     </div>
     {loading && <p role="status" className="stats-muted">Consultando métricas…</p>}
     {error && <div role="alert" className="stats-panel"><p>{error}</p><Button variant="outline" className="mt-3" onClick={() => apply({ ...filters })}>Reintentar</Button></div>}
     {!data && loading && <div className="h-64 animate-pulse rounded-3xl bg-muted" aria-hidden="true" />}
-    {data && total && !error && <div aria-busy={loading} className={`stats-body ${loading ? "pointer-events-none opacity-50" : ""}`}>
+    {chartViews.map(item => <Tabs.Panel key={item} value={item}>
+    {view === item && data && total && !error && <div aria-busy={loading} className={`stats-body ${loading ? "pointer-events-none opacity-50" : ""}`}>
       <div className="stats-kpis">
         {(view === "Atención" ? [
           ["Sin respuesta de una persona", formatNumber(unanswered), `${countLabel(unanswered, "consulta", "consultas")} de ${formatNumber(total.conversations)} sin respuesta humana`, null],
@@ -219,5 +234,12 @@ function CommercialStatisticsPanel() {
           <p>La atribución corresponde al responsable asignado actualmente, incluso para conversaciones. Una reasignación modifica la comparativa; no representa el autor histórico de la venta o de cada respuesta. Se excluyen leads eliminados.</p>
         </div></details>
     </div>}
-  </div>;
+    </Tabs.Panel>)}
+    <Tabs.Panel value="Tabla">
+      {data && (!loading || data.table) && !error && <div aria-busy={loading} className={`stats-body ${loading ? "pointer-events-none opacity-50" : ""}`}>
+        <StatisticsTable table={data.table} current={current} advisor={appliedAdvisor}
+          onAdvisor={advisor => apply({ ...filters, advisor })} />
+      </div>}
+    </Tabs.Panel>
+  </Tabs.Root>;
 }
