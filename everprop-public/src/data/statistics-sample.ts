@@ -13,6 +13,7 @@ const advisorOptions = [
   { id: "stats-marcos", name: "Marcos Villalba" },
   { id: "stats-lucia", name: "Lucía Fernández" },
 ];
+const sampleAdvisors = [...advisorOptions, { id: null, name: "Sin asignar" }];
 const projectOptions = [
   { id: "stats-colinas-2", name: "Colinas 2" },
   { id: "stats-loteo-san-pablo", name: "Loteo San Pablo" },
@@ -48,7 +49,7 @@ export function loadSampleCommercialStatistics(filters: {
     return { date: date.toISOString().slice(0, 10), index };
   });
   const days = filters.allTime ? allDays : allDays.filter(day => day.date >= filters.from && day.date <= filters.to);
-  const selected = advisorOptions.filter(advisor => !filters.advisor || advisor.id === filters.advisor);
+  const selected = sampleAdvisors.filter(advisor => !filters.advisor || (advisor.id ?? "unassigned") === filters.advisor);
   const stageFilter = filters.stage || "";
   const projectIds = new Set(filters.projectIds ?? []);
   if (filters.projectId) projectIds.add(filters.projectId);
@@ -110,7 +111,7 @@ export function loadSampleCommercialStatistics(filters: {
 
   const allDayIndexes = allDays.map(day => day.index);
   const byAdvisor: CurrentPortfolioAdvisor[] = selected.map(advisor => {
-    const full = metrics([advisorOptions.indexOf(advisor)], allDayIndexes);
+    const full = metrics([sampleAdvisors.indexOf(advisor)], allDayIndexes);
     return {
       id: advisor.id,
       name: advisor.name,
@@ -151,7 +152,7 @@ export function loadSampleCommercialStatistics(filters: {
     return { ...stage, count, contacted };
   });
 
-  const indexes = selected.map(advisor => advisorOptions.indexOf(advisor));
+  const indexes = selected.map(advisor => sampleAdvisors.indexOf(advisor));
   const periodDayIndexes = days.map(day => day.index);
   const from = filters.allTime ? allDays[0].date : filters.from;
   const to = filters.allTime ? allDays[allDays.length - 1].date : filters.to;
@@ -189,7 +190,7 @@ export function loadSampleCommercialStatistics(filters: {
       }),
       advisors: selected.map((advisor, idx) => ({
         ...advisor,
-        ...metrics([advisorOptions.indexOf(advisor)], periodDayIndexes, byAdvisor[idx]?.active ?? 0),
+        ...metrics([sampleAdvisors.indexOf(advisor)], periodDayIndexes, byAdvisor[idx]?.active ?? 0),
       })),
       advisor_options: advisorOptions,
       project_options: projectOptions,
