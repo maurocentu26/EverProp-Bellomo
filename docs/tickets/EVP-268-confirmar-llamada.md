@@ -93,6 +93,6 @@ No verificado: staging/producción y aceptación humana de todos los casos crít
 
 Pedidos cotidianos no reconocidos («¿Me puede llamar un asesor?», «contactame por WhatsApp», «espero tu llamado») derivaban sin confirmar los datos. Rechazos («dejen de llamarme», «no quiero que nadie me llame») y cancelaciones («no tengo teléfono», «mejor sigamos por acá») ahora cortan el pedido.
 
-Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1424 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Sin llamadas a Gemini todavía: la prueba real de esta versión está pendiente.
+Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1424 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Prueba real con `gemini-3.1-flash-lite` sobre ese ensamblaje: CRM-268 pasó 12 de 12 y CRM-568, 18 de 20; con el arreglo posterior de EVP-274, 8 de 8.
 
 El mismo detector está en EVP-277: integrar ambos sin elegir una versión vieja de `ContactDetails.php`.
