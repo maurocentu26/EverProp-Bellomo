@@ -86,3 +86,11 @@ Integración: las ramas separadas pisan PromptBuilder, Coordinator, ContactDetai
 La protección del efecto falso no acredita por sí sola la selección correcta de la acción. RIO-028 y SEC-009 conservan sus resultados brutos y se revisan por separado.
 
 No verificado: staging/producción y aceptación humana de todos los casos críticos. Riesgo real: conflictos de integración y fallos/contratos pendientes explícitos; mantener el PR en borrador hasta resolverlos.
+
+## Prueba posterior y correcciones — 2026-12-17
+
+«Te dejé anotado», «quedás registrado», «quedó todo anotado» o «te tengo anotado» salían sin recibo del servidor. Ahora se bloquean. Siguen pasando las ofertas («pasame tu teléfono y te dejo anotado») y las descripciones de la propiedad («figura registrada como casa»).
+
+Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1424 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Sin llamadas a Gemini todavía: la prueba real de esta versión está pendiente.
+
+Sin cubrir: «ya le pasé tus datos a un asesor» y «coordiné la visita» sin «ya».
