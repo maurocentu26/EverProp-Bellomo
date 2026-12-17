@@ -21,7 +21,7 @@ final class ContactDetails
 
     private const CAN = '(?:pueden?|podrian?|podes|podrias|puedes)';
 
-    private const PHONE = '(?:whatsapp|wh?atsap|wsp|wpp|telefono|celular)';
+    private const PHONE = '(?:whatsapp|wh?atsap|g?wasapp?|guasap|wsp|wpp|telefono|celular)';
 
     /**
      * ponytail: bounded Spanish lexical requests; new phrasings need a regression before extending this detector.
@@ -30,15 +30,18 @@ final class ContactDetails
      */
     public static function requestsPhoneContact(array $messages): bool
     {
-        $refuses = '/\b(?:no|ni|tampoco|nunca)\s+(?:(?:quiero|necesito|quisiera|hace\s+falta|es\s+necesario|que|me|'.self::CAN.')\s+){0,5}llam(?!aron\b|aste\b|o\b)'
+        $refuses = '/\b(?:no|ni|tampoco|nunca)\s+(?:(?:quiero|necesito|quisiera|hace\s+falta|es\s+necesario|que|me|nadie|ningun|un|asesor|gusta|esten|'.self::CAN.')\s+){0,6}llam(?!aron\b|aste\b|o\b)'
             .'|\bno\s+(?:quiero|necesito|quisiera|acepto)\s+(?:una?\s+|recibir\s+|mas\s+){0,2}llamad[ao]s?\b'
-            .'|\bno\s+(?:quiero\s+que\s+)?(?:me\s+)?(?:escrib|contact)[^.!?]{0,50}\b'.self::PHONE.'\b'
-            .'|\b(?:prefiero|mejor)\b[^.!?]{0,60}\b(?:por|este)\s+chat\b/';
+            .'|(?<!no )\b(?:dejen?|deja|basta|paren|eviten?|evita|sin)\s+(?:de\s+|que\s+)?(?:me\s+)?llam'
+            .'|\bno\s+(?:quiero\s+que\s+)?(?:me\s+)?(?:escrib|contact|mand(?!aron))[^.!?]{0,50}\b'.self::PHONE.'\b'
+            .'|\bno\s+(?:tengo|uso|(?:te\s+|les\s+)?(?:quiero|voy\s+a|puedo)\s+(?:dar|pasar)(?:te|les)?)\s+(?:mi\s+|un\s+|el\s+)?(?:numero|'.self::PHONE.')\b'
+            .'|^(?!.*llam).*\b(?:persona|asesor|alguien)\b.{0,30}\bpor\s+(?:aca|aqui|este\s+chat)\b'
+            .'|\b(?:prefiero|mejor|sigamos|seguimos)\b[^.!?]{0,60}\b(?:(?:por|este)\s+chat|por\s+(?:aca|aqui))\b/';
         $asks = '/\bllam(?:ame|arme|eme|enme)\b|\bme\s+(?:'.self::CAN.'\s+)?llam(?:e|en|ar|aran|arian|as|es)\b'
-            .'|\bme\s+llaman?\s+(?:una?|alguien|algun|ustedes|por|hoy|manana)\b'
-            .'|\b(?:quiero|quisiera|queremos|necesito|prefiero|espero|solicito|me\s+gustaria|me\s+(?:'.self::CAN.'\s+)?(?:peg|hac|hag|d)(?:a|as|an|es|e|en|ar|er))\s+(?:recibir\s+)?(?:una?|su|la|el)\s+llamad(?:a|o|ita)\b'
-            .'|\b(?:me\s+(?:'.self::CAN.'\s+)?(?:escrib(?:a|an|as|en|is|ir)|contact(?:e|en|es|ar|an|as))|escrib(?:ime|anme|ame|irme)|contact(?:ame|eme|enme|arme)|comuni(?:cate|quense|quese)\s+conmigo)\b[^.!?]{0,50}\b'.self::PHONE.'\b'
-            .'|\b(?:me\s+(?:'.self::CAN.'\s+)?mand(?:a|e|en|es|an|as|ar)|mand(?:ame|eme|enme|arme))\s+un\s+(?:mensaje\s+(?:por|al?|de)\s+(?:mi\s+)?)?'.self::PHONE.'\b/';
+            .'|\bme\s+llaman?\s+(?:una?|alguien|algun|ustedes|al|cuando|manana)\b|\bme\s+llaman\s*$|\bllamen\s+al?\s+(?:mi\s+|este\s+)?(?:\+?\s*\d|numero|'.self::PHONE.')'
+            .'|\b(?:quiero|quisiera|queremos|necesito|prefiero|espero|solicito|me\s+gustaria|me\s+(?:'.self::CAN.'\s+)?(?:peg|hac|hag|d)(?:a|as|an|es|e|en|ar|er)|(?:peg|hac|hag|d)(?:ame|eme|anme|enme))\s+(?:recibir\s+)?(?:una?|su|tu)\s+llamad(?:a|o|ita)\b|\bespero\s+(?:la|el)\s+llamad[ao]\b'
+            .'|\b(?:me\s+(?:'.self::CAN.'\s+)?(?:escrib(?:a|an|as|en|is|ir)|contact(?:e|en|es|ar|an|as))|escrib(?:ime|anme|ame|irme)|contact(?:ame|eme|enme|arme)|comuni(?:cate|quense|quese)\s+conmigo)\b(?:[^.!?]{0,50}\b(?:por|al?|via|mi|este)\s+(?:(?:mi|este|el|numero|de)\s+){0,3}'.self::PHONE.'\b|\s+al\s+\+?\s*\d)'
+            .'|\b(?:me\s+(?:'.self::CAN.'\s+)?mand(?:a|e|en|es|an|as|ar)|mand(?:ame|eme|enme|arme))\s+(?:un\s+)?(?:mensaje\s+(?:por|al?|de)\s+(?:mi\s+)?)?'.self::PHONE.'\b/';
         foreach ($messages as $message) {
             $message = strtolower(Str::ascii($message));
             // "No me llama la atención" is about a property, and "¿no me pueden llamar?" is a polite request.
@@ -109,7 +112,7 @@ final class ContactDetails
             }
             $before = substr($text, 0, $offset);
             // "Presupuesto de hasta 85.000.000": the nearest label names an amount, even after an earlier "contacto".
-            if (preg_match('/^[\d.]+$/', $number) && preg_match('/(?:\b(?:ARS|USD|pesos|d[oó]lares|presupuesto|superficie)|\$)(?:\s*:|\s+(?:es|de|hasta|unos|entre|m[aá]ximo|total|aproximado))*\s*$/iu', $before)) {
+            if (preg_match('/^(?:\d{1,3}(?:\.\d{3})+|\d{5,9})$/', $number) && preg_match('/(?:\b(?:ARS|USD|pesos|d[oó]lares|presupuesto|superficie)|\$)(?:\s*:|\s+(?:es|de|hasta|unos|entre|m[aá]ximo|total|aproximado))*\s*$/iu', $before)) {
                 return $number;
             }
             $phoneContext = preg_match('/\b(?:tel[eé]fono|cel(?:ular)?|contacto|whatsapp|dni|documento)\b[^.!?\n]{0,40}$/iu', $before) === 1;
@@ -118,9 +121,10 @@ final class ContactDetails
             }
             $after = substr($text, $offset + strlen($number));
             // A long amount or measurement is not a phone merely because it has many digits.
-            // Whole thousands ("45.000.000 al contado") are an amount; a DNI or a phone does not end in ".000".
+            // Whole thousands ("45.000.000 al contado") are an amount unless something nearby points to a person or a phone.
+            $personal = preg_match('/\b(?:d\.?\s?n\.?\s?i|doc|c[eé]dula|cui[tl]|tel|fijo|n[uú]mero|nro|llam|espos|marido|mujer|herman|hij|padre|madre|vecin|titular|firma)/iu', mb_substr($before, -60).' '.mb_substr($after, 0, 20)) === 1;
             if (preg_match('/(?:\b(?:ARS|USD|pesos|d[oó]lares|presupuesto|superficie)|\$)\s*$/iu', $before)
-                || preg_match('/^[1-9]\d{0,2}(?:\.\d{3})+\.000$/', $number)
+                || (! $personal && preg_match('/^[1-9]\d{0,2}(?:\.\d{3})+\.000$/', $number))
                 || preg_match('/^\s*(?:de\s+)?(?:ARS|USD|pesos|d[oó]lares|presupuesto|m2|metros|hect[aá]reas)\b/iu', $after)) {
                 return $number;
             }
