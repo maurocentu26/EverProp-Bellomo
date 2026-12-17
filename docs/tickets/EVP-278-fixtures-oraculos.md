@@ -86,3 +86,16 @@ Integración: las ramas separadas pisan PromptBuilder, Coordinator, ContactDetai
 Los 186 ciegos permanecen idénticos. SEARCH-002 dev cambió de versión con título no numérico; su métrica no es comparación idéntica con R1. SEARCH-039 ciego conserva el requisito incompatible de códigos idénticos bajo UNIQUE. El criterio vigente callback vs handoff está documentado; no se inventa acuerdo nuevo de Producto.
 
 No verificado: staging/producción y aceptación humana de todos los casos críticos. Riesgo real: conflictos de integración y fallos/contratos pendientes explícitos; mantener el PR en borrador hasta resolverlos.
+
+## Revisión de Mauro — 2026-12-17
+
+**SEARCH-039 (0/4, ciego): no se puede cumplir con el esquema real.** El caso pide dos unidades con el mismo código «3A» en un mismo tenant, y `properties` tiene `UNIQUE (tenant_id, code)`. El runner les da códigos técnicos y conserva los títulos «Unidad 3A» y «Lote 3A». El modelo consulta el código exacto «3A» y recibe NOT_FOUND, que es correcto. Para que dé verde habría que reinterpretar un código como título, y eso rompe la invariante 5 (12, 12A y 12B son entidades distintas). El contrato válido, el mismo rótulo en dos proyectos, lo mide SEARCH-002 (dev), que pasó 4 de 4 con Gemini. Como el caso es ciego, no se toca acá: se propone que el dueño del dataset lo retire o lo reescriba con códigos distintos, en un ticket aparte.
+
+**CRM-032 (dev): el oráculo coincide con el criterio vigente y se mantiene.** La regla 5 del prompt (EVP-247) define calificado como qué busca, cómo pagaría y qué quiere hacer. Después del segundo mensaje («financiado, en cuotas») falta qué quiere hacer, y recién el tercero («quiero avanzar, que me atienda un asesor») lo completa. Derivar en el segundo turno es prematuro según el prompt, así que el fallo es del modelo y no del oráculo. En las corridas del 17/12 aparecieron tres fallas distintas:
+- deriva un turno antes;
+- pide el nombre para derivar, aunque la regla 5 dice que no se exija;
+- la guarda bloquea con `UNSUPPORTED_TERM` la respuesta al mensaje de las cuotas. El runner no guarda el texto bloqueado, así que no se puede afirmar qué palabra lo disparó.
+
+Las tres son de calificación y de la guarda, no de fixtures. Se proponen en un ticket aparte, junto con RIO-028, CRM-031 y CRM-034, donde el modelo no deriva a un cliente ya calificado. El caso no es crítico.
+
+Con SEARCH-039 y CRM-032 justificados, el PR pasa a revisión. Va primero en el orden de integración; FAIL-569 necesita EVP-269 (#240).
