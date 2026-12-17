@@ -30,8 +30,15 @@ final class ContactDetailsTest extends TestCase
         $contacts = new ContactDetails;
         foreach (['Consulta presupuesto ARS 1000000000.', 'Consulta presupuesto 1000000000 pesos.',
             'Consulta superficie 1234567890 m2.', 'Consulta un terreno de 12.345.678 metros cuadrados.',
-            'Pide visitar el 15-12-2026 a las 10:00.', 'Consulta por 1200000 de presupuesto.'] as $text) {
+            'Pide visitar el 15-12-2026 a las 10:00.', 'Consulta por 1200000 de presupuesto.',
+            'Presupuesto de 50000000.', 'Tiene un presupuesto de hasta 85.000.000.', 'Presupuesto: 50000000.',
+            'Busca hasta 45.000.000 al contado.', 'Entre 40.000.000 y 60.000.000 de pesos.',
+            'Pide contacto por Huasi, presupuesto de 50000000.'] as $text) {
             $this->assertSame($text, $contacts->redactSummary($text));
+        }
+        foreach (['DNI 30.123.456.', 'DNI 30.123.000.', 'Pide presupuesto al 3885550166.', 'Presupuesto al contacto 388 555 0166.',
+            'Presupuesto de +54 9 388 555 0166.'] as $text) {
+            $this->assertStringContainsString('[contacto omitido]', $contacts->redactSummary($text), $text);
         }
     }
 }
