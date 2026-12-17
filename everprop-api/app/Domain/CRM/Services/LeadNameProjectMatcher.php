@@ -8,7 +8,9 @@ final class LeadNameProjectMatcher
 {
     private const GENERIC_WORDS = ['loteo', 'lote', 'barrio', 'edificio', 'proyecto', 'la', 'los', 'las'];
 
-    /** @var list<array{id: int, name: string, words: list<string>}> */
+    private const PHASE_SUFFIX = '/\A(?:[0-9]+|m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))\z/';
+
+    /** @var list<array{id: int, name: string, words: list<string>, requiresReview: bool}> */
     private array $projects = [];
 
     /** @param iterable<object{id: int, name: string}> $projects */
@@ -16,13 +18,21 @@ final class LeadNameProjectMatcher
     {
         foreach ($projects as $project) {
             $words = array_values(array_diff(array_column($this->tokens($project->name), 'word'), self::GENERIC_WORDS));
-            if ($words !== []) {
-                $reference = ['id' => $project->id, 'name' => $project->name];
-                $this->projects[] = $reference + ['words' => $words];
-                // La variante completa permite retirar el artículo solo cuando forma parte del proyecto.
-                if ($words[0] === 'el' && count($words) > 1) {
-                    $this->projects[] = $reference + ['words' => array_slice($words, 1)];
-                }
+            if ($words === []) {
+                continue;
+            }
+            $reference = ['id' => $project->id, 'name' => $project->name];
+            $this->projects[] = $reference + ['words' => $words, 'requiresReview' => false];
+            if (count($words) < 2) {
+                continue;
+            }
+
+            // Un artículo o un número de fase omitido aporta un candidato, no una asociación automática.
+            if ($words[0] === 'el') {
+                $this->projects[] = $reference + ['words' => array_slice($words, 1), 'requiresReview' => true];
+            }
+            if (preg_match(self::PHASE_SUFFIX, $words[array_key_last($words)]) === 1) {
+                $this->projects[] = $reference + ['words' => array_slice($words, 0, -1), 'requiresReview' => true];
             }
         }
     }
@@ -48,13 +58,18 @@ final class LeadNameProjectMatcher
                     }
                     $first--;
                 }
-                $matches[] = $project + ['start' => $tokens[$first]['start'], 'end' => $tokens[$significant[$position + $length - 1]]['end']];
+                // Una primera palabra suelta puede ser el nombre de pila del contacto.
+                $match = $project;
+                $match['requiresReview'] = $project['requiresReview'] || ($length === 1 && $position === 0 && $first === $significant[$position]);
+                $matches[] = $match + ['start' => $tokens[$first]['start'], 'end' => $tokens[$significant[$position + $length - 1]]['end']];
             }
         }
 
         $best = array_values(array_filter($matches, static function (array $match) use ($matches): bool {
             foreach ($matches as $other) {
-                if (count($other['words']) > count($match['words']) && $other['start'] <= $match['start'] && $other['end'] >= $match['end']) {
+                if (count($other['words']) > count($match['words'])
+                    && $other['start'] <= $match['start'] && $other['end'] >= $match['end']
+                    && (! $other['requiresReview'] || $match['requiresReview'])) {
                     return false;
                 }
             }
@@ -62,7 +77,7 @@ final class LeadNameProjectMatcher
             return true;
         }));
 
-        if (count($best) !== 1) {
+        if (count($best) !== 1 || $best[0]['requiresReview']) {
             return [
                 'projectId' => null, 'project' => implode(' | ', array_unique(array_column($best, 'name'))),
                 'proposedName' => $name, 'ambiguous' => $best !== [],

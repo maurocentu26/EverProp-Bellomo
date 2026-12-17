@@ -43,7 +43,7 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         $project = $this->project($tenant, 'Loteo Los Arenales');
         $new = $this->lead($tenant, 'Ana - Arenales');
         $existing = $this->lead($tenant, 'Beatriz Arenales');
-        $empty = $this->lead($tenant, 'Arenales');
+        $empty = $this->lead($tenant, 'Loteo Los Arenales');
         $oneLetter = $this->lead($tenant, "A\u{0301} - Arenales");
         $unchangedTitle = $this->lead($tenant, 'Cristina - Arenales', 'Seguimiento por formulario');
         DB::table('lead_interests')->insert([
@@ -59,7 +59,7 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         $this->assertSame('NOMBRE_NO_LIMPIABLE', $rows[$oneLetter->public_id][3]);
         $this->assertDatabaseHas('contacts', ['id' => $new->contact_id, 'display_name' => 'Ana', 'first_name' => 'Ana']);
         $this->assertDatabaseHas('contacts', ['id' => $existing->contact_id, 'display_name' => 'Beatriz']);
-        $this->assertDatabaseHas('contacts', ['id' => $empty->contact_id, 'display_name' => 'Arenales']);
+        $this->assertDatabaseHas('contacts', ['id' => $empty->contact_id, 'display_name' => 'Loteo Los Arenales']);
         $this->assertDatabaseHas('leads', ['id' => $new->id, 'title' => 'Interés: Ana', 'version' => 2]);
         $this->assertDatabaseHas('leads', ['id' => $unchangedTitle->id, 'title' => 'Seguimiento por formulario', 'version' => 2]);
         $this->assertDatabaseHas('lead_interests', [
@@ -106,7 +106,7 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         ], (array) $longContact);
     }
 
-    public function test_dry_run_matches_a_project_with_or_without_its_leading_el(): void
+    public function test_dry_run_preserves_personal_particles_and_prefers_the_complete_project_name(): void
     {
         $tenant = Tenant::factory()->create();
         $this->project($tenant, 'El Rocío');
@@ -119,7 +119,7 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
 
         $rows = $this->runCommand($tenant);
 
-        $this->assertSame(['Lucía Del Valle - Rocio', 'El Rocío', 'Lucía Del Valle', 'CREAR'], $rows[$short->public_id]);
+        $this->assertSame(['Lucía Del Valle - Rocio', 'El Rocío', 'Lucía Del Valle - Rocio', 'AMBIGUO'], $rows[$short->public_id]);
         $this->assertSame(['Mauro Pérez - EL ROCÍO', 'El Rocío', 'Mauro Pérez', 'CREAR'], $rows[$full->public_id]);
         $this->assertSame(['Miguel Del Arenales — Valle', 'Arenales', 'Miguel Del Valle', 'CREAR'], $rows[$particle->public_id]);
         $this->assertSame(['Juan El Arenales — Vidal', 'Arenales', 'Juan El Vidal', 'CREAR'], $rows[$otherParticle->public_id]);
@@ -132,11 +132,94 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         $this->assertSame('CREAR', $rows[$full->public_id][3]);
     }
 
+    public function test_incomplete_numbered_project_families_are_reported_without_writing(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $this->project($tenant, 'La Arbolada 1');
+        $arbolada2 = $this->project($tenant, 'La Arbolada 2');
+        $this->project($tenant, 'Huasi I');
+        $huasi9 = $this->project($tenant, 'Huasi IX');
+        $this->project($tenant, 'Colinas 1');
+        $colinas2 = $this->project($tenant, 'Colinas 2');
+        $sanPablo = $this->project($tenant, 'Loteo San Pablo');
+        $deletedSanPablo = $this->project($tenant, 'Loteo San Pablo 2');
+        DB::table('projects')->where('tenant_id', $tenant->id)->where('id', $deletedSanPablo)->update(['deleted_at' => now()]);
+        $arbolada = $this->lead($tenant, 'Mauro Arbolada');
+        $huasi = $this->lead($tenant, 'Lucía Huasi');
+        $exactArbolada = $this->lead($tenant, 'Mauro Arbolada 2');
+        $exactHuasi = $this->lead($tenant, 'Lucía Huasi IX');
+        $exactColinas = $this->lead($tenant, 'José Colinas 2');
+        $marta = $this->lead($tenant, 'Marta San Pablo');
+
+        $expectedArbolada = ['Mauro Arbolada', 'La Arbolada 1 | La Arbolada 2', 'Mauro Arbolada', 'AMBIGUO'];
+        $expectedHuasi = ['Lucía Huasi', 'Huasi I | Huasi IX', 'Lucía Huasi', 'AMBIGUO'];
+        $simulation = $this->runCommand($tenant);
+        $this->assertSame($expectedArbolada, $simulation[$arbolada->public_id]);
+        $this->assertSame($expectedHuasi, $simulation[$huasi->public_id]);
+        $this->assertDatabaseMissing('lead_interests', ['tenant_id' => $tenant->id]);
+
+        $rows = $this->runCommand($tenant, apply: true);
+        $this->assertSame($expectedArbolada, $rows[$arbolada->public_id]);
+        $this->assertSame($expectedHuasi, $rows[$huasi->public_id]);
+        foreach ([[$arbolada, 'Mauro Arbolada'], [$huasi, 'Lucía Huasi']] as [$lead, $original]) {
+            $this->assertDatabaseHas('contacts', ['id' => $lead->contact_id, 'display_name' => $original]);
+            $this->assertDatabaseHas('leads', ['id' => $lead->id, 'title' => 'Interés: '.$original, 'version' => 1]);
+            $this->assertDatabaseMissing('lead_interests', ['tenant_id' => $tenant->id, 'lead_id' => $lead->id]);
+            $this->assertDatabaseMissing('audit_logs', ['tenant_id' => $tenant->id, 'entity_id' => $lead->id]);
+        }
+        foreach ([[$exactArbolada, 'Mauro', $arbolada2], [$exactHuasi, 'Lucía', $huasi9], [$exactColinas, 'José', $colinas2]] as [$lead, $cleanName, $project]) {
+            $this->assertSame('CREAR', $rows[$lead->public_id][3]);
+            $this->assertDatabaseHas('contacts', ['id' => $lead->contact_id, 'display_name' => $cleanName]);
+            $this->assertDatabaseHas('lead_interests', ['tenant_id' => $tenant->id, 'lead_id' => $lead->id, 'project_id' => $project]);
+        }
+        $this->assertSame(['Marta San Pablo', 'Loteo San Pablo', 'Marta', 'CREAR'], $rows[$marta->public_id]);
+        $this->assertDatabaseHas('contacts', ['id' => $marta->contact_id, 'display_name' => 'Marta']);
+        $this->assertDatabaseHas('lead_interests', ['tenant_id' => $tenant->id, 'lead_id' => $marta->id, 'project_id' => $sanPablo]);
+    }
+
+    public function test_apply_never_replaces_personal_names_from_weak_project_matches(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $rocioProject = $this->project($tenant, 'El Rocío');
+        $this->project($tenant, 'Edificio Emilia');
+        $this->project($tenant, 'Loteo Los Arenales');
+        $this->project($tenant, 'Santa Emilia');
+        $possiblyPersonal = ['Rocío Pérez' => 'El Rocío', 'Rocío' => 'El Rocío', 'Juan Rocío' => 'El Rocío', 'Emilia Pérez' => 'Edificio Emilia', 'Emilia' => 'Edificio Emilia'];
+        $ambiguous = [];
+        foreach (array_keys($possiblyPersonal) as $original) {
+            $ambiguous[$original] = $this->lead($tenant, $original);
+        }
+        $explicit = $this->lead($tenant, 'Juan El Rocío');
+        $projectOnly = $this->lead($tenant, 'El Rocío');
+        $arenales = $this->lead($tenant, 'Franco Arenales');
+        $santaEmilia = $this->lead($tenant, 'Pedro Santa Emilia');
+        $ordinary = $this->lead($tenant, 'Esteban Benítez');
+        $ordinaryTwo = $this->lead($tenant, 'Raúl Galán');
+
+        $rows = $this->runCommand($tenant, apply: true);
+
+        foreach ($ambiguous as $original => $lead) {
+            $this->assertSame([$original, $possiblyPersonal[$original], $original, 'AMBIGUO'], $rows[$lead->public_id]);
+            $this->assertDatabaseHas('contacts', ['id' => $lead->contact_id, 'display_name' => $original]);
+            $this->assertDatabaseHas('leads', ['id' => $lead->id, 'title' => 'Interés: '.$original, 'version' => 1]);
+            $this->assertDatabaseMissing('lead_interests', ['tenant_id' => $tenant->id, 'lead_id' => $lead->id]);
+            $this->assertDatabaseMissing('audit_logs', ['tenant_id' => $tenant->id, 'entity_id' => $lead->id]);
+        }
+        $this->assertSame(['Juan El Rocío', 'El Rocío', 'Juan', 'CREAR'], $rows[$explicit->public_id]);
+        $this->assertSame('NOMBRE_NO_LIMPIABLE', $rows[$projectOnly->public_id][3]);
+        $this->assertDatabaseHas('contacts', ['id' => $explicit->contact_id, 'display_name' => 'Juan', 'first_name' => 'Juan']);
+        $this->assertDatabaseHas('lead_interests', ['tenant_id' => $tenant->id, 'lead_id' => $explicit->id, 'project_id' => $rocioProject]);
+        $this->assertSame(['Franco Arenales', 'Loteo Los Arenales', 'Franco', 'CREAR'], $rows[$arenales->public_id]);
+        $this->assertSame(['Pedro Santa Emilia', 'Santa Emilia', 'Pedro', 'CREAR'], $rows[$santaEmilia->public_id]);
+        $this->assertSame(['Esteban Benítez', '', 'Esteban Benítez', 'SIN_COINCIDENCIA'], $rows[$ordinary->public_id]);
+        $this->assertSame(['Raúl Galán', '', 'Raúl Galán', 'SIN_COINCIDENCIA'], $rows[$ordinaryTwo->public_id]);
+    }
+
     public function test_rerun_does_not_restore_a_removed_interest_when_a_name_could_not_be_cleaned(): void
     {
         $tenant = Tenant::factory()->create();
         $this->project($tenant, 'Arenales');
-        $lead = $this->lead($tenant, 'Arenales');
+        $lead = $this->lead($tenant, 'Proyecto Arenales');
 
         $this->runCommand($tenant, apply: true);
         DB::table('lead_interests')->where('tenant_id', $tenant->id)->where('lead_id', $lead->id)->update(['deleted_at' => now()]);
@@ -146,7 +229,7 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         $this->assertSame(1, DB::table('lead_interests')->where('lead_id', $lead->id)->count());
         $this->assertFalse(DB::table('lead_interests')->where('lead_id', $lead->id)->whereNull('deleted_at')->exists());
         $this->assertSame(1, DB::table('audit_logs')->where('tenant_id', $tenant->id)->count());
-        $this->assertDatabaseHas('contacts', ['id' => $lead->contact_id, 'display_name' => 'Arenales']);
+        $this->assertDatabaseHas('contacts', ['id' => $lead->contact_id, 'display_name' => 'Proyecto Arenales']);
     }
 
     public function test_discarded_or_deleted_interests_are_left_for_manual_review_without_renaming(): void
