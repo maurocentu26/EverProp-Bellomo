@@ -129,7 +129,7 @@ final class LeadPortfolio
         $followUps = $this->followUps($tenantId, $leadId);
         $projects = DB::table('lead_interests as lp')
             ->join('projects as j', fn ($j) => $j->on('j.id', '=', 'lp.project_id')->on('j.tenant_id', '=', 'lp.tenant_id'))
-            ->where('lp.tenant_id', $tenantId)->where('lp.lead_id', $leadId)->whereNull('lp.deleted_at')->distinct()->get(['j.public_id as id', 'j.name']);
+            ->where('lp.tenant_id', $tenantId)->where('lp.lead_id', $leadId)->whereNull('lp.deleted_at')->whereNull('j.deleted_at')->distinct()->get(['j.public_id as id', 'j.name']);
         $timezone = $this->timezone($tenantId);
 
         return ['lead_id' => $row->lead_uuid, 'lead_name' => $row->display_name ?: $row->title,

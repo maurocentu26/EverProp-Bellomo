@@ -36,6 +36,8 @@ type LeadFollowUpEditorProps = {
   className?: string;
   title?: string;
   lead: Lead;
+  /** Inmueble sobre el que se trabaja el seguimiento (EVP-257). */
+  propertyLabel?: string;
   onClose: () => void;
   onConfirm: (followUp: LeadFollowUp) => void | Promise<void>;
 };
@@ -44,6 +46,7 @@ export function LeadFollowUpEditor({
   className = "",
   title = "Registrar seguimiento",
   lead,
+  propertyLabel,
   onClose,
   onConfirm,
 }: LeadFollowUpEditorProps) {
@@ -136,6 +139,7 @@ export function LeadFollowUpEditor({
                 </DialogTitle>
                 <DialogDescription className="text-xs text-slate-500 break-words">
                   Contacto comercial con {lead.name}
+                  {propertyLabel && <> · Nuevo seguimiento sobre <strong className="text-slate-900">{propertyLabel}</strong></>}
                 </DialogDescription>
               </div>
             </div>

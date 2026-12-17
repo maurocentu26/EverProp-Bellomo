@@ -14,8 +14,9 @@ import {
   Building2,
   Car,
   Check,
+  ChevronDown,
   Home,
-  Lock,
+  IdCard,
   Mail,
   MapPin,
   Phone,
@@ -58,9 +59,13 @@ import {
   updateEverpropLead,
 } from "@/lib/everprop-api";
 import { createLeadInterest, isProjectUnit } from "@/lib/lead-interests";
+import { cleanProfile, mapApiProfile, profileHasData, validateProfile, type LeadExtendedProfile } from "@/lib/lead-extended-profile";
+import { LeadExtendedProfileSection } from "@/components/admin/LeadExtendedProfileSection";
 import { createNotification } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
 import { portfolioBadgeText } from "@/lib/portfolio-api";
+import { DiscardReasonFields } from "@/components/admin/DiscardReasonFields";
+import { discardReasonError, discardReasonText, type DiscardReason } from "@/lib/lead-discard-reason";
 
 export type AssetCategory = LeadInterestCategory;
 
@@ -154,6 +159,14 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
   const idempotencyKey = useRef(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
   const versionAfterConflict = useRef<number | undefined>(undefined);
   const [resetPending, setResetPending] = useState(false);
+  // EVP-180: optional extended profile; null = untouched (edit keeps what the API has and doesn't resend it).
+  const [profileDraft, setProfileDraft] = useState<LeadExtendedProfile | null>(null);
+  const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileValue = profileDraft ?? mapApiProfile(activeLead?.profile);
+  // EVP-235: reason for a lead created as, or moved into, Descartado.
+  const [discardReason, setDiscardReason] = useState<DiscardReason>({ code: "", detail: "" });
+  const [discardReasonMessage, setDiscardReasonMessage] = useState<string | null>(null);
 
   const { advisors: advisorList, error: advisorsError } = useLeadAdvisors(!isAdvisor);
 
@@ -252,7 +265,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
       agentId: isAdvisor ? user?.id : "",
     },
   });
-  const hasDraft = form.formState.isDirty || Boolean(selectedCategory || selectedProjectId || selectedAsset || assetSearchQuery.trim());
+  const hasDraft = form.formState.isDirty || Boolean(selectedCategory || selectedProjectId || selectedAsset || assetSearchQuery.trim() || profileDraft);
 
   useEffect(() => {
     if (activeLead) {
@@ -306,6 +319,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
   const watchedName = form.watch("name");
   const watchedOrigin = form.watch("origin");
   const watchedStage = form.watch("stage");
+  const needsDiscardReason = watchedStage === "discarded" && activeLead?.stage !== "discarded";
   const watchedPriority = form.watch("priority");
   const watchedBudget = form.watch("budget");
   const watchedCurrency = form.watch("currency");
@@ -457,6 +471,10 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
     setSelectedProjectId("");
     setSelectedAsset(null);
     setAssetSearchQuery("");
+    setProfileDraft(null);
+    setProfileErrors({});
+    setDiscardReason({ code: "", detail: "" });
+    setDiscardReasonMessage(null);
     form.reset({
       name: "",
       origin: "WhatsApp",
@@ -518,6 +536,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
         email: data.email?.trim() || "",
         origin: data.origin || activeLead.origin,
         stage: data.stage || activeLead.stage,
+        lostReason: needsDiscardReason ? discardReasonText(discardReason) : (data.stage || activeLead.stage) === "discarded" ? activeLead.lostReason : undefined,
         notes: data.notes?.trim() || "",
         agentId: isAdvisor ? activeLead.agentId : assignedAgentId,
         projectId,
@@ -525,6 +544,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
         unitIds: selectedAsset && selectedAssetIsUnit ? [selectedAsset.id] : activeLead.unitIds,
         interestCategory: targetCategory ?? activeLead.interestCategory,
         interests: updatedInterests,
+        ...(profileDraft ? { profile: cleanProfile(profileDraft) as Record<string, unknown> } : {}),
         lastActivity: new Date().toISOString(),
       };
 
@@ -544,8 +564,10 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
             email: updatedLead.email,
             phone: updatedLead.phone,
             ...(updatedLead.stage !== activeLead.stage ? { stage: stageApiMap[updatedLead.stage] || "NEW" } : {}),
+            ...(needsDiscardReason ? { lostReason: discardReason } : {}),
             notes: updatedLead.notes,
             ...(!isAdvisor && updatedLead.agentId !== activeLead.agentId ? { agentId: updatedLead.agentId || null } : {}),
+            ...(profileDraft ? { profile: cleanProfile(profileDraft) } : {}),
             version: versionAfterConflict.current ?? activeLead.version,
           });
           if (selectedAsset?.id) {
@@ -591,12 +613,14 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
       projectId,
       interestCategory: selectedCategory ?? undefined,
       stage: data.stage,
+      lostReason: needsDiscardReason ? discardReasonText(discardReason) : undefined,
       lastActivity: new Date().toISOString(),
       phone: data.phone?.trim() || undefined,
       email: data.email?.trim() || undefined,
       notes: data.notes?.trim() || undefined,
       interests: firstInterest ? [firstInterest] : [],
       agentId: assignedAgentId,
+      ...(profileDraft && profileHasData(profileDraft) ? { profile: cleanProfile(profileDraft) as Record<string, unknown> } : {}),
     };
 
     if (!isMockDataMode) {
@@ -622,6 +646,8 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
           agentId: nextLead.agentId,
           propertyId: selectedAsset?.id || null,
           idempotencyKey: idempotencyKey.current,
+          ...(profileDraft && profileHasData(profileDraft) ? { profile: cleanProfile(profileDraft) } : {}),
+          ...(needsDiscardReason ? { lostReason: discardReason } : {}),
         });
         nextLead.id = created.id;
         if (created.duplicate) {
@@ -714,7 +740,18 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
           </div>
         </div>
 
-        <form id="new-lead-page-form" onSubmit={form.handleSubmit(data => setReview(data), onFormError)}>
+        <form id="new-lead-page-form" onSubmit={form.handleSubmit(data => {
+          const errors = profileDraft ? validateProfile(profileDraft) : {};
+          setProfileErrors(errors);
+          if (Object.keys(errors).length > 0) {
+            setProfileOpen(true);
+            toast.error("Revisá los datos del cliente marcados.");
+            return;
+          }
+          const message = needsDiscardReason ? discardReasonError(discardReason) : null;
+          setDiscardReasonMessage(message);
+          if (!message) setReview(data);
+        }, onFormError)}>
           <aside className="leads-focus lead-form-help"><h2>Antes de guardar</h2><p>Revisá los datos y el asesor responsable. En el siguiente paso vas a confirmar la ficha completa.</p></aside>
           <CardContent className="p-3 sm:p-6 space-y-6">
             <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
@@ -738,31 +775,16 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
                         <FieldLabel htmlFor="lead-name" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                           Nombre completo <span className="text-rose-500">*</span>
                         </FieldLabel>
-                        {isEditing && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                            <Lock className="size-3" /> Bloqueado en edición
-                          </span>
-                        )}
                       </div>
                       <Input
                         {...field}
                         id="lead-name"
                         autoComplete="name"
                         autoFocus={!isEditing}
-                        disabled={isEditing}
-                        readOnly={isEditing}
                         aria-invalid={fieldState.invalid}
                         placeholder="Ejemplo: Marcos Gallardo"
-                        className={cn(
-                          "h-10 border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 rounded-lg shadow-sm dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500",
-                          isEditing && "bg-slate-100/80 text-slate-600 cursor-not-allowed border-slate-200 dark:bg-slate-900/80 dark:text-slate-400"
-                        )}
+                        className="h-10 border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 rounded-lg shadow-sm dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                       />
-                      {isEditing && (
-                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          El nombre del contacto no se puede modificar al completar la ficha.
-                        </p>
-                      )}
                       {fieldState.invalid && <FieldError errors={[fieldState.error]} className="text-xs font-medium text-rose-600" />}
                     </Field>
                   )}
@@ -882,6 +904,10 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
                     )}
                   />
                 </div>
+
+                {needsDiscardReason && (
+                  <DiscardReasonFields value={discardReason} onChange={(value) => { setDiscardReason(value); setDiscardReasonMessage(null); }} error={discardReasonMessage} />
+                )}
 
                 {!isEditing && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <Field>
@@ -1091,6 +1117,42 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
                 </Field>
               </section>
             </div>
+
+            {/* EVP-180: perfil extendido, cerrado por defecto para no frenar el alta rápida */}
+            <details
+              open={profileOpen}
+              onToggle={(event) => setProfileOpen(event.currentTarget.open)}
+              className="group rounded-2xl border border-slate-200 bg-slate-50/70 shadow-sm dark:border-slate-800 dark:bg-slate-900/50"
+            >
+              <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-2 rounded-2xl p-3 sm:px-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                <span className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300">
+                    <IdCard size={16} aria-hidden="true" />
+                  </span>
+                  <span>
+                    <span className="block text-sm font-bold text-slate-900 dark:text-slate-100">Datos del cliente</span>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">DNI y CUIT, domicilios, datos laborales, garante y vivienda actual</span>
+                  </span>
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="whitespace-nowrap rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">Opcional</span>
+                  <ChevronDown size={16} className="shrink-0 text-slate-500 transition-transform group-open:rotate-180" aria-hidden="true" />
+                </span>
+              </summary>
+              {profileOpen && (
+                <div className="border-t border-slate-200 p-3 sm:p-5 dark:border-slate-800">
+                  <LeadExtendedProfileSection
+                    idPrefix="lead-form-client"
+                    value={profileValue}
+                    onChange={setProfileDraft}
+                    errors={profileErrors}
+                    disabled={isSubmitting}
+                    createdAt={isEditing ? activeLead?.createdAt : undefined}
+                    lockDocumentNumber={/\d/.test(mapApiProfile(activeLead?.profile).personal.documentNumber)}
+                  />
+                </div>
+              )}
+            </details>
           </CardContent>
 
           <CardFooter className="flex flex-col-reverse gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-900/60">
@@ -1144,6 +1206,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
               Correo: review.email || "Sin informar",
               Origen: review.origin,
               Etapa: STAGE_LABELS[review.stage]?.label || review.stage,
+              ...(needsDiscardReason ? { "Motivo del descarte": discardReasonText(discardReason) } : {}),
               Asesor: isAdvisor ? (isEditing ? activeLead?.agentName : user?.name) || "Asesor actual" : advisorList.find(advisor => advisor.id === review.agentId)?.name || (review.agentId === activeLead?.agentId ? activeLead?.agentName : undefined) || "Sin asignar",
               ...(!isEditing ? { Prioridad: ({ NORMAL: "Normal", LOW: "Baja", HIGH: "Alta", URGENT: "Urgente" })[review.priority || "NORMAL"],
               Presupuesto: review.budget ? `${review.currency || "USD"} ${Number(review.budget).toLocaleString("es-AR")}` : "Sin informar" } : {}),
@@ -1151,6 +1214,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
               Proyecto: allProjects.find(project => project.id === (selectedAsset?.projectId || selectedProjectId))?.name || "Sin informar",
               Activo: selectedAsset ? `${selectedAsset.title} · Unidad ${selectedAsset.unitNumber || "sin informar"} · ${selectedAsset.currency} ${selectedAsset.price.toLocaleString("es-AR")}` : "Sin activo nuevo seleccionado",
               Notas: review.notes || "Sin notas",
+              "Datos del cliente": profileDraft ? (profileHasData(profileDraft) ? "Se guardan los datos cargados" : "Se vacían") : (isEditing && profileHasData(profileValue) ? "Sin cambios" : "Sin cargar"),
             }).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>}
           <DialogFooter>

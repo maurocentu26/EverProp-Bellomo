@@ -62,6 +62,14 @@ Decisiones del usuario sobre las preguntas abiertas del ticket:
 
 Sin cambios de API, esquema, variables ni dependencias.
 
+**Versión para `main` (rama `hotfix/evp-216-mi-dia-mobile`, 2026-12-01).** El usuario pidió llevar la vista mobile a producción. Es el mismo commit de develop traído con cherry-pick sobre `origin/main` (`c348f53`), con tres ajustes:
+
+- **Barra del asesor: Mi Día · Leads · + · Agenda · Activos.** En develop, "Mensajes" lleva a `/admin/conversaciones`, que es del módulo de IA y no va a `main`. El usuario eligió Activos (`/admin/properties`) para reemplazarlo. Agenda pasa al cuarto lugar.
+- **`contactFor()` usa los helpers que ya tiene main:** `interestParts` / `InterestText` para el inmueble y `cleanPhoneNumber` para el número de WhatsApp. Las filas conservan el comportamiento de producción.
+- **`PanelTextSize.tsx`:** no trae `usePanelTextSize` ni la variante `showLabel`, que solo existen en develop.
+
+Con el merge de este hotfix a `main`, el `main → develop` habitual va a chocar en los mismos archivos que el PR a develop. Se resuelve quedándose con la versión de develop, que tiene Mensajes y conserva sus helpers.
+
 ## 3. Por qué esta solución
 
 - **Se reutilizó**: `activeQueueFilter`/`selectQueueFilter`, `commercialQueueGroups`, el `Sheet` y el `Popover` de Base UI, `useTheme`, el contexto de tamaño de texto, `useAuth().logout`, `AdminMonthBalanceWidget` y el sonido de avisos del navbar.

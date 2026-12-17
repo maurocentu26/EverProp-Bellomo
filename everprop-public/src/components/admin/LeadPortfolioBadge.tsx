@@ -12,7 +12,7 @@ const TONES: Record<PortfolioStatus, string> = {
 export function LeadPortfolioBadge({ badge, className }: { badge: PortfolioBadge | null; className?: string }) {
   if (!badge) return null;
   return (
-    <span className={cn("inline-flex w-fit max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold leading-snug", TONES[badge.status], className)}>
+    <span data-slot="badge" title={portfolioBadgeText(badge)} className={cn("inline-flex w-fit max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold leading-snug", TONES[badge.status], className)}>
       <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0">{portfolioBadgeText(badge)}</span>
     </span>

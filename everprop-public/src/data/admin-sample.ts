@@ -186,10 +186,14 @@ export type Lead = {
   email?: string;
   interestCategory?: LeadInterestCategory;
   notes?: string;
+  /** EVP-235: why it was discarded (only while discarded). */
+  lostReason?: string;
   interests?: LeadInterest[];
   visits?: Visit[];
   agentId?: string;
   agentName?: string;
+  /** EVP-177/180: extended client profile as the API returns it (DNI/CUIT, domicilios, laborales, garante, vivienda actual). */
+  profile?: Record<string, unknown>;
   /** EVP-232: portfolio badge from the leads API; null when not in portfolio nor fallen in the last 30 days. */
   portfolio?: PortfolioBadge | null;
 };

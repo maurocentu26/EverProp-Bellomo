@@ -23,3 +23,17 @@ test('daily and seven-day bins conserve counts, dates, zeros and the final parti
     }
   }
 });
+
+test('multi-year all-time ranges group into 30-day bins without losing counts or dates', () => {
+  for (const length of [400, 730]) {
+    const input = series(length);
+    for (const metric of ['leads', 'period_won']) {
+      const { step, bins } = groupStatisticsSeries(input, metric);
+      assert.equal(step, 30);
+      assert.equal(bins.reduce((sum, bin) => sum + bin.value, 0), input.reduce((sum, row) => sum + row[metric], 0));
+      assert.equal(bins[0]?.from, input[0]?.date);
+      assert.equal(bins.at(-1)?.to, input.at(-1)?.date);
+      assert.equal(bins.length, Math.ceil(length / 30));
+    }
+  }
+});
