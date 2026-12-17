@@ -271,10 +271,11 @@ final class OutputGuard
             .'|\b(?:tome|tomamos)\s++nota\b'
             .'|\b(?:se|ya)\s++(?:registro|anoto|guardo|creo|agendo|solicito|envio)\b'
             .'|\bya\s++(?:(?:te|la|lo)\s++){0,2}(?:pedi|pedimos|coordine|coordinamos)\b'
-            .'|\b(?:deje|dejo|dejamos|tengo|tenemos)\s++(?:[a-z]++\s++){0,3}?'.$done.'\b'
-            .'|\b(?:quedo|queda|quedan|quedaron|quedas|quedaste|figura|figuran|figuras|esta|estan|fue|fueron)\s++(?:(?:ya|correctamente)\s++)?'.$done.'\b'
+            .'|\b(?:deje|dejo|dejamos)\s++(?:[a-z]++\s++){0,3}?'.$done.'\b'
+            .'|\b(?:te\s++(?:tengo|tenemos)|(?:tengo|tenemos)\s++tus\s++datos)\s++(?:(?:ya|bien)\s++)?'.$done.'\b'
+            .'|\b(?:quedo|queda|quedan|quedaron|quedas|quedaste|figura|figuran|figuras|esta|estan|fue|fueron)\s++(?:(?:ya|correctamente|todo|tu|tus|interes|consulta|datos|contacto|solicitud|visita)\s++){0,3}'.$done.'\b'
             .'|\b(?:he|hemos|ha|han)\s++(?:(?:sido|dejado)\s++)?'.$done.'\b'
-            .'|^(?:(?:ya|listo|perfecto|genial|dale)[\s,:]++)*+'.$done.'\b/u';
+            .'|^(?:(?:ya|listo|perfecto|genial|dale|buenisimo|excelente|ok)[\s,:]++)*+'.$done.'\b/u';
         // A follow-up question cannot authorize the preceding assertion: "Ya registré..., ¿algo más?".
         $text = $this->ok(preg_replace('/¿[^?]*+\?/u', ' ', $this->fold($text))) ?? $text;
         foreach (preg_split('/(?<=[.!?;\n])\s*+/u', $text) ?: [] as $sentence) {
@@ -283,11 +284,11 @@ final class OutputGuard
                 $crmObject = $this->ok(preg_match('/\b(?:interes|contacto|datos|lead|consulta|solicitud|pedido|visita|cita|turno|recorrida)\b/u', $clause)) === 1;
                 foreach ($this->matches($claim, $clause) as $match) {
                     // Generic creation/sending/note-taking needs a CRM object; "ya lo registré" still claims a registration.
-                    if (! $crmObject && $this->ok(preg_match('/cre|envi|solicit|\bnota\b|carg|pedi|coordin|^ten/u', (string) $match[0][0])) === 1) {
+                    if (! $crmObject && $this->ok(preg_match('/cre|envi|solicit|\bnota\b|\bcargu?[ea]|pedi|coordin/u', (string) $match[0][0])) === 1) {
                         continue;
                     }
                     $before = substr($clause, 0, (int) $match[0][1]);
-                    if ($this->ok(preg_match('/\b(?:no|nunca|tampoco)\s++(?:(?:lo|la|los|las|te|se|aun|todavia|he|hemos|ha|han)\s++){0,4}$/u', $before)) === 1) {
+                    if ($this->ok(preg_match('/\b(?:no|nunca|tampoco)\s++(?:(?:lo|la|los|las|te|me|se|aun|todavia|he|hemos|ha|han)\s++){0,4}$/u', $before)) === 1) {
                         continue;
                     }
                     if ($this->ok(preg_match('/\b(?:cuando|si|hasta\s++que|antes\s++de\s++que|para\s++que|(?:queres|quiere|necesitas|necesita|podes|puedo|podemos)\s++que)\s++(?:(?:lo|la|te|se)\s++){0,2}$/u', $before)) === 1) {
@@ -295,12 +296,15 @@ final class OutputGuard
                     }
                     // "Si me pasás un teléfono, tu consulta queda registrada": present tense under a condition is an offer.
                     if ($this->ok(preg_match('/^(?:dejo|dejamos|queda|quedan|quedas)\b/u', (string) $match[0][0])) === 1
-                        && $this->ok(preg_match('/^(?:si|cuando|apenas|una\s++vez\s++que)\b(?!.*\bya\b)/u', $before)) === 1) {
+                        && ($this->ok(preg_match('/^(?:si|cuando|apenas|una\s++vez\s++que)\s++(?:[a-z]++\s++){0,2}?(?:pas[ae]s|quer[ae]s|quieras|das|des|confirm[ae]s|dej[ae]s|mand[ae]s|decis|digas|respond[ae]s|compart[ai]s)\b'
+                            .'|\b(?:pasame|decime|confirmame|dejame|mandame|compartime)\b|^con\s++tu\b/u', $before)) === 1
+                            || $this->ok(preg_match('/^\s*+,?\s*+(?:si|cuando)\b/u', substr($clause, (int) $match[0][1] + strlen((string) $match[0][0])))) === 1)) {
                         continue;
                     }
                     // "Ya está registrado el plano del loteo" describes the property, not the visitor's record.
                     if (! $crmObject && $this->ok(preg_match('/^(?:quedo|queda|esta|estan|fue|fueron|figura|figuran)\b/u', (string) $match[0][0])) === 1
-                        && $this->ok(preg_match('/\b(?:planos?|loteo|escrituras?|matricula|titulos?|mensura|proyecto)\b/u', $clause)) === 1) {
+                        && $this->ok(preg_match('/\b(?:planos?|loteo|escrituras?|matricula|titulos?|mensura|proyecto|propiedad|casa|terreno|urbanizacion|catastro)\b/u',
+                            $before.(preg_match('/^\s++(?:el|la|los|las)\s++[a-z]++/u', substr($clause, (int) $match[0][1] + strlen((string) $match[0][0])), $subject) === 1 ? $subject[0] : ''))) === 1) {
                         continue;
                     }
                     $required = [];
