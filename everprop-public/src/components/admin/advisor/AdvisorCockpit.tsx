@@ -28,6 +28,7 @@ import { evaluateInstallmentStatus, getTodayDateString } from "@/lib/installment
 import { isNotificationForUser } from "@/lib/notifications";
 import { commercialDay, commercialQueueGroups, hasRecordedContact } from "@/lib/commercial-queue";
 import { isCommercialContact } from "@/lib/lead-follow-up";
+import { normalizeLeadInterests } from "@/lib/lead-interests";
 import { isMockDataMode } from "@/lib/data-mode";
 import { 
   loadEverpropLeads, 
@@ -44,13 +45,14 @@ import { useDashboardMode } from "@/lib/dashboard-context";
 import { useLeadAdvisors } from "@/hooks/use-lead-advisors";
 import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
+import { useDiscardReasonPrompt } from "@/components/admin/DiscardReasonDialog";
+import type { DiscardReason } from "@/lib/lead-discard-reason";
 import { AdminMonthBalanceWidget } from "@/components/admin/advisor/AdminMonthBalanceWidget";
 import { AdvisorDayGuide } from "@/components/admin/advisor/AdvisorDayGuide";
 import { MONTH_BALANCE_EVENT, QuickActionsMenu, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
 import { leadInitials } from "@/lib/advisor-day-guide";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { inventoryPriceLabel } from "@/lib/inventory-labels";
 import { getLeadFollowUps, parseArgentinaDate } from "@/lib/lead-follow-up";
 import { cn } from "@/lib/utils";
 import { leadPortfolioBadge } from "@/lib/portfolio-api";
@@ -107,6 +109,7 @@ export default function AdvisorCockpit() {
   const [selectedProperties, setSelectedProperties] = useState<Record<string, string>>({});
   const [followUpLead, setFollowUpLead] = useState<Lead | null>(null);
   const [stageUpdateLead, setStageUpdateLead] = useState<Lead | null>(null);
+  const { askDiscardReason, discardReasonDialog } = useDiscardReasonPrompt();
   const [showMonthBalance, setShowMonthBalance] = useState(false);
   const { installments, error: collectionsError } = useCollections();
 
@@ -314,9 +317,12 @@ export default function AdvisorCockpit() {
   }, []);
 
   // Manejo de cambio de etapa en 1 clic (por activo o general)
-  async function handleStageChange(leadId: string, newStage: Lead["stage"], propertyId?: string) {
+  async function handleStageChange(leadId: string, newStage: Lead["stage"], propertyId?: string, reason?: DiscardReason) {
     const targetLead = leads.find((l) => l.id === leadId);
     if (!targetLead) return;
+    // EVP-235: a discard always carries its reason (the stage modal sends it; the day select asks here).
+    const lostReason = newStage === "discarded" && targetLead.stage !== "discarded" ? (reason ?? await askDiscardReason(targetLead.name)) : undefined;
+    if (lostReason === null) return;
 
     // Validación comercial: No se puede cambiar de etapa sin haber realizado al menos un seguimiento previo
     const hasFollowUp = hasRecordedContact(followUps, targetLead);
@@ -336,6 +342,7 @@ export default function AdvisorCockpit() {
         const promises: Promise<unknown>[] = [
           updateEverpropLead(leadId, {
             stage: stageConfig?.apiCode || "NEW",
+            ...(lostReason ? { lostReason } : {}),
           }),
         ];
 
@@ -356,15 +363,16 @@ export default function AdvisorCockpit() {
       const updated = leads.map((l) => {
         if (l.id !== leadId) return l;
 
-        let updatedInterests = l.interests;
-        if (targetPropId && l.interests && l.interests.length > 0) {
-          updatedInterests = l.interests.map((interest) => {
-            if (interest.propertyId === targetPropId || interest.unitId === targetPropId) {
-              return { ...interest, status: newStage };
-            }
-            return interest;
-          });
-        }
+        // EVP-257: cada inmueble guarda su etapa. Si el lead aún no tiene intereses (datos legacy/mock),
+        // se crean con la etapa vigente para que el cambio no se propague a los demás inmuebles.
+        const baseInterests = l.interests?.length
+          ? l.interests
+          : normalizeLeadInterests(l, properties).map((interest) => ({ ...interest, status: l.stage }));
+        const updatedInterests = targetPropId
+          ? baseInterests.map((interest) => interest.propertyId === targetPropId || interest.unitId === targetPropId
+            ? { ...interest, status: newStage }
+            : interest)
+          : baseInterests;
 
         return {
           ...l,
@@ -420,10 +428,10 @@ export default function AdvisorCockpit() {
   }
 
   // Confirmación de nueva etapa post-seguimiento
-  async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">) {
+  async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">, lostReason?: DiscardReason) {
     if (!stageUpdateLead) return;
-    const activePropId = stageUpdateLead.propertyIds?.[0] || stageUpdateLead.interests?.[0]?.propertyId;
-    await handleStageChange(stageUpdateLead.id, newStage, activePropId);
+    // EVP-257: la etapa cambia en el inmueble elegido en la card, no siempre en el primero.
+    await handleStageChange(stageUpdateLead.id, newStage, contactFor(stageUpdateLead).propertyId, lostReason);
     setStageUpdateLead(null);
   }
 
@@ -450,10 +458,12 @@ export default function AdvisorCockpit() {
     const project = projects.find(entry => entry.id === (property?.projectId || interest?.projectId || lead.projectId));
     const propertyLabel = interestLabel(property, interest, project);
     const message = leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propertyLabel });
-    return { propertyIds, propertyId, interest, property, project, propertyLabel, message, phone: lead.phone?.replace(/[^+0-9]/g, "") };
+    // Para los modales: solo un inmueble real, nunca "Sin inmueble vinculado".
+    const workedPropertyLabel = propertyId && interestParts(property, interest, project).length ? propertyLabel : undefined;
+    return { propertyIds, propertyId, interest, property, project, propertyLabel, workedPropertyLabel, message, phone: lead.phone?.replace(/[^+0-9]/g, "") };
   }
   function contactActions(lead: Lead, phone: string | undefined, message: string) {
-    return phone ? <><a className="mi-day-secondary" href={`https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden />WhatsApp</a><a className="mi-day-primary" href={`tel:${phone}`} onClick={() => setFollowUpLead(lead)}><Phone aria-hidden />Llamar</a></> : <Link className="mi-day-primary" href={`/admin/leads/${lead.id}`}>Ver cliente</Link>;
+    return phone ? <><a className="mi-day-secondary" href={`https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" title="WhatsApp"><MessageCircle aria-hidden /><span className="day-action-label">WhatsApp</span></a><a className="mi-day-primary" href={`tel:${phone}`} onClick={() => setFollowUpLead(lead)}><Phone aria-hidden />Llamar</a></> : <Link className="mi-day-primary" href={`/admin/leads/${lead.id}`}>Ver cliente</Link>;
   }
   const timeLabel = (value: string) => new Date(value).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" });
   const focusCards = ([
@@ -483,6 +493,7 @@ export default function AdvisorCockpit() {
 
   return (
     <div className="advisor-workspace mi-day day-board">
+      {discardReasonDialog}
       <header className="day-heading">
         {/* EVP-220: one row on desktop — greeting left, advisor filter and a single "+ Crear" right. */}
         <div className="day-heading-title"><p className="day-muted">{todayFormatted}</p><h1>Hola, {user?.name?.split(" ")[0] || "de nuevo"}</h1></div>
@@ -553,16 +564,16 @@ export default function AdvisorCockpit() {
               ].find(value => value && !Number.isNaN(parseArgentinaDate(value).getTime()));
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
-                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><DropdownMenu><DropdownMenuTrigger type="button" className="day-mobile-more lead-more-trigger" aria-label={`Más acciones para ${lead.name}`}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={6} className="lead-more-menu"><DropdownMenuItem onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden="true" />Registrar resultado</DropdownMenuItem><DropdownMenuItem render={<Link href={`/admin/leads/${lead.id}`} />}><Eye aria-hidden="true" />Ver ficha</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div><div className="day-person-badges"><span className={cn("day-chip", color)}>{status}</span><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} /></div><div className="day-property-box"><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={interestParts(property, interest, project)} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{propertyIds.length > 1 && <label className="day-property-select"><span>Inmueble ({propertyIds.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={propertyId} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{propertyIds.map(id => {
+                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><DropdownMenu><DropdownMenuTrigger type="button" className="day-mobile-more lead-more-trigger" aria-label={`Más acciones para ${lead.name}`}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={6} className="lead-more-menu"><DropdownMenuItem onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden="true" />Registrar resultado</DropdownMenuItem><DropdownMenuItem render={<Link href={`/admin/leads/${lead.id}`} />}><Eye aria-hidden="true" />Ver ficha</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div><div className="day-person-badges"><span className={cn("day-chip", color)}>{status}</span><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} /></div><div className="day-property-box">{propertyIds.length <= 1 && <p className="day-property"><InterestText parts={interestParts(property, interest, project)} /></p>}{propertyIds.length > 1 && <label className="day-property-select"><span>Inmueble ({propertyIds.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={propertyId} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{propertyIds.map(id => {
                     const optionProperty = properties.find(entry => entry.id === id);
                     const optionInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
                     const optionProject = projects.find(entry => entry.id === (optionProperty?.projectId || optionInterest?.projectId || lead.projectId));
                     return <option key={id} value={id}>{interestLabel(optionProperty, optionInterest, optionProject)}</option>;
-                  })}</select></label>}</div>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
-                  <label className="day-stage">Etapa<select value={interest?.status || lead.stage} onChange={event => void handleStageChange(lead.id, event.target.value as Lead["stage"], propertyId)}>{STAGE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label></div>
+                  })}</select></label>}</div>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : null}
+                  <p className="day-stage">Etapa: <strong>{STAGE_OPTIONS.find(option => option.id === (interest?.status || lead.stage))?.label ?? "Nuevo"}</strong></p></div>
                 <div className="day-row-actions">
                   {contactActions(lead, phone, message)}
-                  <Button variant="ghost" className="day-record" onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden />Registrar resultado</Button>
+                  <Button variant="ghost" className="day-record" title="Registrar resultado" onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden /><span className="day-action-label">Registrar resultado</span></Button>
                 </div>
               </article>;
             })}
@@ -597,6 +608,7 @@ export default function AdvisorCockpit() {
         <LeadFollowUpEditor
           className="mi-day"
           lead={followUpLead}
+          propertyLabel={contactFor(followUpLead).workedPropertyLabel}
           onClose={() => setFollowUpLead(null)}
           onConfirm={handleConfirmFollowUp}
         />
@@ -608,11 +620,8 @@ export default function AdvisorCockpit() {
           className="admin-workspace mi-day"
           open={Boolean(stageUpdateLead)}
           leadName={stageUpdateLead.name}
-          currentStage={(() => {
-            const activePropId = stageUpdateLead.propertyIds?.[0] || stageUpdateLead.interests?.[0]?.propertyId;
-            const interest = stageUpdateLead.interests?.find((i) => i.propertyId === activePropId || i.unitId === activePropId);
-            return interest?.status || stageUpdateLead.stage;
-          })()}
+          currentStage={contactFor(stageUpdateLead).interest?.status || stageUpdateLead.stage}
+          propertyLabel={contactFor(stageUpdateLead).workedPropertyLabel}
           onClose={() => setStageUpdateLead(null)}
           onConfirm={handleConfirmStageUpdate}
         />

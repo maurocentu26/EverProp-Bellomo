@@ -10,6 +10,7 @@ use App\Domain\CRM\Services\LeadAssignments;
 use App\Domain\CRM\Services\LeadInterests;
 use App\Domain\CRM\Services\LeadPortfolio;
 use App\Domain\CRM\Support\ContactExtendedProfile;
+use App\Domain\CRM\Support\LeadDiscardReason;
 use App\Domain\CRM\Support\PhoneNumber;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Inventory\Models\Property;
@@ -87,6 +88,7 @@ final class AdminLeadController extends Controller
                     'leads.first_touch_at',
                     'leads.last_touch_at',
                     'leads.notes',
+                    'leads.lost_reason',
                     'leads.version',
                     'leads.created_at',
                     'leads.updated_at',
@@ -207,6 +209,7 @@ final class AdminLeadController extends Controller
                         'budget' => $lead->budget_max ? (float) $lead->budget_max : null,
                         'currency' => $lead->currency_code ?: 'USD',
                         'notes' => $lead->notes,
+                        'lost_reason' => $lead->lost_reason,
                         'version' => (int) $lead->version,
                         'agent_id' => $lead->assigned_user_id,
                         'agent_name' => $lead->assigned_user_name,
@@ -249,7 +252,7 @@ final class AdminLeadController extends Controller
                 'notes' => 'nullable|string|max:10000',
                 'agent_id' => 'nullable',
                 'property_id' => 'nullable|string',
-            ] + ContactExtendedProfile::rules());
+            ] + ContactExtendedProfile::rules() + LeadDiscardReason::rules());
 
             // ponytail: se eliminó restricción de etapa y property_id para ROTATOR por decisión comercial provisoria (EVP-21)
 
@@ -259,6 +262,9 @@ final class AdminLeadController extends Controller
             if (in_array(strtoupper($validated['stage'] ?? 'NEW'), ['CONTACTED', 'QUALIFIED', 'VISIT_SCHEDULED', 'NEGOTIATION'], true)) {
                 throw ValidationException::withMessages(['stage' => 'Creá el lead como Nuevo y registrá un contacto antes de avanzar su etapa.']);
             }
+            // EVP-235: checked before the contact is resolved, so a rejected discard leaves nothing behind.
+            $lostReason = DB::table('pipeline_stages')->where('tenant_id', $tenantId)->where('code', strtoupper($validated['stage'] ?? 'NEW'))
+                ->value('category') === 'LOST' ? LeadDiscardReason::resolve($validated) : null;
 
             // EVP-135: same phone or email → same contact (PHONE/EMAIL identity, like the web form) and, while it has an
             // open lead, that lead instead of a second one. A retried submit (Idempotency-Key) returns its first result.
@@ -285,11 +291,16 @@ final class AdminLeadController extends Controller
                 ->where('is_open', 1)->whereNull('deleted_at')->value('id') ?: null;
 
             try {
-                return DB::transaction(function () use ($tenantId, $validated, $title, $user, $contact, $stageCode, $openLead, $replayKey) {
+                return DB::transaction(function () use ($tenantId, $validated, $title, $user, $contact, $stageCode, $openLead, $replayKey, $lostReason) {
                     $now = Carbon::now('UTC');
 
-                    // 1. Contact: the one resolved by its PHONE identity; its open lead is reused
-                    if (! in_array($stageCode, ['WON', 'LOST'], true) && ($existing = $openLead()) !== null) {
+                    // 1. Contact: the one resolved by its PHONE identity; its open lead is reused. A closed (WON/LOST) lead is
+                    // registered apart, except by an advisor when another advisor follows the contact: it would read and write
+                    // that contact's sensitive profile (EVP-262 review), so existingLead() answers LEAD_OF_ANOTHER_ADVISOR.
+                    $existing = $openLead();
+                    $closed = in_array($stageCode, ['WON', 'LOST'], true);
+                    if ($existing !== null && (! $closed || ($user->role() === RoleCode::SALES_ADVISOR
+                        && (int) DB::table('leads')->where('tenant_id', $tenantId)->where('id', $existing)->value('assigned_user_id') !== (int) $user->id))) {
                         $this->rememberReplay($replayKey, $existing);
 
                         return $this->existingLead($user, $tenantId, $existing);
@@ -308,6 +319,8 @@ final class AdminLeadController extends Controller
                     if (! $stage) {
                         throw ValidationException::withMessages(['stage' => 'La etapa seleccionada no está disponible.']);
                     }
+                    // EVP-235: the stage row is read again here; if it turned LOST since the early check, the reason is still required.
+                    $lostReason = $stage->category === 'LOST' ? ($lostReason ?? LeadDiscardReason::resolve($validated)) : null;
 
                     // 3. Resolve assigned agent
                     $assignedId = $this->resolveUserId($validated['agent_id'] ?? null, $tenantId);
@@ -325,6 +338,7 @@ final class AdminLeadController extends Controller
                         'is_open' => ! in_array($stageCode, ['WON', 'LOST'], true),
                         'won_at' => $stageCode === 'WON' ? $now : null,
                         'lost_at' => $stageCode === 'LOST' ? $now : null,
+                        'lost_reason' => $lostReason,
                         'assigned_user_id' => $assignedId,
                         'assignment_method' => $assignedId ? 'MANUAL' : 'UNASSIGNED',
                         'source_channel' => $validated['source_channel'] ?? 'MANUAL',
@@ -341,6 +355,9 @@ final class AdminLeadController extends Controller
                     ]);
                     if ($assignedId) {
                         $this->assignments->change($tenantId, $leadId, null, $assignedId, $user->id);
+                    }
+                    if ($lostReason !== null) {
+                        LeadDiscardReason::record($tenantId, $leadId, (int) $user->id, $lostReason, $now);
                     }
 
                     // 4.1 Attach initial property if provided
@@ -458,6 +475,7 @@ final class AdminLeadController extends Controller
                     'leads.first_touch_at',
                     'leads.last_touch_at',
                     'leads.notes',
+                    'leads.lost_reason',
                     'leads.version',
                     'leads.created_at',
                     'leads.updated_at',
@@ -545,6 +563,7 @@ final class AdminLeadController extends Controller
                     'budget' => $lead->budget_max ? (float) $lead->budget_max : null,
                     'currency' => $lead->currency_code ?: 'USD',
                     'notes' => $lead->notes,
+                    'lost_reason' => $lead->lost_reason,
                     'version' => (int) $lead->version,
                     'profile' => ContactExtendedProfile::read($lead->contact_profile_json, (new LeadAccessPolicy)->viewSensitiveProfile($user, $tenantId)),
                     'agent_id' => $lead->assigned_user_id,
@@ -576,7 +595,7 @@ final class AdminLeadController extends Controller
                 $tenantId = $this->tenantContext->id();
 
                 $validated = $request->validate([
-                    'name' => 'nullable|string|max:160',
+                    'name' => 'sometimes|required|string|max:200', // EVP-262: editable, never blank once sent; same max as create
                     'email' => 'nullable|email|max:320',
                     'phone' => 'nullable|string|max:40',
                     'source_channel' => 'nullable|string|in:WHATSAPP,WEB_FORM,PORTAL,REFERRAL,INSTAGRAM,MANUAL',
@@ -585,7 +604,7 @@ final class AdminLeadController extends Controller
                     'priority' => 'nullable|string|in:LOW,NORMAL,HIGH,URGENT',
                     'agent_id' => 'nullable',
                     'version' => 'nullable|integer|min:1',
-                ] + ContactExtendedProfile::rules());
+                ] + ContactExtendedProfile::rules() + LeadDiscardReason::rules());
 
                 $lead = DB::table('leads')
                     ->where('tenant_id', $tenantId)
@@ -627,6 +646,10 @@ final class AdminLeadController extends Controller
                         throw ValidationException::withMessages(['stage' => 'Etapa inválida.']);
                     }
                 }
+                // EVP-235: entering the LOST category needs a reason; moving between LOST stages is the same discard.
+                $discarding = $stage && $stage->category === 'LOST'
+                    && DB::table('pipeline_stages')->where('tenant_id', $tenantId)->where('id', $lead->stage_id)->value('category') !== 'LOST';
+                $lostReason = $discarding ? LeadDiscardReason::resolve($validated) : null;
                 $contactUpdates = [];
                 $updates = [
                     'updated_at' => Carbon::now('UTC'),
@@ -636,8 +659,8 @@ final class AdminLeadController extends Controller
                     $updates['source_channel'] = $validated['source_channel'];
                 }
 
-                if (array_key_exists('name', $validated) && ! empty($validated['name'])) {
-                    $contactUpdates['first_name'] = $validated['name'];
+                if (isset($validated['name'])) {
+                    $contactUpdates['first_name'] = mb_substr($validated['name'], 0, 120); // ponytail: keeps the full name as before, cut to the column
                     $contactUpdates['display_name'] = $validated['name'];
                     $updates['title'] = 'Interés: '.$validated['name'];
                 }
@@ -659,6 +682,9 @@ final class AdminLeadController extends Controller
                 if ($stage) {
                     $updates['stage_id'] = $stage->id;
                     $updates['is_open'] = ! in_array($stageCode, ['WON', 'LOST'], true);
+                    if ($discarding || $stage->category !== 'LOST') {
+                        $updates['lost_reason'] = $lostReason; // reopening clears it; the history note stays
+                    }
                     if ((int) $lead->stage_id !== (int) $stage->id) {
                         $updates['won_at'] = $stageCode === 'WON' ? Carbon::now('UTC') : null;
                         $updates['lost_at'] = $stageCode === 'LOST' ? Carbon::now('UTC') : null;
@@ -717,6 +743,9 @@ final class AdminLeadController extends Controller
                     ->where('tenant_id', $tenantId)
                     ->where('id', $lead->id)
                     ->update($updates);
+                if ($discarding && $lostReason !== null) {
+                    LeadDiscardReason::record($tenantId, (int) $lead->id, (int) $actor->id, $lostReason, Carbon::now('UTC'));
+                }
                 if (isset($stage) && (int) $lead->stage_id !== (int) $stage->id) {
                     if ($stage->category === 'LOST') {
                         app(LeadPortfolio::class)->remove($tenantId, (int) $lead->id, (int) $actor->id, 'LEAD_DISCARDED');
@@ -1061,6 +1090,10 @@ final class AdminLeadController extends Controller
     {
         $contacts = DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $contactId);
         $current = (clone $contacts)->lockForUpdate()->value('profile_json');
+        // EVP-262: every writer of the profile (lead create and update) goes through here, so the DNI lock lives here once.
+        $patch = ContactExtendedProfile::keepDocument($current, $patch) ?? throw ValidationException::withMessages([
+            'profile.personal.documentNumber' => 'El DNI del contacto no se puede modificar una vez cargado.',
+        ]);
         $contacts->update(['profile_json' => ContactExtendedProfile::apply($current, $patch), 'updated_at' => Carbon::now('UTC')]);
     }
 

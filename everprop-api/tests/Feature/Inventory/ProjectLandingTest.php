@@ -45,11 +45,11 @@ final class ProjectLandingTest extends TestCase
         return $tenant;
     }
 
-    private function project(Tenant $tenant): object
+    private function project(Tenant $tenant, string $type = 'BUILDING'): object
     {
         $id = DB::table('projects')->insertGetId([
             'tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'name' => 'Inventory name',
-            'project_type' => 'BUILDING', 'status' => 'PRE_SALE', 'total_units' => 0, 'city' => 'Jujuy', 'province' => 'Jujuy',
+            'project_type' => $type, 'status' => 'PRE_SALE', 'total_units' => 0, 'city' => 'Jujuy', 'province' => 'Jujuy',
         ]);
 
         return DB::table('projects')->find($id);
@@ -426,12 +426,27 @@ final class ProjectLandingTest extends TestCase
         ])->assertCreated();
         $this->assertStringEndsWith('.pdf', $pdfRes->json('data.key'));
 
-        // Reject invalid mime type (e.g. video or unapproved media)
-        $this->postJson($this->endpoint($project).'/media/upload-url', [
-            'filename' => 'video.mp4',
+        // Success for video/mp4 up to 100 MB
+        $videoRes = $this->postJson($this->endpoint($project).'/media/upload-url', [
+            'filename' => 'recorrido.mp4',
             'mime_type' => 'video/mp4',
+            'file_size' => 50 * 1024 * 1024,
+        ])->assertCreated();
+        $this->assertStringEndsWith('.mp4', $videoRes->json('data.key'));
+
+        // Reject invalid mime type (e.g. svg or unapproved media)
+        $this->postJson($this->endpoint($project).'/media/upload-url', [
+            'filename' => 'vector.svg',
+            'mime_type' => 'image/svg+xml',
             'file_size' => 1024,
         ])->assertUnprocessable()->assertJsonValidationErrors('mime_type');
+
+        // Reject video size over limit (101 MB)
+        $this->postJson($this->endpoint($project).'/media/upload-url', [
+            'filename' => 'heavy.mp4',
+            'mime_type' => 'video/mp4',
+            'file_size' => 101 * 1024 * 1024,
+        ])->assertUnprocessable()->assertJsonValidationErrors('file_size');
 
         // Reject file size over limit (16 MB)
         $this->postJson($this->endpoint($project).'/media/upload-url', [
@@ -613,5 +628,140 @@ final class ProjectLandingTest extends TestCase
         $this->deleteJson($this->endpoint($project).'/media', ['url' => $url])
             ->assertOk()->assertJsonPath('deleted', true);
         $this->assertDatabaseMissing('project_landing_assets', ['url' => $url]);
+    }
+
+    public function test_videos_are_validated_published_in_snapshot_and_synced_via_command(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $posterUrl = ProjectLanding::ASSET_PREFIX.'proyectos/demo/videos/demo-poster.webp';
+        $videoUrl = ProjectLanding::ASSET_PREFIX.'proyectos/demo/videos/demo.mp4';
+
+        // Reject unregistered video or poster
+        $this->putJson($this->endpoint($project), array_replace($this->payload(), [
+            'videos' => [[
+                'title' => 'Recorrido aéreo',
+                'url' => $videoUrl,
+                'poster' => $posterUrl,
+                'duration_seconds' => 42,
+            ]],
+        ]))->assertUnprocessable()->assertJsonValidationErrors(['videos.0.url', 'videos.0.poster']);
+
+        // Register via ImportLandingAssets (including video/mp4)
+        $manifestPath = tempnam(sys_get_temp_dir(), 'sync-media-');
+        try {
+            $manifest = [
+                'tenant_public_id' => $tenant->public_id,
+                'assets' => [
+                    ['project_public_id' => $project->public_id, 'url' => $posterUrl, 'mime_type' => 'image/webp', 'title' => 'Póster'],
+                    ['project_public_id' => $project->public_id, 'url' => $videoUrl, 'mime_type' => 'video/mp4', 'title' => 'Recorrido aéreo'],
+                ],
+                'projects' => [[
+                    'public_id' => $project->public_id,
+                    'cover' => ['url' => $posterUrl, 'alt' => 'Portada', 'kind' => 'PHOTO'],
+                    'gallery' => [['url' => $posterUrl, 'alt' => 'Portada', 'kind' => 'PHOTO']],
+                    'documents' => [],
+                    'videos' => [[
+                        'title' => 'Recorrido aéreo',
+                        'url' => $videoUrl,
+                        'poster' => $posterUrl,
+                        'duration_seconds' => 42,
+                    ]],
+                ]],
+            ];
+            $this->putJson($this->endpoint($project), array_replace($this->payload(), ['name' => 'Nombre editorial preservado']))->assertOk();
+            file_put_contents($manifestPath, json_encode($manifest, JSON_THROW_ON_ERROR));
+
+            // Dry-run does not modify videos
+            $this->artisan('everprop:landing-sync-media', ['manifest' => $manifestPath])->assertSuccessful();
+            $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.videos', []);
+
+            // --apply updates media while preserving editorial name and visibility
+            $this->artisan('everprop:landing-sync-media', ['manifest' => $manifestPath, '--apply' => true])->assertSuccessful();
+            $this->getJson('/api/v1/public/landing/projects')
+                ->assertJsonPath('data.0.name', 'Nombre editorial preservado')
+                ->assertJsonPath('data.0.cover.url', $posterUrl)
+                ->assertJsonPath('data.0.videos.0.url', $videoUrl)
+                ->assertJsonPath('data.0.videos.0.duration_seconds', 42);
+        } finally {
+            unlink($manifestPath);
+        }
+    }
+
+    public function test_sync_media_preserves_legacy_v10_published_rows_without_v11_editorial_fields(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant, 'LAND_DEVELOPMENT');
+        $coverUrl = ProjectLanding::ASSET_PREFIX.'proyectos/legacy/foto-aerea/portada.webp';
+        $videoUrl = ProjectLanding::ASSET_PREFIX.'proyectos/legacy/videos/recorrido.mp4';
+
+        DB::table('project_landing')->insert([
+            'tenant_id' => $tenant->id,
+            'project_id' => $project->id,
+            'slug' => 'loteo-legacy-v10',
+            'is_visible' => true,
+            'sort_order' => 1,
+            'first_published_at' => now(),
+            'content' => json_encode([
+                'name' => 'Loteo Legacy',
+                'summary' => 'Resumen editorial intacto',
+                'description' => 'Descripción v1.0',
+                'category' => 'LAND_DEVELOPMENT',
+                'location' => ['city' => 'San Salvador de Jujuy', 'province' => 'Jujuy', 'address' => 'RN 9'],
+                'status_label' => 'En obra',
+                'is_featured' => true,
+                'featured_order' => 1,
+                'cover' => null,
+                'logo' => null,
+                'gallery' => [],
+                'features' => ['Agua potable'],
+                'documents' => [],
+            ], JSON_THROW_ON_ERROR),
+            'updated_at' => now(),
+        ]);
+
+        $manifestPath = tempnam(sys_get_temp_dir(), 'sync-legacy-');
+        try {
+            $baseManifest = [
+                'tenant_public_id' => $tenant->public_id,
+                'assets' => [
+                    ['project_public_id' => $project->public_id, 'url' => $coverUrl, 'mime_type' => 'image/webp', 'title' => 'Portada'],
+                    ['project_public_id' => $project->public_id, 'url' => $videoUrl, 'mime_type' => 'video/mp4', 'title' => 'Recorrido'],
+                ],
+                'projects' => [[
+                    'public_id' => $project->public_id,
+                    'cover' => ['url' => $coverUrl, 'alt' => 'Portada legacy', 'kind' => 'PHOTO'],
+                    'gallery' => [['url' => $coverUrl, 'alt' => 'Portada legacy', 'kind' => 'PHOTO']],
+                    'documents' => [],
+                    'videos' => [[
+                        'title' => 'Recorrido',
+                        'url' => $videoUrl,
+                        'poster' => $coverUrl,
+                        'duration_seconds' => 30,
+                    ]],
+                ]],
+            ];
+            file_put_contents($manifestPath, json_encode($baseManifest, JSON_THROW_ON_ERROR));
+
+            $this->artisan('everprop:landing-sync-media', ['manifest' => $manifestPath, '--apply' => true])->assertSuccessful();
+            $this->getJson('/api/v1/public/landing/projects')
+                ->assertJsonPath('data.0.name', 'Loteo Legacy')
+                ->assertJsonPath('data.0.cover.url', $coverUrl)
+                ->assertJsonPath('data.0.videos.0.url', $videoUrl);
+
+            // Clearing cover on a visible featured row is rejected
+            $invalidManifest = $baseManifest;
+            $invalidManifest['projects'][0]['cover'] = null;
+            file_put_contents($manifestPath, json_encode($invalidManifest, JSON_THROW_ON_ERROR));
+
+            try {
+                $this->artisan('everprop:landing-sync-media', ['manifest' => $manifestPath, '--apply' => true])->run();
+                $this->fail('Se esperaba ValidationException al quitar portada de un destacado.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('cover', $exception->errors());
+            }
+        } finally {
+            unlink($manifestPath);
+        }
     }
 }

@@ -44,4 +44,5 @@ Entorno: worktree limpio `hotfix/evp-248-laravel-pint-cve`, imagen `everprop-api
 ## 5. Pendientes y riesgos
 
 - Una vez mergeado a `develop`, actualizar las ramas de `EVP-242` (#218), `EVP-243` (#219) y `EVP-247` (#220) para que vuelvan a correr su CI en verde.
+- Una vez mergeado a `main`, sincronizar `main → develop` (que también tiene `laravel/pint` en `v1.30.4`) y actualizar la rama de `EVP-241` (#214). Lo hace EVP-272.
 - No requiere forwards SQL ni cambios de variables de entorno.

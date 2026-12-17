@@ -148,11 +148,9 @@ html[data-panel-text-size="grande"] .collections-summary article strong { font-s
 @media (max-width: 767px) {
   .collections-view .collections-status-filters > button:nth-child(4), .collections-view .collections-status-filters > button:last-child { grid-column: 1 / -1; }
   html[data-panel-text-size="grande"] .collections-view .collections-status-filters > button { padding-inline: 8px; }
-  html[data-panel-text-size="grande"] .leads-workspace .lead-actions-expanded :is(button, a) { padding-inline: 10px; gap: 6px; }
 }
 .leads-workspace a[href="/admin/leads/new"] { flex-shrink: 0; white-space: nowrap; }
 @media (max-width: 359px) {
-  html .leads-workspace .lead-actions-expanded { display: grid; grid-template-columns: minmax(0, 1fr); }
   .wa-inbox .conversation-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 html[data-panel-text-size="grande"] .admin-workspace .stats-table table { min-width: 0; }
