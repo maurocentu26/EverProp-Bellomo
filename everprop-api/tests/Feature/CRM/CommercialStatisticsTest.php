@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\CRM;
 
+use App\Domain\CRM\Services\LeadInterests;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
@@ -221,15 +222,22 @@ final class CommercialStatisticsTest extends TestCase
             'public_id' => (string) Str::uuid(), 'title' => 'Synthetic unit', 'operation' => 'SALE', 'category' => 'HOUSE',
             'status' => 'AVAILABLE', 'city' => 'Salta', 'province' => 'Salta']);
         $bothId = DB::table('leads')->where('tenant_id', $tenant->id)->where('public_id', $both)->value('id');
-        DB::table('lead_properties')->insert(['tenant_id' => $tenant->id, 'lead_id' => $bothId, 'property_id' => $propertyId]);
+        DB::table('lead_properties')->insert(['tenant_id' => $tenant->id, 'lead_id' => $bothId, 'property_id' => $propertyId, 'status' => 'CONVERTED']);
+        $neitherId = DB::table('leads')->where('tenant_id', $tenant->id)->where('public_id', $neither)->value('id');
+        DB::table('lead_properties')->insert(['tenant_id' => $tenant->id, 'lead_id' => $neitherId, 'property_id' => $propertyId,
+            'metadata_json' => json_encode(['source' => 'lead_interest'], JSON_THROW_ON_ERROR)]);
         foreach ([
             [$tenant, $both, 1, null], [$tenant, $onlySecond, 1, null], [$tenant, $onlySecondOld, 1, null],
-            [$tenant, $neither, 0, now()], [$tenant, $onlyThird, 2, null], [$otherTenant, $foreign, 3, null],
+            [$tenant, $neither, 0, now()], [$tenant, $neither, 2, null], [$tenant, $onlyThird, 2, null], [$otherTenant, $foreign, 3, null],
         ] as [$owner, $lead, $project, $deletedAt]) {
             DB::table('lead_interests')->insert(['public_id' => (string) Str::uuid(), 'tenant_id' => $owner->id, 'operation' => 'SALE',
                 'project_id' => $projects[$project]['id'], 'lead_id' => DB::table('leads')->where('tenant_id', $owner->id)->where('public_id', $lead)->value('id'),
+                'property_id' => $lead === $neither && $project === 0 ? $propertyId : null,
+                'status' => $lead === $neither && $project === 2 ? 'DISCARDED' : 'ACTIVE',
                 'deleted_at' => $deletedAt]);
         }
+        (new LeadInterests)->syncUnitLink($tenant->id, (int) $neitherId, (int) $propertyId, $admin->id);
+        $this->assertDatabaseHas('lead_properties', ['tenant_id' => $tenant->id, 'lead_id' => $neitherId, 'property_id' => $propertyId, 'status' => 'DISCARDED']);
         $this->conversation($tenant, $both, $advisor, $date);
         $this->conversation($tenant, $onlySecond, $admin, $date);
         $this->conversation($tenant, $neither, $advisor, $date);
@@ -241,6 +249,7 @@ final class CommercialStatisticsTest extends TestCase
         $single = '&project_ids[]='.$projects[0]['uuid'];
         $multiple = $single.'&project_ids[]='.$projects[1]['uuid'];
         $this->getJson($path.$single)->assertOk()->assertJsonPath('data.total.leads', 1)->assertJsonPath('data.total.conversations', 1);
+        $this->getJson($path.'&project_id='.$projects[2]['uuid'])->assertOk()->assertJsonPath('data.total.leads', 1)->assertJsonPath('data.total.conversations', 1);
         $this->getJson($path.$multiple)->assertOk()
             ->assertJsonPath('data.total.leads', 2)->assertJsonPath('data.series.0.leads', 2)
             ->assertJsonPath('data.current.total_leads', 3)->assertJsonPath('data.total.conversations', 2);

@@ -63,11 +63,12 @@ final class CommercialStatisticsController
         $projectProperties = DB::table('lead_properties as lp')
             ->join('properties as p', fn ($j) => $j->on('p.id', '=', 'lp.property_id')->on('p.tenant_id', '=', 'lp.tenant_id'))
             ->join('projects as pp', fn ($j) => $j->on('pp.id', '=', 'p.project_id')->on('pp.tenant_id', '=', 'p.tenant_id'))
-            ->where('lp.tenant_id', $tenantId)->whereNull('pp.deleted_at')->selectRaw('1');
+            ->where('lp.tenant_id', $tenantId)->where('lp.status', '<>', 'DISCARDED')->whereNull('pp.deleted_at')->selectRaw('1');
         $projectInterests = $projectFilter && Schema::hasTable('lead_interests')
             ? DB::table('lead_interests as li')
                 ->join('projects as ip', fn ($j) => $j->on('ip.id', '=', 'li.project_id')->on('ip.tenant_id', '=', 'li.tenant_id'))
-                ->where('li.tenant_id', $tenantId)->whereNull('li.deleted_at')->whereNull('ip.deleted_at')->selectRaw('1')
+                ->where('li.tenant_id', $tenantId)->where('li.status', '<>', 'DISCARDED')
+                ->whereNull('li.deleted_at')->whereNull('ip.deleted_at')->selectRaw('1')
             : null;
         $filterProjects = function (Builder $query, string $alias) use ($projectIds, $withoutProject, $projectProperties, $projectInterests): Builder {
             $properties = (clone $projectProperties)->whereColumn('lp.lead_id', $alias.'.id');
