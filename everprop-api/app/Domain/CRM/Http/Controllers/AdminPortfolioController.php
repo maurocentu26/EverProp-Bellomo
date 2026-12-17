@@ -107,7 +107,8 @@ final class AdminPortfolioController extends Controller
     public function index(Request $request): JsonResponse
     {
         $actor = $this->actor($request);
-        $data = $request->validate(['status' => 'nullable|string', 'page' => 'nullable|integer|min:1']);
+        $data = $request->validate(['tenant_id' => 'prohibited', 'status' => 'nullable|string', 'page' => 'nullable|integer|min:1',
+            'project_id' => 'sometimes|array|max:50', 'project_id.*' => 'required|uuid', 'without_project' => 'nullable|boolean']);
         $statuses = isset($data['status']) ? explode(',', $data['status']) : ['ACTIVE', 'EXPIRING'];
         if (array_diff($statuses, ['ACTIVE', 'EXPIRING', 'EXPIRED'])) {
             throw ValidationException::withMessages(['status' => 'Usá ACTIVE, EXPIRING o EXPIRED.']);
@@ -117,9 +118,24 @@ final class AdminPortfolioController extends Controller
         $role = $actor->role()->value;
         if ($role === 'SALES_ADVISOR') {
             $query->where('p.owner_user_id', $actor->id);
-        } elseif (in_array($role, ['TENANT_ADMIN', 'SALES_MANAGER'], true) && $request->filled('advisor')) {
+        }
+        // Options cover the whole portfolio this user may see, so choosing a filter never hides the others.
+        $projects = $this->portfolio->leadProjects($tenant)->whereIn('x.lead_id', (clone $query)->select('p.lead_id'))
+            ->distinct()->orderBy('j.name')->get(['j.public_id as id', 'j.name']);
+        if (in_array($role, ['TENANT_ADMIN', 'SALES_MANAGER'], true) && $request->filled('advisor')) {
             $request->validate(['advisor' => 'uuid']);
             $query->where('u.public_id', $request->query('advisor'));
+        }
+        // OR between projects, AND with the advisor. An unknown or foreign project matches nothing.
+        $projectIds = $data['project_id'] ?? [];
+        $withoutProject = $request->boolean('without_project');
+        if ($projectIds !== [] || $withoutProject) {
+            $query->where(function ($q) use ($tenant, $projectIds, $withoutProject) {
+                $q->whereIn('p.lead_id', $this->portfolio->leadProjects($tenant)->whereIn('j.public_id', $projectIds)->select('x.lead_id'));
+                if ($withoutProject) {
+                    $q->orWhereNotIn('p.lead_id', $this->portfolio->leadProjects($tenant)->select('x.lead_id'));
+                }
+            });
         }
         $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v');
         $timezone = $this->portfolio->timezone($tenant);
@@ -152,7 +168,7 @@ final class AdminPortfolioController extends Controller
             $entries[] = $this->portfolio->entry($tenant, (int) $row->lead_id);
         }
 
-        return response()->json(['data' => $entries, 'meta' => ['next_page' => $page->hasMorePages() ? $page->currentPage() + 1 : null, 'totals' => $totals, 'by_advisor' => $byAdvisor]]);
+        return response()->json(['data' => $entries, 'meta' => ['next_page' => $page->hasMorePages() ? $page->currentPage() + 1 : null, 'totals' => $totals, 'by_advisor' => $byAdvisor, 'projects' => $projects]]);
     }
 
     public function settings(Request $request): JsonResponse

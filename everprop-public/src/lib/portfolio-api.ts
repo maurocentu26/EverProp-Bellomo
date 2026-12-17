@@ -22,9 +22,11 @@ export type PortfolioEntry = {
 export type PortfolioCounts = { active: number; expiring: number; expired: number };
 export type PortfolioList = {
   data: PortfolioEntry[];
-  meta: { next_page: number | null; totals: PortfolioCounts; by_advisor: ({ id: string; name: string } & PortfolioCounts)[] | null };
+  meta: { next_page: number | null; totals: PortfolioCounts; by_advisor: ({ id: string; name: string } & PortfolioCounts)[] | null; projects: { id: string; name: string }[] };
 };
-export type PortfolioFilters = { advisor: string; status: PortfolioStatus[]; page: number };
+/** EVP-302: option for leads without any project of interest, next to the project ids in `projects`. */
+export const WITHOUT_PROJECT = "none";
+export type PortfolioFilters = { advisor: string; status: PortfolioStatus[]; page: number; projects?: string[] };
 
 export const PORTFOLIO_STATUS: Record<PortfolioStatus, { label: string; tone: string }> = {
   ACTIVE: { label: "Vigente", tone: "stats-tone-mint" },
@@ -36,6 +38,10 @@ export function loadPortfolio(filters: PortfolioFilters, signal?: AbortSignal): 
   if (isMockDataMode) return Promise.resolve(sample.loadSamplePortfolio(filters));
   const params = new URLSearchParams({ status: filters.status.join(","), page: String(filters.page) });
   if (filters.advisor) params.set("advisor", filters.advisor);
+  for (const id of filters.projects ?? []) {
+    if (id === WITHOUT_PROJECT) params.set("without_project", "1");
+    else params.append("project_id[]", id);
+  }
   return apiFetch<PortfolioList>(`/api/v1/admin/portfolio?${params}`, { signal });
 }
 
