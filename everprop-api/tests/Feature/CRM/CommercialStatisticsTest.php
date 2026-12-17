@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 final class CommercialStatisticsTest extends TestCase
@@ -139,6 +140,68 @@ final class CommercialStatisticsTest extends TestCase
         $path = '/api/v1/admin/commercial-statistics?from=2026-10-01&to=2026-10-01';
         $this->getJson($path)->assertOk()->assertJsonPath('data.total.conversations', 4)->assertJsonPath('data.total.answered', 3)->assertJsonPath('data.total.response_minutes', 33.33)->assertJsonPath('data.total.resolved', 2)->assertJsonPath('data.total.resolution_minutes', 120);
         $this->getJson($path.'&advisor='.$advisor->public_id)->assertOk()->assertJsonPath('data.total.conversations', 3)->assertJsonPath('data.total.response_minutes', 40);
+    }
+
+    public function test_source_filter_groups_channels_combines_with_the_rest_and_never_crosses_tenants(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $admin = User::factory()->for($tenant)->create(['role_code' => RoleCode::TENANT_ADMIN->value]);
+        $ana = User::factory()->for($tenant)->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $bruno = User::factory()->for($tenant)->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $other = User::factory()->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $project = (string) Str::uuid();
+        $projectId = DB::table('projects')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => $project, 'name' => 'Synthetic A', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'progress' => 0, 'total_units' => 1, 'city' => 'Salta', 'province' => 'Salta']);
+        $lead = function (Tenant $owner, User $advisor, string $source, string $stage = 'NEW'): string {
+            $uuid = $this->lead($owner, $advisor, $stage, '2026-08-01 15:00:00', $stage === 'WON' ? '2026-08-02 15:00:00' : null);
+            DB::table('leads')->where('tenant_id', $owner->id)->where('public_id', $uuid)->update(['source_channel' => $source]);
+            $this->conversation($owner, $uuid, $advisor, '2026-08-01 15:00:00');
+
+            return $uuid;
+        };
+        // Same origin, two spellings: the panel writes INSTAGRAM and the assistant INSTAGRAM_DM.
+        $instagram = $lead($tenant, $ana, 'INSTAGRAM');
+        foreach ([[$bruno, 'INSTAGRAM_DM', 'NEW'], [$ana, 'WHATSAPP', 'WON'], [$ana, 'FACEBOOK_MESSENGER', 'NEW'], [$ana, 'WEB_CHAT', 'NEW'],
+            [$ana, 'WALK_IN', 'NEW'], [$bruno, 'WALK_IN', 'WON'], [$ana, 'MANUAL', 'NEW'], [$ana, 'FERIA_2026', 'NEW']] as [$advisor, $source, $stage]) {
+            $lead($tenant, $advisor, $source, $stage);
+        }
+        DB::table('lead_interests')->insert(['public_id' => (string) Str::uuid(), 'tenant_id' => $tenant->id, 'operation' => 'SALE', 'project_id' => $projectId,
+            'lead_id' => DB::table('leads')->where('tenant_id', $tenant->id)->where('public_id', $instagram)->value('id')]);
+        foreach (['WALK_IN', 'INSTAGRAM', 'PORTAL', 'OTRA_FERIA'] as $source) {
+            $lead($other->tenant, $other, $source);
+        }
+
+        $this->actingAs($admin)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
+        $base = '/api/v1/admin/commercial-statistics?from=2026-08-01&to=2026-08-31&include_table=1';
+        $expect = function (string $query, int $leads, int $won = 0) use ($base): TestResponse {
+            return $this->getJson($base.$query)->assertOk()
+                ->assertJsonPath('data.total.leads', $leads)->assertJsonPath('data.total.conversations', $leads)
+                ->assertJsonPath('data.total.period_won', $won)->assertJsonPath('data.current.total_leads', $leads)
+                ->assertJsonPath('data.table.new_leads_by_advisor.total', $leads)->assertJsonPath('data.table.operations_by_advisor.total', $won);
+        };
+        $all = $expect('', 9, 2);
+        $this->assertSame(['WHATSAPP', 'INSTAGRAM', 'FACEBOOK_MESSENGER', 'WEB_CHAT', 'WALK_IN', 'MANUAL', 'OTHER'], $all->json('data.source_options.*.code'), 'PORTAL belongs to the other tenant');
+        $this->assertSame(['code' => 'WALK_IN', 'name' => 'Presencial', 'group' => null], $all->json('data.source_options.4'));
+        $this->assertSame('Redes sociales', $all->json('data.source_options.1.group'));
+
+        $expect('&source_channels[]=WALK_IN', 2, 1);
+        $expect('&source_channels[]=INSTAGRAM', 2);
+        $expect('&source_channels[]=WALK_IN&source_channels[]=MANUAL', 3, 1);
+        $expect('&source_channels[]=WHATSAPP&source_channels[]=INSTAGRAM&source_channels[]=FACEBOOK_MESSENGER&source_channels[]=FACEBOOK', 4, 1);
+        $expect('&source_channels[]=OTHER', 1);
+        $expect('&source_channels[]=OTHER&source_channels[]=MANUAL', 2);
+        $expect('&source_channels[]=PORTAL', 0)->assertJsonCount(7, 'data.source_options');
+        // AND with advisor, stage and project.
+        $expect('&source_channels[]=WALK_IN&advisor='.$ana->public_id, 1);
+        $expect('&source_channels[]=WALK_IN&stage=WON', 1, 1);
+        $expect('&source_channels[]=INSTAGRAM&project_ids[]='.$project, 1);
+        $expect('&source_channels[]=WALK_IN&project_ids[]='.$project, 0);
+        $expect('&source_channels[]=INSTAGRAM&project_ids[]='.$project.'&advisor='.$bruno->public_id, 0);
+
+        foreach (['&source_channels[]=FERIA_2026', '&source_channels[]=', '&source_channels[][x]=WALK_IN'] as $invalid) {
+            $this->getJson($base.$invalid)->assertUnprocessable();
+        }
+        $this->getJson($base.'&source_channels=WALK_IN')->assertUnprocessable()->assertJsonValidationErrors('source_channels');
+        $this->actingAs($ana)->getJson($base.'&source_channels[]=WALK_IN')->assertForbidden();
     }
 
     public function test_low_privilege_roles_are_denied_and_archived_advisors_keep_their_attribution(): void

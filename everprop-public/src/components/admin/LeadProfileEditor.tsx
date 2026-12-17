@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { Lead } from "@/data/admin-sample";
 
-const DEFAULT_ORIGINS = ["Web", "WhatsApp", "Portal", "Referido", "Instagram"];
+const DEFAULT_ORIGINS = ["Web", "WhatsApp", "Portal", "Referido", "Instagram", "Presencial"];
 
 type LeadProfileEditorProps = {
   lead: Lead;

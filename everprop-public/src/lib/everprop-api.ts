@@ -664,7 +664,7 @@ export function mapLead(apiLead: ApiLead): Lead {
     id: apiLead.id,
     companyId: "c1",
     name: cleanText(apiLead.name),
-    origin: ({ WHATSAPP: "WhatsApp", WEB_FORM: "Web / Formulario", PORTAL: "Portal", REFERRAL: "Referido", INSTAGRAM: "Instagram", MANUAL: "Carga manual" } as Record<string, string>)[apiLead.source_channel || "WEB_FORM"] || apiLead.source_channel || "Web / Formulario",
+    origin: ({ WHATSAPP: "WhatsApp", WEB_FORM: "Web / Formulario", PORTAL: "Portal", REFERRAL: "Referido", INSTAGRAM: "Instagram", MANUAL: "Carga manual", WALK_IN: "Presencial" } as Record<string, string>)[apiLead.source_channel || "WEB_FORM"] || apiLead.source_channel || "Web / Formulario",
     propertyIds,
     budget: apiLead.budget ?? undefined,
     currency: apiLead.currency,
@@ -714,7 +714,7 @@ export async function loadEverpropLeadsPage(page: number): Promise<Lead[]> {
   return response.data.map(mapLead);
 }
 
-const leadOriginCode = (origin: string) => ({ "WhatsApp": "WHATSAPP", "Web / Formulario": "WEB_FORM", "Web": "WEB_FORM", "Portal Inmobiliario": "PORTAL", "Portal": "PORTAL", "Referido": "REFERRAL", "Instagram": "INSTAGRAM", "Carga manual": "MANUAL" } as Record<string, string>)[origin] || "WEB_FORM";
+const leadOriginCode = (origin: string) => ({ "WhatsApp": "WHATSAPP", "Web / Formulario": "WEB_FORM", "Web": "WEB_FORM", "Portal Inmobiliario": "PORTAL", "Portal": "PORTAL", "Referido": "REFERRAL", "Instagram": "INSTAGRAM", "Carga manual": "MANUAL", "Presencial": "WALK_IN" } as Record<string, string>)[origin] || "WEB_FORM";
 
 /** EVP-235: request fields of a discard (type-only import keeps this module free of runtime dependencies). */
 const lostReasonFields = (reason: DiscardReason) => ({ lost_reason: reason.code, lost_reason_detail: reason.code === "OTHER" ? reason.detail.trim() : null });

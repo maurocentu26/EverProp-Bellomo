@@ -253,7 +253,7 @@ final class AdminLeadController extends Controller
                 'name' => 'nullable|string|max:200',
                 'email' => 'nullable|email|max:320',
                 'phone' => 'required|string|max:32',
-                'source_channel' => 'nullable|string|in:WHATSAPP,WEB_FORM,PORTAL,REFERRAL,INSTAGRAM,MANUAL',
+                'source_channel' => 'nullable|string|in:WHATSAPP,WEB_FORM,PORTAL,REFERRAL,INSTAGRAM,MANUAL,WALK_IN',
                 'stage' => 'nullable|string|max:40',
                 'priority' => 'nullable|string|in:LOW,NORMAL,HIGH,URGENT,low,normal,high,urgent',
                 'budget' => 'nullable|numeric|min:0',
@@ -607,7 +607,7 @@ final class AdminLeadController extends Controller
                     'name' => 'sometimes|required|string|max:200', // EVP-262: editable, never blank once sent; same max as create
                     'email' => 'nullable|email|max:320',
                     'phone' => 'nullable|string|max:40',
-                    'source_channel' => 'nullable|string|in:WHATSAPP,WEB_FORM,PORTAL,REFERRAL,INSTAGRAM,MANUAL',
+                    'source_channel' => 'nullable|string|in:WHATSAPP,WEB_FORM,PORTAL,REFERRAL,INSTAGRAM,MANUAL,WALK_IN',
                     'stage' => 'nullable|string|max:40',
                     'notes' => 'nullable|string|max:10000',
                     'priority' => 'nullable|string|in:LOW,NORMAL,HIGH,URGENT',
