@@ -28,10 +28,19 @@ final class ProductionEnvironmentTest extends TestCase
             'tenancy.allow_local_resolver' => false, 'cors.allowed_origins' => ['https://app.example.com'],
         ]);
         $this->artisan('everprop:production-check --connections')
+            ->expectsOutputToContain('OK Schema: project landing')
             ->expectsOutputToContain('OK Schema: project intakes')
             ->expectsOutputToContain('OK Schema: deleted leads closed')
             ->expectsOutputToContain('OK Schema: lead portfolios')
             ->assertSuccessful();
+        DB::beginTransaction();
+        try {
+            DB::table('schema_versions')->where('version', '2026-10-22.001')->delete();
+            $this->artisan('everprop:production-check --connections')
+                ->expectsOutputToContain('FAIL Schema: project landing')->assertFailed();
+        } finally {
+            DB::rollBack();
+        }
         DB::beginTransaction();
         try {
             DB::table('schema_versions')->where('version', '2026-12-09.001')->delete();

@@ -1,9 +1,11 @@
+import type { LandingAsset, LandingProject } from "@/lib/project-landing";
+
 export type IntakeProject = {
   public_id: string; name: string; project_type: "LAND_DEVELOPMENT" | "BUILDING" | "COMMERCIAL";
   status: string; city: string; province: string; address: string | null;
   progress: number | null; total_units: number; properties_count: number;
 };
-export type ProjectIntake = { project: IntakeProject; can_edit: boolean; can_publish: boolean };
+export type ProjectIntake = { project: IntakeProject; landing: LandingProject; assets: LandingAsset[]; can_edit: boolean; can_publish: boolean };
 export type IntakeOption = { public_id: string; name: string; status: string; is_visible: boolean; updated_at: string; can_edit: boolean };
 export type IntakeBasics = { name: string; project_type: string; city: string; province: string; address: string; status: string; progress: string; total_units: string };
 

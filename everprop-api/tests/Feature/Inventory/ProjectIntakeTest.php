@@ -7,12 +7,29 @@ use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
 final class ProjectIntakeTest extends TestCase
 {
     use DatabaseTransactions;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config()->set([
+            'filesystems.disks.r2.driver' => 's3',
+            'filesystems.disks.r2.key' => 'test-key',
+            'filesystems.disks.r2.secret' => 'test-secret',
+            'filesystems.disks.r2.region' => 'auto',
+            'filesystems.disks.r2.endpoint' => 'https://example-account.r2.cloudflarestorage.com',
+            'filesystems.disks.r2.bucket' => 'bellomo-assets',
+            'filesystems.disks.r2.url' => 'https://pub-6e84e10f99f7480da92cffa0fbe4b8b3.r2.dev',
+            'filesystems.disks.r2.use_path_style_endpoint' => true,
+        ]);
+    }
 
     private function identity(string $role = 'TENANT_ADMIN'): Tenant
     {
@@ -38,31 +55,48 @@ final class ProjectIntakeTest extends TestCase
         $tenant = $this->identity();
         $response = $this->postJson('/api/v1/admin/project-intakes', $this->payload() + ['progress' => null])->assertCreated()
             ->assertJsonPath('data.project.status', 'UNKNOWN')->assertJsonPath('data.project.progress', null)
-            ->assertJsonPath('data.project.properties_count', 0)
-            ->assertJsonPath('data.can_edit', true)->assertJsonPath('data.can_publish', true)
-            ->assertJsonMissingPath('data.landing')->assertJsonMissingPath('data.assets');
+            ->assertJsonPath('data.project.properties_count', 0)->assertJsonPath('data.landing.is_visible', false)
+            ->assertJsonPath('data.can_edit', true)->assertJsonPath('data.can_publish', true);
         $uuid = $response->json('data.project.public_id');
         $this->getJson('/api/v1/admin/project-intakes/'.$uuid)->assertOk()->assertJsonPath('data.project.public_id', $uuid);
         $this->getJson('/api/v1/admin/project-intakes')->assertOk()->assertJsonCount(1, 'data')
             ->assertJsonPath('can_create', true)->assertJsonPath('data.0.is_visible', false);
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonCount(0, 'data');
         $this->getJson('/api/v1/public/projects/'.$uuid)->assertNotFound();
-        // Progress updates and default-UNKNOWN units stay out of public catalog until explicit publication.
-        $this->patchJson('/api/v1/admin/projects/'.$uuid, ['status' => 'PLANNING', 'progress' => 12])->assertOk();
+        // Even an explicitly commercial status and available unit do not publish a guided intake before Step 5.
+        $this->patchJson('/api/v1/admin/projects/'.$uuid, ['status' => 'PRE_SALE', 'progress' => 12])->assertOk();
         $this->patchJson('/api/v1/admin/projects/'.$uuid, ['progress' => null])->assertOk()->assertJsonPath('data.progress', null);
-        $createdUnit = $this->postJson('/api/v1/admin/project-intakes/'.$uuid.'/units', [
+        $propertyUuid = $this->postJson('/api/v1/admin/project-intakes/'.$uuid.'/units', [
             'request_key' => (string) Str::uuid(), 'title' => 'Unidad oculta', 'operation' => 'SALE',
-            'category' => 'APARTMENT', 'city' => 'Jujuy', 'province' => 'Jujuy',
-        ])->assertCreated()->assertJsonPath('data.status', 'UNKNOWN');
-        $propertyUuid = $createdUnit->json('data.public_id');
+            'category' => 'APARTMENT', 'status' => 'AVAILABLE', 'city' => 'Jujuy', 'province' => 'Jujuy',
+        ])->assertCreated()->json('data.public_id');
         $this->getJson('/api/v1/public/projects/'.$uuid)->assertNotFound();
         $this->getJson('/api/v1/public/properties/'.$propertyUuid)->assertNotFound();
 
-        $this->patchJson('/api/v1/admin/projects/'.$uuid.'/publish', ['status' => 'PRE_SALE'])->assertOk();
-        $this->patchJson('/api/v1/admin/properties/'.$propertyUuid.'/publish', [
-            'status' => 'AVAILABLE',
-            'version' => $createdUnit->json('data.version') ?? 1,
-        ])->assertOk();
-        $this->getJson('/api/v1/public/projects/'.$uuid)->assertOk();
+        $ticket = $this->postJson('/api/v1/admin/projects/'.$uuid.'/landing/media/upload-url', [
+            'filename' => 'brochure.pdf', 'mime_type' => 'application/pdf', 'file_size' => 32,
+        ])->assertCreated()->json('data');
+        Storage::fake('r2')->put('pending/'.$ticket['key'], "%PDF-1.4\n".str_repeat(' ', 23));
+        $asset = $this->postJson('/api/v1/admin/projects/'.$uuid.'/landing/media/confirm', [
+            'upload_token' => $ticket['upload_token'], 'url' => $ticket['public_url'],
+            'mime_type' => 'application/pdf', 'title' => 'Brochure comercial',
+        ])->assertCreated()->json('data');
+
+        $landing = $this->getJson('/api/v1/admin/projects/'.$uuid.'/landing')->json('data');
+        unset($landing['public_id'], $landing['updated_at']);
+        $landing['slug'] = 'nuevo-edificio';
+        $landing['summary'] = 'Presentación pública';
+        $landing['documents'] = [['title' => $asset['title'], 'url' => $asset['url']]];
+        $this->putJson('/api/v1/admin/projects/'.$uuid.'/landing', $landing)->assertOk()
+            ->assertJsonPath('data.is_visible', false);
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonCount(0, 'data');
+
+        $landing['is_visible'] = true;
+        $landing['commercial_status'] = 'ON_SALE';
+        $this->putJson('/api/v1/admin/projects/'.$uuid.'/landing', $landing)->assertOk()
+            ->assertJsonPath('data.is_visible', true);
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.public_id', $uuid)
+            ->assertJsonPath('data.0.documents.0.url', $asset['url']);
         $this->getJson('/api/v1/public/properties/'.$propertyUuid)->assertOk();
     }
 
@@ -88,6 +122,7 @@ final class ProjectIntakeTest extends TestCase
         $this->postJson('/api/v1/admin/project-intakes', array_replace($payload, ['name' => '', 'tenant_id' => $tenant->id]))
             ->assertUnprocessable()->assertJsonValidationErrors(['name', 'tenant_id']);
         $this->assertSame(0, DB::table('project_intakes')->where('tenant_id', $tenant->id)->count());
+        $this->assertSame(0, DB::table('project_landing')->where('tenant_id', $tenant->id)->count());
         $this->postJson('/api/v1/admin/project-intakes', $payload)->assertCreated();
     }
 
