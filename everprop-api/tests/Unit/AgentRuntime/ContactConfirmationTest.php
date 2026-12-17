@@ -24,6 +24,26 @@ final class ContactConfirmationTest extends TestCase
         $this->assertFalse(ContactConfirmation::requestsPhoneContact(['No me llamen, prefiero seguir por este chat.', 'Quiero que me llamen.']));
     }
 
+    public function test_everyday_call_requests_and_refusals_are_told_apart(): void
+    {
+        foreach (['¿Pueden llamarme?', '¿Me puede llamar un asesor?', '¿Me podría llamar alguien?', '¿No me pueden llamar?', 'Llámeme.',
+            'Quiero que puedan llamarme.', 'Quisiera recibir una llamada.', 'Prefiero una llamada.', 'Podrían llamarme al +1 202-555-0148.',
+            '¿Me llama un asesor?', '¿Me pegás un llamado?', 'Espero su llamado.', 'Contactame por WhatsApp.', 'Escríbanme al wsp.',
+            'Que me manden un WhatsApp.', 'Comunicate conmigo por teléfono.'] as $text) {
+            $this->assertTrue(ContactConfirmation::requestsPhoneContact([$text]), $text);
+        }
+        foreach (['No hace falta que me llamen.', 'No me pueden llamar ahora, escribime por acá.', 'No necesito que me llamen.',
+            'No quiero llamadas.', 'Ni me llamen.', 'Me llama la atención ese lote.', 'Me llamo Juan.', 'Ya me llamaron ayer.',
+            'Mandame el teléfono de la oficina.', '¿Cómo se llama el proyecto?'] as $text) {
+            $this->assertFalse(ContactConfirmation::requestsPhoneContact([$text]), $text);
+        }
+        // Neither an opinion on a lot nor a complaint cancels the pending request.
+        foreach (['Ese lote no me llama la atención.', 'Todavía no me llamaron.'] as $later) {
+            $this->assertTrue(ContactConfirmation::requestsPhoneContact([$later, 'Quiero que me llamen.']), $later);
+        }
+        $this->assertFalse(ContactConfirmation::requestsPhoneContact(['No hace falta que me llamen.', 'Quiero que me llamen.']));
+    }
+
     public function test_a_plain_natural_yes_is_an_affirmation_and_anything_else_is_not(): void
     {
         foreach (['sí', 'Si', 'SÍ!', 'siii', 'sisi', 'Sí, esos son', 'si esos son mis datos', 'Confirmo mis datos', '  CONFIRMO MIS DATOS  ',

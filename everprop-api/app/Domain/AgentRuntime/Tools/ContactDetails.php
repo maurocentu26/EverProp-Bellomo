@@ -19,15 +19,36 @@ final class ContactDetails
         'contact_email' => ['type' => 'string', 'maxLength' => 254, 'format' => 'email'],
     ];
 
-    /** @param list<string> $messages Visitor messages, newest first; never advisor/profile text. */
+    private const CAN = '(?:pueden?|podrian?|podes|podrias|puedes)';
+
+    private const PHONE = '(?:whatsapp|wh?atsap|wsp|wpp|telefono|celular)';
+
+    /**
+     * ponytail: bounded Spanish lexical requests; new phrasings need a regression before extending this detector.
+     *
+     * @param  list<string>  $messages  Visitor messages, newest first; never advisor/profile text.
+     */
     public static function requestsPhoneContact(array $messages): bool
     {
+        $refuses = '/\b(?:no|ni|tampoco|nunca)\s+(?:(?:quiero|necesito|quisiera|hace\s+falta|es\s+necesario|que|me|'.self::CAN.')\s+){0,5}llam(?!aron\b|aste\b|o\b)'
+            .'|\bno\s+(?:quiero|necesito|quisiera|acepto)\s+(?:una?\s+|recibir\s+|mas\s+){0,2}llamad[ao]s?\b'
+            .'|\bno\s+(?:quiero\s+que\s+)?(?:me\s+)?(?:escrib|contact)[^.!?]{0,50}\b'.self::PHONE.'\b'
+            .'|\b(?:prefiero|mejor)\b[^.!?]{0,60}\b(?:por|este)\s+chat\b/';
+        $asks = '/\bllam(?:ame|arme|eme|enme)\b|\bme\s+(?:'.self::CAN.'\s+)?llam(?:e|en|ar|aran|arian|as|es)\b'
+            .'|\bme\s+llaman?\s+(?:una?|alguien|algun|ustedes|por|hoy|manana)\b'
+            .'|\b(?:quiero|quisiera|queremos|necesito|prefiero|espero|solicito|me\s+gustaria|me\s+(?:'.self::CAN.'\s+)?(?:peg|hac|hag|d)(?:a|as|an|es|e|en|ar|er))\s+(?:recibir\s+)?(?:una?|su|la|el)\s+llamad(?:a|o|ita)\b'
+            .'|\b(?:me\s+(?:'.self::CAN.'\s+)?(?:escrib(?:a|an|as|en|is|ir)|contact(?:e|en|es|ar|an|as))|escrib(?:ime|anme|ame|irme)|contact(?:ame|eme|enme|arme)|comuni(?:cate|quense|quese)\s+conmigo)\b[^.!?]{0,50}\b'.self::PHONE.'\b'
+            .'|\b(?:me\s+(?:'.self::CAN.'\s+)?mand(?:a|e|en|es|an|as|ar)|mand(?:ame|eme|enme|arme))\s+un\s+(?:mensaje\s+(?:por|al?|de)\s+(?:mi\s+)?)?'.self::PHONE.'\b/';
         foreach ($messages as $message) {
-            foreach (array_reverse(preg_split('/[.!?;,\n]+|\b(?:y|pero|sino)\b/', strtolower(Str::ascii($message))) ?: []) as $text) {
-                if (preg_match('/\bno\s+(?:quiero\s+que\s+)?(?:me\s+)?llam|\bno\s+(?:quiero\s+que\s+)?(?:me\s+)?(?:escrib|contact)[^.!?]{0,50}\b(?:whatsapp|telefono)\b|\b(?:prefiero|mejor)\b[^.!?]{0,60}\b(?:por|este)\s+chat\b/', $text)) {
+            $message = strtolower(Str::ascii($message));
+            // "No me llama la atención" is about a property, and "¿no me pueden llamar?" is a polite request.
+            $message = (string) preg_replace('/\bme\s+llam\w+\s+(?:\w+\s+)?la\s+atencion\b/', ' ', $message);
+            $message = (string) preg_replace('/(^|[?.!,;])\s*no\s+(me\s+'.self::CAN.'\s+llamar\b[^.!?]*\?)/', '$1 $2', $message);
+            foreach (array_reverse(preg_split('/[.!?;,\n]+|\b(?:y|pero|sino)\b/', $message) ?: []) as $text) {
+                if (preg_match($refuses, $text)) {
                     return false;
                 }
-                if (preg_match('/\b(?:llamame|llamenme)\b|\bme\s+(?:(?:pueden|podrian|podes|podrias)\s+)?llam(?:e|en|ar|aran|arian|as|es)\b|\b(?:me\s+escrib(?:a|an|as)|escribime|escribanme|me\s+contact(?:e|en))\b[^.!?]{0,50}\b(?:whatsapp|telefono)\b/', $text)) {
+                if (preg_match($asks, $text)) {
                     return true;
                 }
             }
