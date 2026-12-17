@@ -58,3 +58,15 @@ No se corrieron localmente los E2E (vertical API y navegador) ni el build de la 
 - Una vez integrado en `develop`, hay que mergear `develop` en las ramas de ticket abiertas (por ejemplo `EVP-232`, PR #210) y volver a correr el CI.
 - Si `main` necesita el mismo lock para que pase `API quality`, portarlo en una rama `hotfix/evp-240-commonmark` (como se hizo con `EVP-238`).
 - No requiere migraciones SQL ni variables de entorno nuevas.
+
+## 6. Port a `main` (`hotfix/evp-240-commonmark`)
+
+- **Fecha y origen:** 2026-12-11, Claude Code (Opus 5.5) para Mauro Centurión. Port de `dc11acd`, que entró a `develop` por #212, sobre `origin/main` (`2eac857`).
+- **Motivo:** el PR #214 (EVP-241) falla en `API quality / verify` porque `composer audit --locked` encuentra advisories sobre el lock de `main`.
+- **Qué cambia:** solo `everprop-api/composer.lock`, con `composer update league/commonmark:2.10.11`. El único paquete que cambia es `league/commonmark`, de 2.10.3 a 2.10.11, la misma versión que en `develop`.
+- **Dependencia con EVP-239:** este hotfix solo no deja `composer audit` en 0, porque quedan 13 advisories de `laravel/framework`, `nesbot/carbon` y `guzzlehttp/guzzle` que corrige EVP-239 (`hotfix/evp-239-laravel-carbon-guzzle-cves`). Combinados, el audit da **No security vulnerability advisories found**, y el bloque de `league/commonmark` del lock combinado es idéntico al de esta rama. Los dos PR tienen que entrar a `main`.
+- **Verificación local:** Docker con PHP 8.4 y MySQL 8.4. `bellomo_crm_test` se reconstruyó con el baseline (hash verificado) y los 19 forwards de `main`; `everprop:schema:verify --env=testing` pasa.
+  - `composer validate --strict`: válido.
+  - `composer audit --locked`: 13 advisories, todos de los paquetes de EVP-239.
+  - `pint --test`: PASS (211 archivos). `phpstan analyse`: sin errores.
+  - `php artisan test`: 213 aprobados, 0 fallos (1506 assertions).
