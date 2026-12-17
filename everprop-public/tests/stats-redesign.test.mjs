@@ -61,19 +61,9 @@ test('EVP-76 existing route and permission gate, no internal notice or fabricate
 });
 
 test('EVP-76 page renders four period-aware KPIs and preserves loading, retry and custom period controls',()=>{
- const chart=charts(),state=[];let cursor=0;
+ const {state,render}=statisticsPage({mock:false,user:{source:'api',apiRole:'TENANT_ADMIN',role:'ADMIN'}});
  const total={leads:1,period_won:1,won:1,active:0,lost:0,attended:1,conversion:100,close_rate:100,response_minutes:null,resolution_minutes:null,conversations:1,answered:0,resolved:0,undated_won:0};
  const data={total,from:'2026-10-01',to:'2026-10-25',advisor_options:[],advisors:[],series:[],has_simulated_data:true};
- const context={exports:{},Intl,require(name){
-  if(name==='react')return {useEffect:()=>{},useState(value){const i=cursor++;if(!(i in state))state[i]=typeof value==='function'?value():value;return [state[i],v=>state[i]=v];}};
-  if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};
-  if(name==='@/lib/data-mode')return {isMockDataMode:false};
-  if(name==='@/hooks/use-current-session')return {useCurrentSession:()=>({isReady:true,user:{source:'api',apiRole:'TENANT_ADMIN'}})};
-  if(name==='@/components/admin/statistics/StatisticsCharts')return chart;
-  return new Proxy({}, {get:(_,key)=>key});
- }};
- vm.runInNewContext(compile('../src/app/admin/estadisticas/page.tsx'),context);
- const render=()=>{cursor=0;return context.exports.default();};
  assert.match(text(render()),/Consultando métricas/);
  state[4]=data;state[8]=false;let tree=render();
  assert.equal(nodes(tree).filter(n=>n.props?.className?.startsWith('stats-kpi ')).length,4);
@@ -88,19 +78,28 @@ test('EVP-76 page renders four period-aware KPIs and preserves loading, retry an
 
 function statisticsPage({mock,user}) {
  const sample={exports:{}};vm.runInNewContext(compile('../src/data/statistics-sample.ts'),sample);
+ const api={exports:{},URLSearchParams,require:()=>({})};vm.runInNewContext(compile('../src/lib/commercial-statistics-api.ts'),api);
+ const window={
+  location:{href:'https://example.invalid/admin/estadisticas'},
+  history:{replaceState(_state,_title,url){window.location.href=String(url);}},
+ };
  const state=[],effects=[],calls=[];let cursor=0;
- const context={exports:{},Intl,AbortController,require(name){
+ const context={exports:{},Intl,AbortController,URL,window,require(name){
   if(name==='react')return {useEffect:fn=>effects.push(fn),useState(value){const i=cursor++;if(!(i in state))state[i]=typeof value==='function'?value():value;return [state[i],v=>state[i]=v];}};
   if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};
   if(name==='@/lib/data-mode')return {isMockDataMode:mock};
   if(name==='@/hooks/use-current-session')return {useCurrentSession:()=>({isReady:true,isAdvisor:user.role==='ADVISOR',user})};
   if(name==='@/components/admin/statistics/StatisticsCharts')return charts();
   if(name==='@/data/statistics-sample')return sample.exports;
-  if(name==='@/lib/commercial-statistics-api')return {loadCommercialStatistics(){calls.push('api');return Promise.resolve({data:null});}};
+  if(name==='next/navigation')return {useSearchParams:()=>new URL(window.location.href).searchParams};
+  if(name==='@/lib/commercial-statistics-api')return {...api.exports,loadCommercialStatistics(){calls.push('api');return Promise.resolve({data:null});}};
+  if(name==='@/components/admin/statistics/StatisticsProjectFilter')return {
+   StatisticsProjectFilter:'ProjectFilter',StatisticsProjectChips:'ProjectChips',statisticsProjectLabel:()=>'Todos los proyectos',
+  };
   return new Proxy({}, {get:(_,key)=>key});
  }};
  vm.runInNewContext(compile('../src/app/admin/estadisticas/page.tsx'),context);
- return {state,calls,render(){cursor=0;effects.length=0;return context.exports.default();},async load(){effects[0]();for(let i=0;i<10;i++)await Promise.resolve();}};
+ return {state,calls,render(){cursor=0;effects.length=0;return context.exports.default().props.children.type();},async load(){effects[0]();for(let i=0;i<10;i++)await Promise.resolve();}};
 }
 test('EVP-76 real data still denies advisors and local users; only API admins/managers can load',async()=>{
  for(const [source,apiRole,allowed] of [['api','SALES_ADVISOR',false],['local','TENANT_ADMIN',false],['api','TENANT_ADMIN',true],['api','SALES_MANAGER',true]]){

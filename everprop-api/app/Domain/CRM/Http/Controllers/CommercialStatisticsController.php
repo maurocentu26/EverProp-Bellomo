@@ -5,6 +5,7 @@ namespace App\Domain\CRM\Http\Controllers;
 use App\Domain\CRM\LeadAccessPolicy;
 use App\Domain\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,6 +28,9 @@ final class CommercialStatisticsController
             'to' => $allTime ? ['nullable', 'date_format:Y-m-d'] : ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
             'advisor' => ['nullable', 'uuid'],
             'project_id' => ['nullable', 'uuid'],
+            'project_ids' => ['sometimes', 'array', 'list', 'max:50'],
+            'project_ids.*' => ['required', 'uuid'],
+            'without_project' => ['nullable', 'boolean'],
             'stage' => ['nullable', 'string', 'max:40'],
         ]);
 
@@ -35,12 +39,19 @@ final class CommercialStatisticsController
             $advisorId = DB::table('users')->where('tenant_id', $tenantId)->where('public_id', $input['advisor'])->value('id');
             abort_if($advisorId === null, 404);
         }
-        $projectId = null;
+        $projectUuids = $input['project_ids'] ?? [];
         if (! empty($input['project_id'])) {
-            $projectId = DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->where('public_id', $input['project_id'])->value('id');
-            abort_if($projectId === null, 404);
+            $projectUuids[] = $input['project_id'];
         }
-        $projects = DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->orderBy('name')->get(['public_id', 'name']);
+        $projectUuids = array_unique(array_map('strtolower', $projectUuids));
+        if (count($projectUuids) > 50) {
+            throw ValidationException::withMessages(['project_ids' => 'Se pueden seleccionar hasta 50 proyectos.']);
+        }
+        $projects = DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->orderBy('name')->get(['id', 'public_id', 'name']);
+        $projectIds = $projects->filter(fn ($project) => in_array(strtolower($project->public_id), $projectUuids, true))->pluck('id')->all();
+        abort_if(count($projectIds) !== count($projectUuids), 404);
+        $withoutProject = $request->boolean('without_project');
+        $projectFilter = $projectIds !== [] || $withoutProject;
         $stages = DB::table('pipeline_stages')->where('tenant_id', $tenantId)->orderBy('position')->get(['id', 'code', 'name', 'category']);
         $stageId = null;
         if (! empty($input['stage'])) {
@@ -49,21 +60,45 @@ final class CommercialStatisticsController
             $stageId = (int) $matchedStage->id;
         }
         $portfolioAvailable = Schema::hasColumn('leads', 'in_portfolio');
-        $interestsAvailable = $projectId !== null && Schema::hasTable('lead_interests');
-        // EVP-272: a lead belongs to a project through a linked property or, where the table exists, an active interest (EVP-178).
-        $projectLeads = DB::table('lead_properties as lp')->join('properties as p', fn ($j) => $j->on('p.id', '=', 'lp.property_id')->on('p.tenant_id', '=', 'lp.tenant_id'))
-            ->where('lp.tenant_id', $tenantId)->where('p.project_id', $projectId);
-        $projectInterests = DB::table('lead_interests as li')->where('li.tenant_id', $tenantId)->where('li.project_id', $projectId)->whereNull('li.deleted_at');
+        $projectProperties = DB::table('lead_properties as lp')
+            ->join('properties as p', fn ($j) => $j->on('p.id', '=', 'lp.property_id')->on('p.tenant_id', '=', 'lp.tenant_id'))
+            ->join('projects as pp', fn ($j) => $j->on('pp.id', '=', 'p.project_id')->on('pp.tenant_id', '=', 'p.tenant_id'))
+            ->where('lp.tenant_id', $tenantId)->where('lp.status', '<>', 'DISCARDED')->whereNull('pp.deleted_at')->selectRaw('1');
+        $projectInterests = $projectFilter && Schema::hasTable('lead_interests')
+            ? DB::table('lead_interests as li')
+                ->join('projects as ip', fn ($j) => $j->on('ip.id', '=', 'li.project_id')->on('ip.tenant_id', '=', 'li.tenant_id'))
+                ->where('li.tenant_id', $tenantId)->where('li.status', '<>', 'DISCARDED')
+                ->whereNull('li.deleted_at')->whereNull('ip.deleted_at')->selectRaw('1')
+            : null;
+        $filterProjects = function (Builder $query, string $alias) use ($projectIds, $withoutProject, $projectProperties, $projectInterests): Builder {
+            $properties = (clone $projectProperties)->whereColumn('lp.lead_id', $alias.'.id');
+            $interests = $projectInterests === null ? null : (clone $projectInterests)->whereColumn('li.lead_id', $alias.'.id');
 
-        $baseLeads = DB::table('leads as l')
+            return $query->where(function (Builder $matches) use ($projectIds, $withoutProject, $properties, $interests): void {
+                if ($projectIds !== []) {
+                    $matches->whereExists((clone $properties)->whereIn('p.project_id', $projectIds));
+                    if ($interests !== null) {
+                        $matches->orWhereExists((clone $interests)->whereIn('li.project_id', $projectIds));
+                    }
+                }
+                if ($withoutProject) {
+                    $matches->orWhere(function (Builder $unlinked) use ($properties, $interests): void {
+                        $unlinked->whereNotExists($properties);
+                        if ($interests !== null) {
+                            $unlinked->whereNotExists($interests);
+                        }
+                    });
+                }
+            });
+        };
+
+        $attributedLeads = DB::table('leads as l')
             ->join('pipeline_stages as s', fn ($j) => $j->on('s.id', '=', 'l.stage_id')->on('s.tenant_id', '=', 'l.tenant_id'))
             ->where('l.tenant_id', $tenantId)
             ->whereNull('l.deleted_at')
-            ->when($advisorId !== null, fn ($q) => $q->where('l.assigned_user_id', $advisorId))
             ->when($stageId !== null, fn ($q) => $q->where('l.stage_id', $stageId))
-            ->when($projectId !== null, fn ($q) => $q->where(fn ($q) => $q
-                ->whereExists((clone $projectLeads)->whereColumn('lp.lead_id', 'l.id')->selectRaw('1'))
-                ->when($interestsAvailable, fn ($q) => $q->orWhereExists((clone $projectInterests)->whereColumn('li.lead_id', 'l.id')->selectRaw('1')))));
+            ->when($projectFilter, fn ($q) => $filterProjects($q, 'l'));
+        $baseLeads = (clone $attributedLeads)->when($advisorId !== null, fn ($q) => $q->where('l.assigned_user_id', $advisorId));
 
         if (! $allTime) {
             $fromDate = CarbonImmutable::parse((string) $input['from'], 'America/Argentina/Buenos_Aires')->startOfDay();
@@ -171,11 +206,10 @@ final class CommercialStatisticsController
         $conversations = DB::table('conversations as c')->where('c.tenant_id', $tenantId)
             ->when(! $allTime, fn ($q) => $q->where('c.first_inbound_at', '>=', $from)->where('c.first_inbound_at', '<', $to))
             ->when($advisorId, fn ($q) => $q->where('c.assigned_user_id', $advisorId))
-            ->when($projectId !== null || $stageId !== null, fn ($q) => $q->whereExists(DB::table('leads as cl')->where('cl.tenant_id', $tenantId)
+            ->when($projectFilter || $stageId !== null, fn ($q) => $q->whereExists(DB::table('leads as cl')->where('cl.tenant_id', $tenantId)
                 ->whereNull('cl.deleted_at')->whereColumn('cl.contact_id', 'c.contact_id')
                 ->when($stageId !== null, fn ($q) => $q->where('cl.stage_id', $stageId))
-                ->when($projectId !== null, fn ($q) => $q->where(fn ($q) => $q->whereExists((clone $projectLeads)->whereColumn('lp.lead_id', 'cl.id')->selectRaw('1'))
-                    ->when($interestsAvailable, fn ($q) => $q->orWhereExists((clone $projectInterests)->whereColumn('li.lead_id', 'cl.id')->selectRaw('1')))))
+                ->when($projectFilter, fn ($q) => $filterProjects($q, 'cl'))
                 ->selectRaw('1')))
             ->select(['c.assigned_user_id', 'c.first_inbound_at', 'c.closed_at', 'c.status'])
             ->selectSub($responses->whereColumn('conversation_id', 'c.id'), 'first_response');

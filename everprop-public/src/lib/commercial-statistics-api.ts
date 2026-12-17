@@ -27,8 +27,29 @@ export type CommercialStatistics = {
   all_time?: boolean;
   from: string; to: string; timezone: string;
 };
+export type StatisticsProjectSelection = { projectIds: string[]; withoutProject: boolean };
+export const MAX_STATISTICS_PROJECTS = 50;
+
+export function readStatisticsProjects(params: Pick<URLSearchParams, "get" | "getAll">): StatisticsProjectSelection {
+  const ids = params.getAll("project_ids[]");
+  const legacyId = params.get("project_id");
+  if (legacyId) ids.push(legacyId);
+  return {
+    projectIds: [...new Set(ids.filter(Boolean))],
+    withoutProject: params.get("without_project") === "1",
+  };
+}
+
+export function writeStatisticsProjects(params: URLSearchParams, selection: StatisticsProjectSelection) {
+  params.delete("project_id");
+  params.delete("project_ids[]");
+  params.delete("without_project");
+  for (const id of selection.projectIds) params.append("project_ids[]", id);
+  if (selection.withoutProject) params.set("without_project", "1");
+}
+
 export function loadCommercialStatistics(
-  filters: { from: string; to: string; advisor: string; projectId: string; stage: string; allTime?: boolean },
+  filters: { from: string; to: string; advisor: string; projectId?: string; stage?: string; allTime?: boolean } & Partial<StatisticsProjectSelection>,
   signal: AbortSignal,
 ) {
   const params = new URLSearchParams();
@@ -39,6 +60,7 @@ export function loadCommercialStatistics(
     params.set("to", filters.to);
   }
   if (filters.advisor) params.set("advisor", filters.advisor);
+  writeStatisticsProjects(params, { projectIds: filters.projectIds ?? [], withoutProject: !!filters.withoutProject });
   if (filters.projectId) params.set("project_id", filters.projectId);
   if (filters.stage) params.set("stage", filters.stage);
   return apiFetch<{ data: CommercialStatistics }>(`/api/v1/admin/commercial-statistics?${params}`, { signal });
