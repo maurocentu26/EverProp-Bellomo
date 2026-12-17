@@ -69,6 +69,7 @@ final class ProjectLandingController extends InventoryController
                 'logo' => $content['logo'] ?? null,
                 'gallery' => $content['gallery'] ?? [],
                 'features' => $content['features'] ?? [],
+                'videos' => $content['videos'] ?? [],
             ];
         })])->header('Cache-Control', 'private, no-store');
     }
@@ -151,10 +152,14 @@ final class ProjectLandingController extends InventoryController
         $user = $this->user($request);
         $this->authorizeAction($this->policy->update($user, $model));
 
+        $maxBytes = $request->input('mime_type') === 'video/mp4'
+            ? ProjectLanding::MAX_VIDEO_BYTES
+            : ProjectLanding::MAX_ASSET_BYTES;
+
         $validated = $request->validate([
             'filename' => ['required', 'string', 'max:255'],
-            'mime_type' => ['required', 'string', 'in:image/jpeg,image/png,image/webp,image/avif,application/pdf'],
-            'file_size' => ['required', 'integer', 'min:1', 'max:15728640'],
+            'mime_type' => ['required', 'string', 'in:image/jpeg,image/png,image/webp,image/avif,application/pdf,video/mp4'],
+            'file_size' => ['required', 'integer', 'min:1', "max:{$maxBytes}"],
         ]);
 
         $ticket = $this->landing->createUploadUrl(
@@ -178,7 +183,7 @@ final class ProjectLandingController extends InventoryController
         $validated = $request->validate([
             'upload_token' => ['required', 'string', 'max:8192'],
             'url' => ['required', 'string', 'max:2048'],
-            'mime_type' => ['required', 'string', 'in:image/jpeg,image/png,image/webp,image/avif,application/pdf'],
+            'mime_type' => ['required', 'string', 'in:image/jpeg,image/png,image/webp,image/avif,application/pdf,video/mp4'],
             'title' => ['required', 'string', 'max:160', static function (string $attribute, mixed $value, \Closure $fail): void {
                 if (is_string($value) && $value !== strip_tags($value)) {
                     $fail('Usá texto plano, sin HTML.');
