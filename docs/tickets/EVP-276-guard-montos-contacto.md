@@ -84,3 +84,7 @@ No verificado: staging/producción y aceptación humana de todos los casos crít
 Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1423 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Prueba real con `gemini-3.1-flash-lite` sobre ese ensamblaje: SOCIAL-018 y SOCIAL-032 pasaron 4 de 4.
 
 Preexistente, sin cambiar: «A las 10 Lucas te llama» todavía se lee como monto.
+
+## Revisión de Mauro — 2026-12-17
+
+«A las 10 Lucas te llama» se lee como monto desde antes de este ticket y queda fuera de su alcance. Bloquearlo deriva a un asesor con el aviso fijo: es molesto, pero no expone un dato. Se propone un ticket aparte si se quiere resolver. Sin cambios pendientes: el PR pasa a revisión.
