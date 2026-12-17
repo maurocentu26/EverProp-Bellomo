@@ -123,3 +123,49 @@ test('EVP-134: editors send the loaded version and a 409 is recognized as a vers
  assert.equal(api.isLeadVersionConflict(error), true);
  assert.equal(api.isLeadVersionConflict(new Error('x')), false);
 });
+
+test('EVP-301: mapLead maps multiple apiLead.interests including project-only interests and CRUD endpoints work', async () => {
+ const calls = [];
+ const api = client((url, init) => {
+  calls.push({url, method: init?.method || 'GET', body: init?.body ? JSON.parse(init.body) : null});
+  return {data: {
+   id: 'lead-multi',
+   name: 'Carla',
+   stage: 'NEW',
+   property_ids: ['prop-2'],
+   interests: [
+    {id: 'int-1', project_id: 'proj-1', project_name: 'Santa Emilia', property_id: null, operation: 'SALE', category: 'LOT', status: 'ACTIVE', interest_level: 'HIGH', notes: 'Interés general'},
+    {id: 'int-2', project_id: 'proj-2', project_name: 'Valle Verde', property_id: 'prop-2', property_title: 'Lote 7', unit_number: '7', sector_name: 'A', operation: 'SALE', category: 'LOT', status: 'NEGOTIATING', interest_level: 'HOT', quoted_price: 85000, quoted_currency_code: 'USD'},
+   ],
+  }};
+ });
+ const mapped = api.mapLead({
+  id: 'lead-multi',
+  name: 'Carla',
+  interests: [
+   {id: 'int-1', project_id: 'proj-1', project_name: 'Santa Emilia', property_id: null, operation: 'SALE', category: 'LOT', status: 'ACTIVE', interest_level: 'HIGH'},
+   {id: 'int-2', project_id: 'proj-2', project_name: 'Valle Verde', property_id: 'prop-2', property_title: 'Lote 7', unit_number: '7', sector_name: 'A', operation: 'SALE', category: 'LOT', status: 'NEGOTIATING', interest_level: 'HOT', quoted_price: 85000, quoted_currency_code: 'USD'},
+  ],
+ });
+ assert.equal(mapped.interests.length, 2);
+ assert.equal(mapped.interests[0].projectId, 'proj-1');
+ assert.equal(mapped.interests[0].projectName, 'Santa Emilia');
+ assert.equal(mapped.interests[0].propertyId, undefined);
+ assert.equal(mapped.interests[1].unitId, 'prop-2');
+ assert.equal(mapped.interests[1].status, 'negotiation');
+ assert.equal(mapped.interests[1].price, 85000);
+
+ await api.createEverpropLeadInterest('lead-multi', {projectId: 'proj-1', category: 'loteo', notes: 'Solo proyecto'});
+ assert.match(calls.at(-1).url, /\/api\/v1\/admin\/leads\/lead-multi\/interests$/);
+ assert.equal(calls.at(-1).method, 'POST');
+ assert.deepEqual(calls.at(-1).body, {project_id: 'proj-1', property_id: null, operation: 'SALE', category: 'LOT', preferences: null, notes: 'Solo proyecto'});
+
+ await api.updateEverpropLeadInterest('lead-multi', 'int-1', {projectId: 'proj-1', propertyId: 'prop-2'});
+ assert.match(calls.at(-1).url, /\/api\/v1\/admin\/leads\/lead-multi\/interests\/int-1$/);
+ assert.equal(calls.at(-1).method, 'PATCH');
+ assert.equal(calls.at(-1).body.property_id, 'prop-2');
+
+ await api.deleteEverpropLeadInterest('lead-multi', 'int-1');
+ assert.match(calls.at(-1).url, /\/api\/v1\/admin\/leads\/lead-multi\/interests\/int-1$/);
+ assert.equal(calls.at(-1).method, 'DELETE');
+});

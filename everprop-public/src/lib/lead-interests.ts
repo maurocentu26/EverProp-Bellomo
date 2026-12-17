@@ -165,12 +165,30 @@ export function getInterestAssetIds(interests: LeadInterest[]) {
   return unique(interests.flatMap((interest) => [interest.propertyId, interest.unitId]));
 }
 
+export function formatInterestLabel(
+  interest: LeadInterest,
+  project?: { name?: string },
+  property?: { title?: string; unitNumber?: string; sectorName?: string },
+): string {
+  const projectLabel = optionalText(project?.name) || optionalText(interest.projectName);
+  const unit = optionalText(property?.unitNumber) || optionalText(interest.unitNumber);
+  const unitLabel = unit
+    ? `Lote / Unidad ${unit}`
+    : optionalText(property?.title) || optionalText(interest.propertyTitle);
+  if (projectLabel && unitLabel) {
+    return unitLabel.toLowerCase().includes(projectLabel.toLowerCase())
+      ? unitLabel
+      : `${projectLabel} · ${unitLabel}`;
+  }
+  return projectLabel || unitLabel || "Sin interés vinculado";
+}
+
 export function getInterestPendingFields(interest: LeadInterest) {
+  const hasProject = Boolean(interest.projectId || interest.projectName);
   return [
     !interest.category ? "Categoría" : null,
-    !interest.projectId ? "Proyecto" : null,
-    !interest.propertyId ? "Activo" : null,
-    !interest.unitId ? "Unidad" : null,
+    !hasProject ? "Proyecto" : null,
+    !hasProject && !interest.propertyId ? "Activo" : null,
     !interest.preferences ? "Preferencias" : null,
     !interest.notes ? "Notas" : null,
   ].filter((item): item is string => item !== null);

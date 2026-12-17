@@ -179,6 +179,54 @@ final class LeadInterestsTest extends TestCase
         $this->assertSame('CONVERTED', DB::table('lead_properties')->where('tenant_id', $tenant->id)->where('lead_id', $leadId)->value('status'));
     }
 
+    /** EVP-301: index returns 1..N interests per lead (including project-only), isolated by tenant and role. */
+    public function test_index_returns_multiple_interests_including_project_only_and_respects_tenant_and_role(): void
+    {
+        [$tenantA, $advisorA, $leadUuidA] = $this->fixture();
+        $projectA1 = $this->project($tenantA->id);
+        $projectA2 = $this->project($tenantA->id);
+        $projectA1Uuid = (string) DB::table('projects')->where('id', $projectA1)->value('public_id');
+        $projectA2Uuid = (string) DB::table('projects')->where('id', $projectA2)->value('public_id');
+        $unitA2 = $this->property($tenantA->id, $projectA2, '7B');
+
+        $this->as($advisorA, $tenantA)->postJson("/api/v1/admin/leads/$leadUuidA/interests", [
+            'operation' => 'SALE',
+            'project_id' => $projectA1Uuid,
+            'notes' => 'Solo proyecto',
+        ])->assertCreated();
+
+        $this->as($advisorA, $tenantA)->postJson("/api/v1/admin/leads/$leadUuidA/interests", [
+            'operation' => 'SALE',
+            'project_id' => $projectA2Uuid,
+            'property_id' => $unitA2,
+            'quoted_price' => 120000,
+            'quoted_currency_code' => 'USD',
+            'participants' => [
+                ['role' => 'COTITULAR', 'name' => 'Ana Garante', 'document' => '30111222', 'phone' => '+5493875550000', 'income' => 900000],
+            ],
+        ])->assertCreated();
+
+        $indexA = $this->as($advisorA, $tenantA)->getJson('/api/v1/admin/leads')->assertOk();
+        $indexA->assertJsonCount(2, 'data.0.interests');
+        $indexA->assertJsonPath('data.0.interests.0.project_id', $projectA1Uuid);
+        $indexA->assertJsonPath('data.0.interests.0.property_id', null);
+        $indexA->assertJsonPath('data.0.interests.1.project_id', $projectA2Uuid);
+        $indexA->assertJsonPath('data.0.interests.1.property_id', $unitA2);
+        $indexA->assertJsonPath('data.0.interests.1.unit_number', '7B');
+
+        $readOnlyA = User::factory()->for($tenantA)->create(['role_code' => RoleCode::READ_ONLY->value]);
+        $roIndex = $this->as($readOnlyA, $tenantA)->getJson('/api/v1/admin/leads')->assertOk();
+        $roIndex->assertJsonCount(2, 'data.0.interests');
+        $roIndex->assertJsonPath('data.0.interests.1.quoted_price', null);
+        $roIndex->assertJsonPath('data.0.interests.1.participants.0.document', null);
+        $roIndex->assertJsonPath('data.0.interests.1.participants.0.phone', null);
+        $roIndex->assertJsonPath('data.0.interests.1.participants.0.income', null);
+
+        [$tenantB, $advisorB] = $this->fixture();
+        $indexB = $this->as($advisorB, $tenantB)->getJson('/api/v1/admin/leads')->assertOk();
+        $indexB->assertJsonCount(0, 'data.0.interests');
+    }
+
     /** @return array{Tenant, User, string, int} */
     private function fixture(string $visibility = 'ALL'): array
     {
@@ -228,6 +276,11 @@ final class LeadInterestsTest extends TestCase
 
     private function as(User $user, Tenant $tenant): self
     {
+        $this->app['auth']->forgetGuards();
+        foreach ($this->app['router']->getRoutes()->getRoutes() as $route) {
+            $route->flushController();
+        }
+
         return $this->actingAs($user)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
     }
 }

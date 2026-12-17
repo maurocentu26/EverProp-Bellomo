@@ -451,16 +451,44 @@ export default function AdvisorCockpit() {
 
   // One place for the selected property, WhatsApp text and phone: rows and focus cards must agree.
   function contactFor(lead: Lead) {
-    const propertyIds = [...new Set([...(lead.propertyIds ?? []), ...(lead.interests ?? []).map(interest => interest.propertyId || interest.unitId).filter((id): id is string => Boolean(id))])];
-    const propertyId = selectedProperties[lead.id] || propertyIds[0];
-    const interest = lead.interests?.find(entry => entry.propertyId === propertyId || entry.unitId === propertyId);
-    const property = properties.find(entry => entry.id === propertyId);
-    const project = projects.find(entry => entry.id === (property?.projectId || interest?.projectId || lead.projectId));
-    const propertyLabel = interestLabel(property, interest, project);
+    const interests = lead.interests ?? [];
+    const fallbackIds = interests.length === 0 ? (lead.propertyIds ?? []) : [];
+    const interestItems = interests.length > 0
+      ? interests.map((entry) => {
+          const itemPropId = entry.unitId || entry.propertyId;
+          const itemProp = itemPropId ? properties.find((p) => p.id === itemPropId) : undefined;
+          const itemProject = projects.find((proj) => proj.id === (itemProp?.projectId || entry.projectId || lead.projectId));
+          return {
+            key: entry.id,
+            propertyId: itemPropId,
+            interest: entry,
+            property: itemProp,
+            project: itemProject,
+            label: interestLabel(itemProp, entry, itemProject),
+          };
+        })
+      : fallbackIds.map((id) => {
+          const itemProp = properties.find((p) => p.id === id);
+          const itemProject = projects.find((proj) => proj.id === (itemProp?.projectId || lead.projectId));
+          return {
+            key: id,
+            propertyId: id,
+            interest: undefined,
+            property: itemProp,
+            project: itemProject,
+            label: interestLabel(itemProp, undefined, itemProject),
+          };
+        });
+    const selectedKey = selectedProperties[lead.id] || interestItems[0]?.key || "";
+    const selected = interestItems.find((item) => item.key === selectedKey) ?? interestItems[0];
+    const property = selected?.property;
+    const interest = selected?.interest;
+    const project = selected?.project ?? projects.find((entry) => entry.id === lead.projectId);
+    const propertyLabel = selected?.label || interestLabel(property, interest, project);
     const message = leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propertyLabel });
-    // Para los modales: solo un inmueble real, nunca "Sin inmueble vinculado".
-    const workedPropertyLabel = propertyId && interestParts(property, interest, project).length ? propertyLabel : undefined;
-    return { propertyIds, propertyId, interest, property, project, propertyLabel, workedPropertyLabel, message, phone: lead.phone?.replace(/[^+0-9]/g, "") };
+    // Para los modales: solo un inmueble o proyecto real, nunca "Sin inmueble vinculado".
+    const workedPropertyLabel = selected && interestParts(property, interest, project).length ? propertyLabel : undefined;
+    return { interestItems, selectedKey, propertyId: selected?.propertyId, interest, property, project, propertyLabel, workedPropertyLabel, message, phone: lead.phone?.replace(/[^+0-9]/g, "") };
   }
   function contactActions(lead: Lead, phone: string | undefined, message: string) {
     return phone ? <><a className="mi-day-secondary" href={`https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" title="WhatsApp"><MessageCircle aria-hidden /><span className="day-action-label">WhatsApp</span></a><a className="mi-day-primary" href={`tel:${phone}`} onClick={() => setFollowUpLead(lead)}><Phone aria-hidden />Llamar</a></> : <Link className="mi-day-primary" href={`/admin/leads/${lead.id}`}>Ver cliente</Link>;
@@ -555,7 +583,7 @@ export default function AdvisorCockpit() {
             {skipFirst && priorityQueue.length === 1 && <p className="day-mobile-only day-muted">No hay más en {activeFocus?.label.toLowerCase()}. Deslizá arriba para ver el siguiente semáforo.</p>}
             {priorityQueue.slice(0, visibleLeadCount).map(item => {
               const { lead } = item;
-              const { propertyIds, propertyId, interest, property, project, message, phone } = contactFor(lead);
+              const { interestItems, selectedKey, interest, property, project, message, phone } = contactFor(lead);
               const status = item.isOverdue ? "Vencido" : item.isDueToday ? "Vence hoy" : item.isNew ? "Sin contacto previo" : "Al día";
               const color = item.isOverdue ? "day-rose" : item.isDueToday ? "day-amber" : item.isNew ? "day-blue" : "day-green";
               const lastInteractionAt = [item.state.lastContactAt, getLeadFollowUps(followUps, lead.id, lead.companyId)[0]?.occurredAt,
@@ -564,12 +592,9 @@ export default function AdvisorCockpit() {
               ].find(value => value && !Number.isNaN(parseArgentinaDate(value).getTime()));
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
-                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><DropdownMenu><DropdownMenuTrigger type="button" className="day-mobile-more lead-more-trigger" aria-label={`Más acciones para ${lead.name}`}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={6} className="lead-more-menu"><DropdownMenuItem onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden="true" />Registrar resultado</DropdownMenuItem><DropdownMenuItem render={<Link href={`/admin/leads/${lead.id}`} />}><Eye aria-hidden="true" />Ver ficha</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div><div className="day-person-badges"><span className={cn("day-chip", color)}>{status}</span><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} /></div><div className="day-property-box">{propertyIds.length <= 1 && <p className="day-property"><InterestText parts={interestParts(property, interest, project)} /></p>}{propertyIds.length > 1 && <label className="day-property-select"><span>Inmueble ({propertyIds.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={propertyId} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{propertyIds.map(id => {
-                    const optionProperty = properties.find(entry => entry.id === id);
-                    const optionInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
-                    const optionProject = projects.find(entry => entry.id === (optionProperty?.projectId || optionInterest?.projectId || lead.projectId));
-                    return <option key={id} value={id}>{interestLabel(optionProperty, optionInterest, optionProject)}</option>;
-                  })}</select></label>}</div>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : null}
+                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><DropdownMenu><DropdownMenuTrigger type="button" className="day-mobile-more lead-more-trigger" aria-label={`Más acciones para ${lead.name}`}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={6} className="lead-more-menu"><DropdownMenuItem onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden="true" />Registrar resultado</DropdownMenuItem><DropdownMenuItem render={<Link href={`/admin/leads/${lead.id}`} />}><Eye aria-hidden="true" />Ver ficha</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div><div className="day-person-badges"><span className={cn("day-chip", color)}>{status}</span><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} /></div><div className="day-property-box">{interestItems.length <= 1 && <p className="day-property"><InterestText parts={interestParts(property, interest, project)} /></p>}{interestItems.length > 1 && <label className="day-property-select"><span>Intereses ({interestItems.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={selectedKey} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{interestItems.map(option => (
+                    <option key={option.key} value={option.key}>{option.label}</option>
+                  ))}</select></label>}</div>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : null}
                   <p className="day-stage">Etapa: <strong>{STAGE_OPTIONS.find(option => option.id === (interest?.status || lead.stage))?.label ?? "Nuevo"}</strong></p></div>
                 <div className="day-row-actions">
                   {contactActions(lead, phone, message)}
