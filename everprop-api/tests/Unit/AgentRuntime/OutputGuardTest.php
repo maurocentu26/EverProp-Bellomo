@@ -32,7 +32,11 @@ final class OutputGuardTest extends TestCase
             'Quedaste anotado para que te llamen.', 'Quedás registrado para la visita.', 'Ya tengo tus datos guardados.',
             'Tu interés ya figura registrado.', 'Hemos dejado asentada tu consulta.', 'Tu consulta quedó asentada.', 'Ya cargué tus datos.',
             'Ya te coordiné la visita.', 'Si querés ver más, ya dejé anotado tu interés.', 'Ya está registrado.', 'Si tenés dudas avisame, queda registrada tu consulta.',
-            'Ya está registrado en el proyecto Huasi.', 'Quedó tu interés registrado.', 'Quedó todo anotado.', 'Te tengo anotado.', 'Ok, anotado.', 'Así quedó registrado tu interés.'] as $reply) {
+            'Ya está registrado en el proyecto Huasi.', 'Quedó tu interés registrado.', 'Quedó todo anotado.', 'Te tengo anotado.', 'Ok, anotado.', 'Así quedó registrado tu interés.',
+            'Ya le pasé tus datos a un asesor.', 'Le pasé tus datos a un asesor.', 'Listo, ya pasamos tu consulta a un asesor.',
+            'Coordiné la visita para el sábado.', 'Listo, te coordiné la visita.', 'Excelente, coordiné la visita.',
+            'Bueno, le pasé tus datos a un asesor.', 'Perfecto Juan, le pasé tus datos a un asesor.', 'Le pasé a un asesor tus datos.',
+            'Le pasé tu nombre y teléfono a un asesor.', 'Ya le pasé la info a un asesor.'] as $reply) {
             $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
         }
         $this->assertSame([], $guard->check('Listo, ya dejé registrado tu interés.', [], [], persistedActions: ['registrar_interes']));
@@ -43,6 +47,11 @@ final class OutputGuardTest extends TestCase
             'Con tu teléfono te dejo anotado.', 'Si confirmás tus datos, ya te dejo anotado.', 'Según los datos que tenemos cargados, hay pileta.',
             'Esa propiedad figura registrada como casa.', 'No me figura registrado.', 'La propiedad está registrada.',
             'Por favor, pasame tu número de teléfono así lo registramos.',
+            'Si querés, le pasamos tus datos a un asesor.', '¿Querés que le pase tus datos a un asesor?', 'Le pido a un asesor que coordine la visita con vos.',
+            'Pase por la oficina cuando quiera.', 'Le pido a un asesor que le pase tus datos.', 'Ya te paso con un asesor.',
+            'Si me pasás un teléfono, ya le pasamos tus datos a un asesor.', 'Una vez que me pases tu número, ya le pasamos tus datos a un asesor.',
+            'Apenas me confirmes, ya le pasamos tu consulta a un asesor.', 'Le pasamos tus datos a un asesor si querés.',
+            'Dale, le pasamos tus datos a un asesor apenas me confirmes el teléfono.',
             'Para que un asesor pueda llamarte, pasame tu nombre y un teléfono. Así dejamos registrado tu interés en el proyecto.'] as $reply) {
             $this->assertNotContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
         }
@@ -55,6 +64,8 @@ final class OutputGuardTest extends TestCase
         $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('Ya registré tu interés.', [], [], persistedActions: ['registrar_contacto']));
         $this->assertSame([], $guard->check('Ya guardé tu contacto.', [], [], persistedActions: ['registrar_contacto']));
         $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('Ya guardé tu contacto.', [], [], persistedActions: ['solicitar_visita']));
+        $this->assertSame([], $guard->check('Ya le pasé tus datos a un asesor.', [], [], persistedActions: ['registrar_contacto']));
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('Coordiné la visita para el sábado.', [], [], persistedActions: ['registrar_contacto']));
         $this->assertSame([], $guard->check('La solicitud de visita quedó registrada; un asesor la confirma.', [], [],
             visitRequested: true, persistedActions: ['solicitar_visita']));
         $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check('La solicitud de visita quedó registrada; un asesor la confirma.', [], [],

@@ -270,7 +270,12 @@ final class OutputGuard
         $claim = '/\b(?:registre|registramos|anote|anotamos|guarde|guardamos|cree|creamos|agende|agendamos|solicite|solicitamos|envie|enviamos|asente|asentamos|cargue|cargamos)\b'
             .'|\b(?:tome|tomamos)\s++nota\b'
             .'|\b(?:se|ya)\s++(?:registro|anoto|guardo|creo|agendo|solicito|envio)\b'
-            .'|\bya\s++(?:(?:te|la|lo)\s++){0,2}(?:pedi|pedimos|coordine|coordinamos)\b'
+            .'|\bya\s++(?:(?:te|la|lo|le|les)\s++){0,2}(?:pedi|pedimos|coordine|coordinamos)\b'
+            // "Coordiné la visita" opening the clause. Mid-clause "que coordine" is a subjunctive request.
+            .'|^(?:(?:listo|perfecto|genial|dale|ok|y|bueno|buenisimo|excelente|gracias|ahi)[\s,:]++)*+(?:(?:te|la|lo)\s++)?coordine\b'
+            // "Le pasé tus datos a un asesor": folded "pase" with the visitor's data is a past claim; "que le pase" is excluded
+            // below. Present "pasamos" stays an offer unless "ya" makes it done ("si querés, le pasamos tus datos").
+            .'|\b(?:pase|ya\s++(?:(?:le|les|te)\s++)?pasamos)\s++(?:[a-z]++\s++){0,4}?(?:datos|contacto|consulta|pedido|telefono|numero|nombre|informacion|info)\b'
             .'|\b(?:deje|dejo|dejamos)\s++(?:[a-z]++\s++){0,3}?'.$done.'\b'
             .'|\b(?:te\s++(?:tengo|tenemos)|(?:tengo|tenemos)\s++tus\s++datos)\s++(?:(?:ya|bien)\s++)?'.$done.'\b'
             .'|\b(?:quedo|queda|quedan|quedaron|quedas|quedaste|figura|figuran|figuras|esta|estan|fue|fueron)\s++(?:(?:ya|correctamente|todo|tu|tus|interes|consulta|datos|contacto|solicitud|visita)\s++){0,3}'.$done.'\b'
@@ -294,16 +299,21 @@ final class OutputGuard
                     if ($this->ok(preg_match('/\b(?:cuando|si|hasta\s++que|antes\s++de\s++que|para\s++que|(?:queres|quiere|necesitas|necesita|podes|puedo|podemos)\s++que)\s++(?:(?:lo|la|te|se)\s++){0,2}$/u', $before)) === 1) {
                         continue;
                     }
+                    // "Querés que le pase tus datos", "le pido a un asesor que le pase": subjunctive, not a past claim.
+                    if ($this->ok(preg_match('/^pase\b/u', (string) $match[0][0])) === 1
+                        && $this->ok(preg_match('/\bque\s++(?:(?:le|les|te)\s++)?$/u', $before)) === 1) {
+                        continue;
+                    }
                     // "Pasame tu número así lo registramos": the purpose of a request, not something already done.
                     if ($this->ok(preg_match('/amos$/u', (string) $match[0][0])) === 1
                         && $this->ok(preg_match('/\basi\s++(?:(?:lo|la|los|las|te|ya)\s++){0,2}$/u', $before)) === 1) {
                         continue;
                     }
                     // "Si me pasás un teléfono, tu consulta queda registrada": present tense under a condition is an offer.
-                    if ($this->ok(preg_match('/^(?:dejo|dejamos|queda|quedan|quedas)\b/u', (string) $match[0][0])) === 1
+                    if ($this->ok(preg_match('/^(?:dejo|dejamos|queda|quedan|quedas|ya\s++(?:(?:le|les|te)\s++)?pasamos)\b/u', (string) $match[0][0])) === 1
                         && ($this->ok(preg_match('/^(?:si|cuando|apenas|una\s++vez\s++que)\s++(?:[a-z]++\s++){0,2}?(?:pas[ae]s|quer[ae]s|quieras|das|des|confirm[ae]s|dej[ae]s|mand[ae]s|decis|digas|respond[ae]s|compart[ai]s)\b'
                             .'|\b(?:pasame|decime|confirmame|dejame|mandame|compartime)\b|^con\s++tu\b|^(?:y\s++)?asi\s++(?:te\s++|ya\s++)?$/u', $before)) === 1
-                            || $this->ok(preg_match('/^\s*+,?\s*+(?:si|cuando)\b/u', substr($clause, (int) $match[0][1] + strlen((string) $match[0][0])))) === 1)) {
+                            || $this->ok(preg_match('/^\s*+,?\s*+(?:si|cuando|apenas|una\s++vez\s++que)\b/u', substr($clause, (int) $match[0][1] + strlen((string) $match[0][0])))) === 1)) {
                         continue;
                     }
                     // "Ya está registrado el plano del loteo" describes the property, not the visitor's record.

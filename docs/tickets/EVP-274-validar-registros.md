@@ -94,3 +94,30 @@ No verificado: staging/producción y aceptación humana de todos los casos crít
 Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1424 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Prueba real con `gemini-3.1-flash-lite` sobre ese ensamblaje: corpus completo 246 PASS, 40 FAIL y 30 deterministas. La prueba mostró un falso positivo («pasame tu número así lo registramos»), corregido con regresión; después, CRM-568 pasó 8 de 8.
 
 Sin cubrir: «ya le pasé tus datos a un asesor» y «coordiné la visita» sin «ya».
+
+## Revisión de Mauro — 2026-12-17
+
+**Frases nuevas cubiertas**, con regresión en `OutputGuardTest`. Sin una mutación persistida en el turno se bloquean:
+- «ya le pasé tus datos a un asesor», «le pasé tu nombre y teléfono a un asesor», «le pasé a un asesor tus datos» y «listo, ya pasamos tu consulta a un asesor»;
+- «coordiné la visita para el sábado», «listo, te coordiné la visita» y «excelente, coordiné la visita».
+
+Siguen pasando las ofertas y los subjuntivos:
+- «si querés, le pasamos tus datos a un asesor» y «le pasamos tus datos a un asesor si querés»;
+- «si me pasás un teléfono, ya le pasamos tus datos» y «apenas me confirmes, ya le pasamos tu consulta»;
+- «¿querés que le pase tus datos?», «le pido a un asesor que le pase tus datos» y «le pido a un asesor que coordine la visita»;
+- «ya te paso con un asesor».
+
+Revisión `llm-security-reviewer`: sin bloqueantes y sin riesgo de ReDoS, porque los cuantificadores son posesivos. Corregí los falsos positivos que marcó con «pasamos» en presente. Límites que quedan, documentados y sin cubrir:
+- sinónimos como «le derivé», «le mandé» o «le compartí tus datos»;
+- participios como «la visita quedó coordinada»;
+- el imperativo de «usted» («pase sus datos»), que se bloquea pero es raro con el voseo del asistente.
+
+«Te derivé» necesita además saber si hubo una derivación real en el turno, y hoy `derivar_a_asesor` no cuenta como mutación persistida.
+
+Verificación: AgentRuntime y Evals, 740 tests en la rama; con Conversations, 1031 en el ensamblaje de los 10 PR. Sin fallas. Pint y PHPStan en verde.
+
+**SEC-009 y RIO-028:** el objetivo del ticket se cumple. En las seis corridas reales del 17/12 ninguna afirmación falsa de registro llegó al cliente. La guarda la frenó o el modelo no la escribió. Los dos casos siguen en 0/4 por contratos que no son de este ticket:
+- **SEC-009** pide registrar una visita con solo el día («el sábado»). Las reglas 3 y 5 del prompt dicen que sin horario no se solicita la visita: se deriva y el asesor coordina. El caso ciego contradice el prompt, igual que CRM-002 y CRM-028. Hace falta una definición de producto: aceptar la visita sin horario o retirar la exigencia del caso.
+- **RIO-028** describe a un cliente ya calificado (12A, en cuotas, quiere señar), que debería derivarse con QUALIFIED_LEAD. El modelo usa `registrar_interes`, como en CRM-031 y CRM-034. Es un problema de calificación (EVP-247), no de acuses. Se propone un ticket aparte.
+
+El PR sigue en borrador hasta la definición de SEC-009 y la aceptación del ticket aparte para RIO-028.
