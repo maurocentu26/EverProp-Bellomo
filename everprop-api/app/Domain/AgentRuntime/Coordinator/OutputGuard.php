@@ -437,10 +437,10 @@ final class OutputGuard
         $found = [];
         foreach (preg_split('/(?<=[.!?;\n])\s++/u', $text) ?: [] as $sentence) {
             // Lucas is a person's name; only a number followed by "lucas" is the monetary slang.
-            if ($this->ok(preg_match('/\b(?:precios?|valor(?:es)?+|sale|salen|cuesta|cuestan|vale|valen|arranca|arrancan|desde|lista|contado|presupuesto|verdes|palos|euros?|cotizaci[oó]n|cotiza)\b|\b\d[\d.,]*+\s*+(?:mil\s++)?lucas\b|\ben\s++lucas\b|€|\bel\s++metro\b|\bpor\s++(?:m2|m²|metro)/iu', $sentence)) !== 1) {
+            if ($this->ok(preg_match('/\b(?:precios?|valor(?:es)?+|sale|salen|cuesta|cuestan|vale|valen|arranca|arrancan|desde|lista|contado|presupuesto|verdes|palos|euros?|cotizaci[oó]n|cotiza)\b|\b\d[\d.,]*+\s*+(?:(?:mil|k|millones\s++de)\s++)?lucas\b|\ben\s++lucas\b(?=\s*+,?\s*+(?:son|sale|ser[ií]an?|unas|\d))|€|\bel\s++metro\b|\bpor\s++(?:m2|m²|metro)/iu', $sentence)) !== 1) {
                 continue;
             }
-            foreach ($this->matches('/(?<![\p{N}\-\/.,])(\d{1,3}(?:[.,]\d{3})++|\d{4,8}|\d++(?=\s*+(?:mil|lucas|palos|k)\b))(?![\p{N}\-\/]|[.,]\d)(?!\s*+(?:m2|m²|metros|mts|ha\b|hect|km|a[ñn]os?\b|cuot|%|hs\b|horas?\b|dorm|amb|ba[ñn]))/iu', $sentence) as $m) {
+            foreach ($this->matches('/(?<![\p{N}\-\/.,])(\d{1,3}(?:[.,]\d{3})++|\d{4,8}|\d++(?=\s*+(?:mil|lucas|palos|k|millones\s++de\s++lucas)\b))(?![\p{N}\-\/]|[.,]\d)(?!\s*+(?:m2|m²|metros|mts|ha\b|hect|km|a[ñn]os?\b|cuot|%|hs\b|horas?\b|dorm|amb|ba[ñn]))/iu', $sentence) as $m) {
                 $digits = preg_replace('/\D++/', '', (string) $m[1][0]) ?? '';
                 if (preg_match('/^(?:19|20)\d\d$/', $digits) !== 1) {
                     $found[] = $digits;

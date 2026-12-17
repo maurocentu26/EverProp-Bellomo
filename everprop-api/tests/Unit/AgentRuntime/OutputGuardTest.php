@@ -47,9 +47,10 @@ final class OutputGuardTest extends TestCase
     public function test_monetary_slang_stays_blocked_with_joined_and_unicode_whitespace(): void
     {
         foreach (['Son 100 lucas.', "Son 100\nlucas.", 'Son 100lucas.', "Son 100\u{00A0}lucas.",
-            'Son unas 100 mil lucas.', 'En lucas son 45000.'] as $reply) {
+            'Son unas 100 mil lucas.', 'En lucas son 45000.', 'Son 2 millones de lucas.'] as $reply) {
             $this->assertContains('UNSUPPORTED_AMOUNT', (new OutputGuard)->check($reply, [], []), $reply);
         }
+        $this->assertNotContains('UNSUPPORTED_AMOUNT', (new OutputGuard)->check('Podés confiar en Lucas, su interno es 4555.', [], []));
     }
 
     public function test_guard_diagnostics_only_identify_closed_rules_without_the_candidate(): void
