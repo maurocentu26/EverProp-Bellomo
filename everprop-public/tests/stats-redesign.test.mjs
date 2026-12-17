@@ -48,7 +48,7 @@ test('EVP-76 advisor labels remain readable without color and unavailable averag
 test('EVP-76 existing route and permission gate, no internal notice or fabricated metrics, responsive containment',()=>{
  const page=read('../src/app/admin/estadisticas/page.tsx'),css=read('../src/app/admin-design.css');
  assert.match(page,/user.source === "api" && \["TENANT_ADMIN", "SALES_MANAGER"\]/);
- assert.match(page,/loadCommercialStatistics\(filters, controller.signal\)/);
+ assert.match(page,/loadCommercialStatistics\(\{ \.\.\.filters, includeTable \}, controller.signal\)/);
  assert.match(page,/Reservas del período<\/dt><dd>Sin datos/);
  assert.match(page,/Montos y moneda de operaciones<\/dt><dd>Sin datos/);
  assert.doesNotMatch(page,/Base con datos de prueba|Datos de muestra|QA|total.simulated_leads/);
@@ -143,7 +143,7 @@ test('EVP-76 mock renders sample without API calls, filters dates/advisors and s
 test('EVP-159 Equipo table mobile data-labels match column headers including En cartera',async()=>{
  const page=statisticsPage({mock:true,user:{role:'ADMIN',source:'mock'}});
  page.render();await page.load();let tree=page.render();
- nodes(tree).find(n=>n.type==='button'&&text(n)==='Equipo').props.onClick();
+ tree.props.onValueChange('Equipo');
  tree=page.render();
  // EVP-272: Equipo also shows main's "Cartera actual por asesor" table; check the first (period) table only.
  const table=nodes(tree).find(n=>n.type==='table');

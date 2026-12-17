@@ -3,6 +3,7 @@
 namespace App\Domain\CRM\Http\Controllers;
 
 use App\Domain\CRM\LeadAccessPolicy;
+use App\Domain\CRM\Services\CommercialStatisticsTable;
 use App\Domain\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
@@ -10,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 final class CommercialStatisticsController
@@ -21,12 +23,14 @@ final class CommercialStatisticsController
         $tenantId = $this->tenantContext->id();
         abort_unless((new LeadAccessPolicy)->statistics($request->user(), $tenantId), 403);
         $allTime = $request->boolean('all_time');
+        $advisorOnlyUnassigned = $request->input('advisor') === 'unassigned';
         $input = $request->validate([
             'tenant_id' => ['prohibited'],
             'all_time' => ['nullable', 'boolean'],
+            'include_table' => ['nullable', 'boolean'],
             'from' => $allTime ? ['nullable', 'date_format:Y-m-d'] : ['required', 'date_format:Y-m-d'],
             'to' => $allTime ? ['nullable', 'date_format:Y-m-d'] : ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
-            'advisor' => ['nullable', 'uuid'],
+            'advisor' => ['nullable', Rule::when($advisorOnlyUnassigned, ['in:unassigned'], ['uuid'])],
             'project_id' => ['nullable', 'uuid'],
             'project_ids' => ['sometimes', 'array', 'list', 'max:50'],
             'project_ids.*' => ['required', 'uuid'],
@@ -35,9 +39,10 @@ final class CommercialStatisticsController
         ]);
 
         $advisorId = null;
-        if (! empty($input['advisor'])) {
-            $advisorId = DB::table('users')->where('tenant_id', $tenantId)->where('public_id', $input['advisor'])->value('id');
-            abort_if($advisorId === null, 404);
+        if (! $advisorOnlyUnassigned && ! empty($input['advisor'])) {
+            $resolvedAdvisor = DB::table('users')->where('tenant_id', $tenantId)->where('public_id', $input['advisor'])->value('id');
+            abort_if($resolvedAdvisor === null, 404);
+            $advisorId = (int) $resolvedAdvisor;
         }
         $projectUuids = $input['project_ids'] ?? [];
         if (! empty($input['project_id'])) {
@@ -98,7 +103,10 @@ final class CommercialStatisticsController
             ->whereNull('l.deleted_at')
             ->when($stageId !== null, fn ($q) => $q->where('l.stage_id', $stageId))
             ->when($projectFilter, fn ($q) => $filterProjects($q, 'l'));
-        $baseLeads = (clone $attributedLeads)->when($advisorId !== null, fn ($q) => $q->where('l.assigned_user_id', $advisorId));
+
+        $baseLeads = (clone $attributedLeads)
+            ->when($advisorId !== null, fn ($q) => $q->where('l.assigned_user_id', $advisorId))
+            ->when($advisorOnlyUnassigned, fn ($q) => $q->whereNull('l.assigned_user_id'));
 
         if (! $allTime) {
             $fromDate = CarbonImmutable::parse((string) $input['from'], 'America/Argentina/Buenos_Aires')->startOfDay();
@@ -151,13 +159,15 @@ final class CommercialStatisticsController
         }
         $empty = array_fill_keys(['leads', 'active', 'won', 'lost', 'in_portfolio', 'attended', 'period_won', 'undated_won', 'conversations', 'answered', 'resolved', 'response_seconds', 'resolution_seconds', 'simulated_leads'], 0);
         $rows = [];
-        $rows[0] = ['id' => null, 'name' => 'Sin asignar'] + $empty;
+        $advisorLabels = [0 => ['id' => null, 'name' => 'Sin asignar']];
+        $rows[0] = $advisorLabels[0] + $empty;
         /** @var array<int, array{id: string|null, name: string, total_leads: int, active: int, active_contacted: int, won: int, lost: int}> $advisorCurrent */
         $advisorCurrent = [];
         $advisorCurrent[0] = ['id' => null, 'name' => 'Sin asignar', 'total_leads' => 0, 'active' => 0, 'active_contacted' => 0, 'won' => 0, 'lost' => 0];
         foreach ($users as $user) {
             $userId = (int) $user->id;
-            $rows[$userId] = ['id' => $user->public_id, 'name' => $user->display_name] + $empty;
+            $advisorLabels[$userId] = ['id' => (string) $user->public_id, 'name' => (string) $user->display_name];
+            $rows[$userId] = $advisorLabels[$userId] + $empty;
             $advisorCurrent[$userId] = ['id' => (string) $user->public_id, 'name' => (string) $user->display_name, 'total_leads' => 0, 'active' => 0, 'active_contacted' => 0, 'won' => 0, 'lost' => 0];
         }
 
@@ -205,7 +215,8 @@ final class CommercialStatisticsController
             ->selectRaw('MIN(COALESCE(sent_at, delivered_at, read_at, occurred_at))');
         $conversations = DB::table('conversations as c')->where('c.tenant_id', $tenantId)
             ->when(! $allTime, fn ($q) => $q->where('c.first_inbound_at', '>=', $from)->where('c.first_inbound_at', '<', $to))
-            ->when($advisorId, fn ($q) => $q->where('c.assigned_user_id', $advisorId))
+            ->when($advisorId !== null, fn ($q) => $q->where('c.assigned_user_id', $advisorId))
+            ->when($advisorOnlyUnassigned, fn ($q) => $q->whereNull('c.assigned_user_id'))
             ->when($projectFilter || $stageId !== null, fn ($q) => $q->whereExists(DB::table('leads as cl')->where('cl.tenant_id', $tenantId)
                 ->whereNull('cl.deleted_at')->whereColumn('cl.contact_id', 'c.contact_id')
                 ->when($stageId !== null, fn ($q) => $q->where('cl.stage_id', $stageId))
@@ -231,10 +242,10 @@ final class CommercialStatisticsController
             ->whereColumn('lead_id', 'l.id')
             ->where('type', '<>', 'note');
         $currentGroups = (clone $baseLeads)
-            ->select(['l.assigned_user_id', 's.code as stage_code'])
+            ->select(['l.assigned_user_id', 's.code as stage_code', 's.category as stage_category'])
             ->selectRaw('COUNT(*) as total')
             ->selectRaw('SUM(CASE WHEN EXISTS ('.$followedCurrent->selectRaw('1')->toSql().') THEN 1 ELSE 0 END) as attended_count', $followedCurrent->getBindings())
-            ->groupBy(['l.assigned_user_id', 's.code'])
+            ->groupBy(['l.assigned_user_id', 's.code', 's.category'])
             ->get();
 
         /** @var array<string, array{code: string, name: string, category: string, count: int, contacted: int}> $stageCounts */
@@ -260,10 +271,10 @@ final class CommercialStatisticsController
             $userKey = $group->assigned_user_id !== null && isset($advisorCurrent[(int) $group->assigned_user_id]) ? (int) $group->assigned_user_id : 0;
             $advisorCurrent[$userKey]['total_leads'] += $count;
             $currentTotal['total_leads'] += $count;
-            if ($code === 'WON') {
+            if ($group->stage_category === 'WON') {
                 $advisorCurrent[$userKey]['won'] += $count;
                 $currentTotal['won'] += $count;
-            } elseif ($code === 'LOST') {
+            } elseif ($group->stage_category === 'LOST') {
                 $advisorCurrent[$userKey]['lost'] += $count;
                 $currentTotal['lost'] += $count;
             } else {
@@ -294,7 +305,7 @@ final class CommercialStatisticsController
             }
         }
 
-        return response()->json(['data' => [
+        $data = [
             'total' => $this->metrics($total, $portfolioAvailable),
             'advisors' => $visible,
             'series' => array_values($series),
@@ -310,7 +321,14 @@ final class CommercialStatisticsController
             'from' => $fromLabel,
             'to' => $toLabel,
             'timezone' => 'America/Argentina/Buenos_Aires',
-        ]]);
+        ];
+        if ($request->boolean('include_table')) {
+            $tableFrom = $allTime ? $toDate->subDay()->startOfMonth()->subMonths(11) : $fromDate;
+            $data['table'] = (new CommercialStatisticsTable($tenantId, $tableFrom, $toDate, $advisorId, $advisorOnlyUnassigned))
+                ->build($attributedLeads, $baseLeads, $advisorLabels, $stageId !== null || $projectFilter);
+        }
+
+        return response()->json(['data' => $data]);
     }
 
     /** @param array<string, mixed> $row

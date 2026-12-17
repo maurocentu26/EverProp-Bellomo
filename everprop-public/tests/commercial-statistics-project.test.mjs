@@ -126,3 +126,44 @@ test('mock project groups overlap without duplicating and Sin proyecto can be co
   assert.equal(bothPlusNone.total.conversations, both.total.conversations + none.total.conversations);
   assert.equal(both.series.reduce((sum, row) => sum + row.leads, 0), both.total.leads);
 });
+
+test('table preview reconciles operations and new leads and distinguishes empty periods', () => {
+  const { loadSampleCommercialStatistics } = load('data/statistics-sample.ts');
+  const filters = { from: '2026-01-15', to: '2026-12-17', advisor: '', projectId: '', stage: '', allTime: true };
+  const { data } = loadSampleCommercialStatistics(filters);
+  const table = data.table;
+  assert.ok(table.months.length > 1 && table.months.length <= 12);
+  assert.equal(table.operations_by_project.total, table.operations_by_advisor.total);
+  assert.equal(table.operations_by_advisor.total, data.total.period_won);
+  assert.equal(table.new_leads_by_project.total, table.new_leads_by_advisor.total);
+  assert.equal(table.new_leads_by_advisor.total, data.total.leads);
+  assert.equal(table.interviews.length, table.months.length);
+  assert.equal(table.whatsapp.length, table.months.length);
+  const withoutProject = loadSampleCommercialStatistics({ ...filters, withoutProject: true }).data;
+  assert.ok(withoutProject.table.new_leads_by_project.total > 0);
+  assert.equal(withoutProject.table.new_leads_by_project.rows.map(row => row.name).join(","), "Sin proyecto");
+  assert.equal(withoutProject.table.new_leads_by_project.total, withoutProject.total.leads);
+  for (const month of table.months.keys()) {
+    assert.equal(table.operations_by_project.totals[month], table.operations_by_advisor.totals[month]);
+    assert.equal(table.new_leads_by_project.totals[month], table.new_leads_by_advisor.totals[month]);
+  }
+  const empty = loadSampleCommercialStatistics({ ...filters, allTime: false, from: '2020-01-01', to: '2020-01-31' }).data.table;
+  assert.equal(empty.months.join(','), '2020-01');
+  assert.equal(empty.new_leads_by_advisor.rows.length, 0);
+  assert.equal(empty.new_leads_by_advisor.total, 0);
+  assert.equal(empty.whatsapp[0], null);
+});
+
+test('the monthly tables are only requested by the Tabla view', async () => {
+  const queries = [];
+  const client = load('lib/commercial-statistics-api.ts', { '@/lib/everprop-api': { apiFetch: async url => {
+    queries.push(new URL(url, 'https://example.invalid').searchParams);
+    return { data: {} };
+  } } });
+  const filters = { from: '2026-10-01', to: '2026-10-31', advisor: 'unassigned', projectId: 'project-id' };
+  await client.loadCommercialStatistics(filters, new AbortController().signal);
+  await client.loadCommercialStatistics({ ...filters, includeTable: true }, new AbortController().signal);
+  assert.equal(queries[0].has('include_table'), false);
+  assert.equal(queries[1].get('include_table'), '1');
+  assert.equal(queries[1].get('advisor'), 'unassigned');
+});

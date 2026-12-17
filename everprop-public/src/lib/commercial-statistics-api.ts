@@ -15,6 +15,30 @@ export type CurrentPortfolioSnapshot = {
   by_stage: CurrentPortfolioStage[];
   by_advisor: CurrentPortfolioAdvisor[];
 };
+export type MonthlyStatisticsRow = {
+  id: string | null;
+  name: string;
+  values: (number | null)[];
+  total: number;
+};
+export type MonthlyStatisticsMatrix = {
+  rows: MonthlyStatisticsRow[];
+  totals: (number | null)[];
+  total: number;
+};
+export type CommercialStatisticsTable = {
+  months: string[];
+  from: string;
+  to: string;
+  portfolio_available: boolean;
+  operations_by_project: MonthlyStatisticsMatrix;
+  operations_by_advisor: MonthlyStatisticsMatrix;
+  new_leads_by_advisor: MonthlyStatisticsMatrix;
+  new_leads_by_project: MonthlyStatisticsMatrix;
+  portfolio_by_advisor: MonthlyStatisticsMatrix;
+  interviews: (number | null)[];
+  whatsapp: (number | null)[];
+};
 export type CommercialStatistics = {
   total: CommercialMetrics;
   has_simulated_data: boolean;
@@ -24,6 +48,7 @@ export type CommercialStatistics = {
   project_options?: { id: string; name: string }[];
   stage_options?: { code: string; name: string; category: string }[];
   current?: CurrentPortfolioSnapshot;
+  table?: CommercialStatisticsTable;
   all_time?: boolean;
   from: string; to: string; timezone: string;
 };
@@ -49,7 +74,7 @@ export function writeStatisticsProjects(params: URLSearchParams, selection: Stat
 }
 
 export function loadCommercialStatistics(
-  filters: { from: string; to: string; advisor: string; projectId?: string; stage?: string; allTime?: boolean } & Partial<StatisticsProjectSelection>,
+  filters: { from: string; to: string; advisor: string; projectId?: string; stage?: string; allTime?: boolean; includeTable?: boolean } & Partial<StatisticsProjectSelection>,
   signal: AbortSignal,
 ) {
   const params = new URLSearchParams();
@@ -63,5 +88,6 @@ export function loadCommercialStatistics(
   writeStatisticsProjects(params, { projectIds: filters.projectIds ?? [], withoutProject: !!filters.withoutProject });
   if (filters.projectId) params.set("project_id", filters.projectId);
   if (filters.stage) params.set("stage", filters.stage);
+  if (filters.includeTable) params.set("include_table", "1");
   return apiFetch<{ data: CommercialStatistics }>(`/api/v1/admin/commercial-statistics?${params}`, { signal });
 }
