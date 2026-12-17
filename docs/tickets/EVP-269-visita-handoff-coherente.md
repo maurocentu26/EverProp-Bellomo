@@ -46,3 +46,9 @@ La regresión determinista prueba el efecto persistido frente al fallo observado
 - No se desplegó ni se probó producción. El SHA efectivo de staging seguía sin verificación independiente al cerrar EVP-263.
 - El arreglo deriva cualquier fallo de `solicitar_visita` mediante el fallback existente, incluso si el error podría resolverse corrigiendo datos en otro turno. No se amplía el flujo de recuperación dentro de este ticket.
 - `failToHuman()` conserva su tratamiento existente del run ante conflictos de control; la prueba acredita que no se reemplaza al asesor ni se envía un aviso de una época anterior.
+
+## Revisión de Mauro — 2026-12-17
+
+Decisión vigente, sin cambios en este ticket: cualquier fallo de `solicitar_visita` deriva de inmediato, incluso los que se podrían corregir en otro turno (falta de contacto o fecha inválida). Se elige así porque derivar es el camino seguro: el asesor recibe la conversación y no queda una promesa sin respaldo. El costo es una derivación evitable, visible en CRM-011 (visita a una unidad no publicada).
+
+Para distinguir errores recuperables se propone un ticket aparte. Sin ese ticket, el comportamiento queda como está. Con esto, el PR pasa a revisión.
