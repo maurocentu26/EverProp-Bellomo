@@ -88,3 +88,11 @@ Integración: las ramas separadas pisan PromptBuilder, Coordinator, ContactDetai
 La evidencia Gemini corresponde al ensamblaje con EVP-271 y los seis tickets. Los tests de persistencia no garantizan que toda primera pregunta del modelo sea ideal; conservar revisión humana.
 
 No verificado: staging/producción y aceptación humana de todos los casos críticos. Riesgo real: conflictos de integración y fallos/contratos pendientes explícitos; mantener el PR en borrador hasta resolverlos.
+
+## Prueba posterior y correcciones — 2026-12-17
+
+Pedidos cotidianos no reconocidos («¿Me puede llamar un asesor?», «contactame por WhatsApp», «espero tu llamado») derivaban sin confirmar los datos. Rechazos («dejen de llamarme», «no quiero que nadie me llame») y cancelaciones («no tengo teléfono», «mejor sigamos por acá») ahora cortan el pedido.
+
+Verificación: rama con `origin/develop` `c0e5c5b` integrado, 1424 tests pasados y 2 omitidos (evals reales), PHPStan, Pint y `evals/validate.mjs` en verde. El ensamblaje local de los 10 PR (EVP-268 a 271 y 274 a 279) pasó 1474 tests. Sin llamadas a Gemini todavía: la prueba real de esta versión está pendiente.
+
+El mismo detector está en EVP-277: integrar ambos sin elegir una versión vieja de `ContactDetails.php`.
