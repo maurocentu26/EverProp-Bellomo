@@ -32,7 +32,7 @@ final class OutputGuardTest extends TestCase
             'Quedaste anotado para que te llamen.', 'Quedás registrado para la visita.', 'Ya tengo tus datos guardados.',
             'Tu interés ya figura registrado.', 'Hemos dejado asentada tu consulta.', 'Tu consulta quedó asentada.', 'Ya cargué tus datos.',
             'Ya te coordiné la visita.', 'Si querés ver más, ya dejé anotado tu interés.', 'Ya está registrado.', 'Si tenés dudas avisame, queda registrada tu consulta.',
-            'Ya está registrado en el proyecto Huasi.', 'Quedó tu interés registrado.', 'Quedó todo anotado.', 'Te tengo anotado.', 'Ok, anotado.'] as $reply) {
+            'Ya está registrado en el proyecto Huasi.', 'Quedó tu interés registrado.', 'Quedó todo anotado.', 'Te tengo anotado.', 'Ok, anotado.', 'Así quedó registrado tu interés.'] as $reply) {
             $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
         }
         $this->assertSame([], $guard->check('Listo, ya dejé registrado tu interés.', [], [], persistedActions: ['registrar_interes']));
@@ -41,7 +41,9 @@ final class OutputGuardTest extends TestCase
             'Ya está registrado el plano del loteo.', 'Tenemos lotes con los servicios ya cargados en el plano.',
             'Un asesor coordina la visita con vos.', 'Pasame tu teléfono y te dejo anotado.', 'Te dejo anotado si querés.',
             'Con tu teléfono te dejo anotado.', 'Si confirmás tus datos, ya te dejo anotado.', 'Según los datos que tenemos cargados, hay pileta.',
-            'Esa propiedad figura registrada como casa.', 'No me figura registrado.', 'La propiedad está registrada.'] as $reply) {
+            'Esa propiedad figura registrada como casa.', 'No me figura registrado.', 'La propiedad está registrada.',
+            'Por favor, pasame tu número de teléfono así lo registramos.',
+            'Para que un asesor pueda llamarte, pasame tu nombre y un teléfono. Así dejamos registrado tu interés en el proyecto.'] as $reply) {
             $this->assertNotContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
         }
     }

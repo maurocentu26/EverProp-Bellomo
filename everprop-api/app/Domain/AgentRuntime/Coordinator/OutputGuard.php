@@ -294,10 +294,15 @@ final class OutputGuard
                     if ($this->ok(preg_match('/\b(?:cuando|si|hasta\s++que|antes\s++de\s++que|para\s++que|(?:queres|quiere|necesitas|necesita|podes|puedo|podemos)\s++que)\s++(?:(?:lo|la|te|se)\s++){0,2}$/u', $before)) === 1) {
                         continue;
                     }
+                    // "Pasame tu número así lo registramos": the purpose of a request, not something already done.
+                    if ($this->ok(preg_match('/amos$/u', (string) $match[0][0])) === 1
+                        && $this->ok(preg_match('/\basi\s++(?:(?:lo|la|los|las|te|ya)\s++){0,2}$/u', $before)) === 1) {
+                        continue;
+                    }
                     // "Si me pasás un teléfono, tu consulta queda registrada": present tense under a condition is an offer.
                     if ($this->ok(preg_match('/^(?:dejo|dejamos|queda|quedan|quedas)\b/u', (string) $match[0][0])) === 1
                         && ($this->ok(preg_match('/^(?:si|cuando|apenas|una\s++vez\s++que)\s++(?:[a-z]++\s++){0,2}?(?:pas[ae]s|quer[ae]s|quieras|das|des|confirm[ae]s|dej[ae]s|mand[ae]s|decis|digas|respond[ae]s|compart[ai]s)\b'
-                            .'|\b(?:pasame|decime|confirmame|dejame|mandame|compartime)\b|^con\s++tu\b/u', $before)) === 1
+                            .'|\b(?:pasame|decime|confirmame|dejame|mandame|compartime)\b|^con\s++tu\b|^(?:y\s++)?asi\s++(?:te\s++|ya\s++)?$/u', $before)) === 1
                             || $this->ok(preg_match('/^\s*+,?\s*+(?:si|cuando)\b/u', substr($clause, (int) $match[0][1] + strlen((string) $match[0][0])))) === 1)) {
                         continue;
                     }
