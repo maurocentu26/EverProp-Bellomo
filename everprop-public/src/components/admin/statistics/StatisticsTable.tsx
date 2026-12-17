@@ -11,16 +11,19 @@ function cell(value: number | null) {
   return formatNumber(value);
 }
 
-function MonthlyTable({ title, dimension, months, matrix, activity }: {
+function MonthlyTable({ title, dimension, months, matrix, activity, description }: {
   title: string;
   dimension: string;
   months: string[];
   matrix: MonthlyStatisticsMatrix;
   activity?: { name: string; values: (number | null)[] }[];
+  description?: string;
 }) {
   const titleId = useId();
   return <section className={panelClass}>
-    <div className="stats-panel-head"><h2 id={titleId}>{title}</h2></div>
+    <div className="stats-panel-head">
+      <div><h2 id={titleId}>{title}</h2>{description && <p className="stats-muted">{description}</p>}</div>
+    </div>
     {!matrix.rows.length && <p className="stats-muted mb-3">Sin registros para estos filtros.</p>}
     <div className="stats-spreadsheet" role="region" aria-labelledby={titleId} tabIndex={0}>
       <table aria-labelledby={titleId}>
@@ -87,7 +90,10 @@ export function StatisticsTable({ table, current, advisor, onAdvisor }: {
     <MonthlyTable title="Operaciones por ejecutivo comercial" dimension="Ejecutivo" months={months} matrix={table.operations_by_advisor} />
     <MonthlyTable title="Fichas cargadas por asesor" dimension="Asesor" months={months} matrix={table.new_leads_by_advisor}
       activity={[{ name: "Entrevistas", values: table.interviews }, { name: "WhatsApp", values: table.whatsapp }]} />
-    <MonthlyTable title="Fichas cargadas por proyecto" dimension="Proyecto" months={months} matrix={table.new_leads_by_project} />
+    <MonthlyTable title="Fichas cargadas por proyecto" dimension="Proyecto" months={months} matrix={table.new_leads_by_project}
+      description={table.new_leads_by_project.rows.some(row => row.id === "multiple")
+        ? "«Varios proyectos» agrupa fichas con interés activo en más de un proyecto. Cada ficha se cuenta una sola vez."
+        : undefined} />
     {table.portfolio_available
       ? <MonthlyTable title="Cartera por vendedor" dimension="Vendedor" months={months} matrix={table.portfolio_by_advisor} />
       : <section className={panelClass}><h2>Cartera por vendedor</h2><p className="stats-muted">El historial de protección todavía no está disponible.</p></section>}
