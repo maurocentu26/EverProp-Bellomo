@@ -31,7 +31,7 @@ export function StatisticsProjectFilter({ options, selection, onChange }: Props)
   const total = projectIds.length + Number(withoutProject);
   const summary = total === 0 ? "Todos" : total === 1 ? "1 seleccionado" : `${total} seleccionados`;
   const atLimit = projectIds.length >= MAX_STATISTICS_PROJECTS;
-  const normalized = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("es-AR");
+  const normalized = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036F]/g, "").toLocaleLowerCase("es-AR");
   const query = normalized(search.trim());
   const matches = options.filter(project => normalized(project.name).includes(query));
 
