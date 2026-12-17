@@ -65,50 +65,31 @@ export function LeadInterestEditor({
   }));
 
   const availableProjects = useMemo(() => {
-    const eligibleProps = properties.filter(
-      (p) => (!p.status || p.status === "available" || p.id === interest?.propertyId || p.id === interest?.unitId)
-    );
-    if (!draft.category) {
-      return projects.filter((project) =>
-        eligibleProps.some((p) => p.projectId === project.id)
-      );
-    }
-    return projects.filter((project) =>
-      eligibleProps.some(
+    if (!draft.category) return projects;
+    return projects.filter((project) => {
+      const projectMatchesType =
+        (draft.category === "loteo" && project.type === "land_development") ||
+        (draft.category === "edificio" && project.type === "building") ||
+        (draft.category === "comercial" && project.type === "commercial");
+      const hasMatchingProperty = properties.some(
         (p) => p.projectId === project.id && inferLeadInterestCategory(p) === draft.category
-      )
-    );
-  }, [draft.category, projects, properties, interest?.propertyId, interest?.unitId]);
-
-  const filteredProperties = useMemo(() => {
-    return properties.filter((property) => {
-      if (property.status && property.status !== "available" && property.id !== interest?.propertyId && property.id !== interest?.unitId) return false;
-      if (draft.projectId && property.projectId !== draft.projectId) return false;
-      if (draft.category && inferLeadInterestCategory(property) !== draft.category) return false;
-      return true;
+      );
+      return projectMatchesType || hasMatchingProperty || project.id === draft.projectId;
     });
-  }, [draft.category, draft.projectId, properties, interest?.propertyId, interest?.unitId]);
+  }, [draft.category, draft.projectId, projects, properties]);
 
   const unitOptions = useMemo(() => {
     const eligibleProps = properties.filter(
       (p) => (!p.status || p.status === "available" || p.id === interest?.propertyId || p.id === interest?.unitId)
     );
-    let list: Property[] = [];
-    if (draft.projectId) {
-      list = eligibleProps.filter((p) => p.projectId === draft.projectId && (p.unitNumber || p.sectorName));
-    } else if (draft.propertyId) {
-      const p = eligibleProps.find((item) => item.id === draft.propertyId);
-      if (p?.projectId) {
-        list = eligibleProps.filter((item) => item.projectId === p.projectId && (item.unitNumber || item.sectorName));
-      } else if (p && (p.unitNumber || p.sectorName)) {
-        list = [p];
-      }
-    }
+    let list = draft.projectId
+      ? eligibleProps.filter((p) => p.projectId === draft.projectId)
+      : eligibleProps.filter((p) => !p.projectId);
     if (draft.category) {
       list = list.filter((p) => inferLeadInterestCategory(p) === draft.category);
     }
     return list;
-  }, [draft.projectId, draft.propertyId, draft.category, properties, interest?.propertyId, interest?.unitId]);
+  }, [draft.projectId, draft.category, properties, interest?.propertyId, interest?.unitId]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -116,13 +97,16 @@ export function LeadInterestEditor({
     const now = new Date().toISOString();
 
     const targetId = draft.unitId || draft.propertyId;
+    const resolvedProjectId = draft.projectId || (targetId ? properties.find((p) => p.id === targetId)?.projectId : undefined) || undefined;
     setError("");
-    if (!isMockDataMode && !targetId) { setError("Seleccioná una activo o unidad para guardar el interés."); return; }
+    if (!isMockDataMode && !resolvedProjectId && !targetId) {
+      setError("Seleccioná un proyecto para guardar el interés.");
+      return;
+    }
     const targetProp = targetId ? properties.find((p) => p.id === targetId) : undefined;
-    const targetProject = draft.projectId ? projects.find((p) => p.id === draft.projectId) : undefined;
+    const targetProject = resolvedProjectId ? projects.find((p) => p.id === resolvedProjectId) : undefined;
 
     const resolvedCategory = draft.category || (targetProp ? inferLeadInterestCategory(targetProp) : undefined);
-    const resolvedProjectId = draft.projectId || targetProp?.projectId || undefined;
     const resolvedPropertyId = targetId || undefined;
     const resolvedUnitId = draft.unitId || (targetProp && targetProp.unitNumber ? targetProp.id : undefined);
 
@@ -132,9 +116,12 @@ export function LeadInterestEditor({
       companyId,
       category: resolvedCategory,
       projectId: resolvedProjectId,
+      projectName: targetProject?.name,
       propertyId: resolvedPropertyId,
       unitId: resolvedUnitId,
       propertyTitle: targetProp?.title || (resolvedUnitId && targetProp?.unitNumber ? `Unidad ${targetProp.unitNumber}` : targetProject?.name),
+      unitNumber: targetProp?.unitNumber,
+      sectorName: targetProp?.sectorName,
       price: targetProp?.price,
       currency: targetProp?.currency || undefined,
       preferences: draft.preferences?.trim() || undefined,
@@ -162,7 +149,7 @@ export function LeadInterestEditor({
                   {isEditing ? "Editar interés" : "Agregar interés"}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-slate-500 whitespace-normal">
-                  Vinculá una activo al cliente.
+                  Vinculá un proyecto y, opcionalmente, una unidad al cliente.
                 </DialogDescription>
               </div>
             </div>
@@ -189,37 +176,7 @@ export function LeadInterestEditor({
                 </div>
 
                 <label className="block text-xs font-bold text-slate-700">
-                  Categoría
-                  <select
-                    value={draft.category}
-                    onChange={(event) => {
-                      const nextCat = event.target.value as LeadInterestCategory | "";
-                      setDraft((current) => {
-                        const curProp = properties.find((p) => p.id === current.propertyId);
-                        const keepProp = curProp && (!nextCat || inferLeadInterestCategory(curProp) === nextCat);
-                        const curUnit = properties.find((p) => p.id === current.unitId);
-                        const keepUnit = curUnit && (!nextCat || inferLeadInterestCategory(curUnit) === nextCat);
-                        const keepProj = current.projectId && (!nextCat || properties.some((p) => p.projectId === current.projectId && inferLeadInterestCategory(p) === nextCat));
-                        return {
-                          ...current,
-                          category: nextCat,
-                          projectId: keepProj ? current.projectId : "",
-                          propertyId: keepProp ? current.propertyId : "",
-                          unitId: keepUnit ? current.unitId : "",
-                        };
-                      });
-                    }}
-                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                  >
-                    <option value="">Sin categoría</option>
-                    {CATEGORY_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block text-xs font-bold text-slate-700">
-                  Proyecto / Desarrollo
+                  Proyecto / Desarrollo <span className="text-rose-500">*</span>
                   <select
                     value={draft.projectId}
                     onChange={(event) => {
@@ -237,7 +194,7 @@ export function LeadInterestEditor({
                     }}
                     className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                   >
-                    <option value="">Todos los proyectos</option>
+                    <option value="">Seleccionar proyecto</option>
                     {availableProjects.map((project) => (
                       <option key={project.id} value={project.id}>{project.name}</option>
                     ))}
@@ -245,56 +202,58 @@ export function LeadInterestEditor({
                 </label>
 
                 <label className="block text-xs font-bold text-slate-700">
-                  Activo
+                  Unidad / Lote específico (opcional)
                   <select
-                    value={draft.propertyId}
+                    value={draft.unitId || draft.propertyId}
                     onChange={(event) => {
-                      const propId = event.target.value;
-                      const prop = properties.find((p) => p.id === propId);
+                      const uId = event.target.value;
+                      const uProp = properties.find((p) => p.id === uId);
                       setDraft((current) => ({
                         ...current,
-                        propertyId: propId,
-                        projectId: prop?.projectId || current.projectId,
-                        category: prop ? inferLeadInterestCategory(prop) : current.category,
-                        unitId: prop && prop.unitNumber ? prop.id : "",
+                        unitId: uId,
+                        propertyId: uId,
+                        projectId: uProp?.projectId || current.projectId,
+                        category: uProp ? inferLeadInterestCategory(uProp) : current.category,
                       }));
                     }}
                     className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                   >
-                    <option value="">Seleccionar activo</option>
-                    {filteredProperties.map((property) => (
-                      <option key={property.id} value={property.id}>{property.title}</option>
+                    <option value="">Sin unidad específica (interés en el proyecto)</option>
+                    {unitOptions.map((unit) => (
+                      <option key={unit.id} value={unit.id}>
+                        {unit.unitNumber ? `Lote / Unidad ${unit.unitNumber}${unit.sectorName ? ` · ${unit.sectorName}` : ""}` : unit.title}
+                      </option>
                     ))}
                   </select>
                 </label>
 
-                {unitOptions.length > 0 && (
-                  <label className="block text-xs font-bold text-slate-700">
-                    Unidad / Lote específico
-                    <select
-                      value={draft.unitId}
-                      onChange={(event) => {
-                        const uId = event.target.value;
-                        const uProp = properties.find((p) => p.id === uId);
-                        setDraft((current) => ({
+                <label className="block text-xs font-bold text-slate-700">
+                  Categoría (opcional)
+                  <select
+                    value={draft.category}
+                    onChange={(event) => {
+                      const nextCat = event.target.value as LeadInterestCategory | "";
+                      setDraft((current) => {
+                        const curProp = properties.find((p) => p.id === current.propertyId);
+                        const keepProp = curProp && (!nextCat || inferLeadInterestCategory(curProp) === nextCat);
+                        const curUnit = properties.find((p) => p.id === current.unitId);
+                        const keepUnit = curUnit && (!nextCat || inferLeadInterestCategory(curUnit) === nextCat);
+                        return {
                           ...current,
-                          unitId: uId,
-                          propertyId: uId || current.propertyId,
-                          projectId: uProp?.projectId || current.projectId,
-                          category: uProp ? inferLeadInterestCategory(uProp) : current.category,
-                        }));
-                      }}
-                      className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                    >
-                      <option value="">Sin unidad específica</option>
-                      {unitOptions.map((unit) => (
-                        <option key={unit.id} value={unit.id}>
-                          {unit.unitNumber ? `Lote / Unidad ${unit.unitNumber}${unit.sectorName ? ` · ${unit.sectorName}` : ""}` : unit.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                          category: nextCat,
+                          propertyId: keepProp ? current.propertyId : "",
+                          unitId: keepUnit ? current.unitId : "",
+                        };
+                      });
+                    }}
+                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  >
+                    <option value="">Sin categoría</option>
+                    {CATEGORY_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                </label>
               </section>
 
               {/* Sección 2: Preferencias y Notas */}
@@ -327,7 +286,7 @@ export function LeadInterestEditor({
                 </label>
 
                 <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-500">
-                  El activo es necesaria. Las preferencias y notas son opcionales.
+                  El proyecto es obligatorio. La unidad, preferencias y notas son opcionales.
                 </div>
               </section>
             </div>
