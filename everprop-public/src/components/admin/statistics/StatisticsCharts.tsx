@@ -35,7 +35,8 @@ export function statisticsIndicators(total: CommercialMetrics, periodText: strin
   const unansweredCount = `${countLabel(unanswered, "consulta", "consultas")} de ${formatNumber(total.conversations)}`;
   const response = {
     label: "Primera respuesta", value: formatDuration(total.response_minutes),
-    detail: "Tiempo medio hasta que responde una persona", tone: durationTone(total.response_minutes),
+    detail: "Tiempo medio hasta que responde una persona",
+    tone: total.response_minutes === null ? undefined : durationTone(total.response_minutes),
   };
   return attention ? [
     { label: "Sin respuesta de una persona", value: formatNumber(unanswered), detail: `${unansweredCount} sin respuesta humana` },

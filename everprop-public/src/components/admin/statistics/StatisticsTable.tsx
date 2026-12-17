@@ -8,18 +8,19 @@ const dateFormat = new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeZo
 
 const monthlyValue = (value: number | null) => value === null ? <abbr title="Sin datos medibles">s/d</abbr> : value;
 
-function MonthlyTable({ title, dimension, months, matrix, activity }: {
+function MonthlyTable({ title, dimension, months, matrix, activity, description }: {
   title: string;
   dimension: string;
   months: string[];
   matrix: MonthlyStatisticsMatrix;
   activity?: { name: string; values: (number | null)[] }[];
+  description?: string;
 }) {
   const monthlyCells = (values: (number | null)[], total: number | null) => [
     ...months.map((_, index) => monthlyValue(values[index] ?? null)), monthlyValue(total),
   ];
   const columns = [dimension, ...months.map(month => monthFormat.format(new Date(`${month}-01T12:00:00Z`))), "Total"];
-  return <StatisticsSpreadsheet title={title} columns={columns}
+  return <StatisticsSpreadsheet title={title} columns={columns} description={description}
     rows={matrix.rows.map(row => ({ key: row.id ?? row.name, label: row.name, values: monthlyCells(row.values, row.total) }))}
     footer={[
       { key: "total", label: "Total", values: monthlyCells(matrix.totals, matrix.total) },
@@ -85,7 +86,10 @@ function MonthlyPlanilla({ table, current, advisor, onAdvisor }: {
     <MonthlyTable title="Operaciones por ejecutivo comercial" dimension="Ejecutivo" months={months} matrix={table.operations_by_advisor} />
     <MonthlyTable title="Fichas cargadas por asesor" dimension="Asesor" months={months} matrix={table.new_leads_by_advisor}
       activity={[{ name: "Entrevistas", values: table.interviews }, { name: "WhatsApp", values: table.whatsapp }]} />
-    <MonthlyTable title="Fichas cargadas por proyecto" dimension="Proyecto" months={months} matrix={table.new_leads_by_project} />
+    <MonthlyTable title="Fichas cargadas por proyecto" dimension="Proyecto" months={months} matrix={table.new_leads_by_project}
+      description={table.new_leads_by_project.rows.some(row => row.id === "multiple")
+        ? "«Varios proyectos» agrupa fichas con interés activo en más de un proyecto. Cada ficha se cuenta una sola vez."
+        : undefined} />
     {table.portfolio_available
       ? <MonthlyTable title="Cartera por vendedor" dimension="Vendedor" months={months} matrix={table.portfolio_by_advisor} />
       : <section className={panelClass}><h3 className="text-lg font-bold">Cartera por vendedor</h3><p className="stats-muted">El historial de protección todavía no está disponible.</p></section>}

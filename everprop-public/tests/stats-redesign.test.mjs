@@ -218,6 +218,8 @@ test('EVP-208 Tabla retains the monthly planilla and renders every chart section
  }
  assert.ok(nodes(tree).filter(node => node.props.role === 'region' && node.props.tabIndex === 0).length >= 14);
  assert.match(text(namedTable(tree, 'Cartera actual por asesor (hoy)')), /Sin asignar/);
+ assert.match(text(namedTable(tree, 'Fichas cargadas por proyecto')), /Varios proyectos/);
+ assert.match(text(tree), /«Varios proyectos» agrupa fichas con interés activo en más de un proyecto\. Cada ficha se cuenta una sola vez\./);
 });
 
 test('EVP-208 Tabla uses the same date bins and totals as the evolution chart for a day, week, and month', async () => {
@@ -268,6 +270,9 @@ test('EVP-208 Tabla shares filtered metrics, preserves missing data, and renders
  }
  const empty = render({ ...data, current: undefined, advisors: [], series: [], total: { ...data.total, leads: 0, conversations: 0, answered: 0, resolved: 0, in_portfolio: null, response_minutes: null, resolution_minutes: null, conversion: null } });
  assert.deepEqual(cells(namedTable(empty, 'Atención por asesor'), 'tfoot'), ['Sin datos', 'Sin datos', 'Sin datos', 'Sin datos', 'Sin datos', 'Sin datos']);
+ const responseRow = nodes(namedTable(empty, 'Indicadores principales')).find(node => node.type === 'tr'
+  && nodes(node).some(child => child.type === 'th' && text(child) === 'Primera respuesta'));
+ assert.equal((text(responseRow).match(/Sin datos/g) ?? []).length, 1);
  assert.match(text(empty), /Sin datos para estos filtros/);
 });
 
