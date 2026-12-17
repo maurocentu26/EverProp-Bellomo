@@ -18,6 +18,10 @@ Solo `everprop-api/composer.lock`, en las dos ramas:
 Comando, con la imagen PHP 8.4 del proyecto (`everprop-api-php:local`):
 `composer update guzzlehttp/guzzle --with 'guzzlehttp/guzzle:^7.19.1' --with-dependencies --no-install --no-scripts`.
 
+### 2.1 Hotfix a `main`
+
+`main` tenía además advisories abiertas que `develop` ya había cerrado con EVP-L02: `vlucas/phpdotenv` 5.6.4 y Symfony 8.1.12 (`error-handler`, `http-foundation`, `http-kernel`, `mailer`, `mime`, `routing`). `composer.json` es idéntico en las dos ramas, así que el hotfix usa el `composer.lock` de la rama de `develop` (el que staging ya corre, más Guzzle 7.19.1). Cambios respecto de `main`: Guzzle 7.19.1, psr7 2.13.8, phpdotenv 5.8.1, Symfony 8.1.15/8.2.x, polyfills y `phpoption` 1.10.0. Así `main` y `develop` quedan con el mismo lock.
+
 ## 3. Por qué esta solución
 
 Sin la restricción, composer subía a Guzzle 8.8.1, con `psr7` 3 y `promises` 3: un cambio de versión mayor. Para un parche de seguridad se eligió la menor versión que cierra el advisory dentro de 7.x. `composer.json` no cambia.
