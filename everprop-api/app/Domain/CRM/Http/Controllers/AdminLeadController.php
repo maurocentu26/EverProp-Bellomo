@@ -7,6 +7,7 @@ use App\Domain\CRM\LeadAccessPolicy;
 use App\Domain\CRM\Notifications\LeadAssignedNotification;
 use App\Domain\CRM\Services\ContactIdentityResolver;
 use App\Domain\CRM\Services\LeadAssignments;
+use App\Domain\CRM\Services\LeadInterests;
 use App\Domain\CRM\Services\LeadPortfolio;
 use App\Domain\CRM\Support\ContactExtendedProfile;
 use App\Domain\CRM\Support\LeadDiscardReason;
@@ -143,6 +144,7 @@ final class AdminLeadController extends Controller
             $leadIds = $leads->pluck('id')->all();
             $linkedPropertiesMap = [];
             $linkedPropertyIds = [];
+            $interestsByLead = [];
 
             if (! empty($leadIds)) {
                 $linkedProps = DB::table('lead_properties')
@@ -171,6 +173,13 @@ final class AdminLeadController extends Controller
                     ->get();
 
                 $canViewPrices = $user->role() === RoleCode::ROTATOR || $this->inventoryAccess->mayViewPriceFields($user);
+                $canViewSensitive = (new LeadAccessPolicy)->viewSensitiveProfile($user, $tenantId);
+                $interestsByLead = app(LeadInterests::class)->forLeads(
+                    $tenantId,
+                    array_values(array_map('intval', $leadIds)),
+                    $canViewPrices,
+                    $canViewSensitive,
+                );
                 foreach ($linkedProps as $prop) {
                     $linkedPropertyIds[$prop->lead_id][] = $prop->property_public_id;
                     $linkedPropertiesMap[$prop->lead_id][] = [
@@ -192,7 +201,7 @@ final class AdminLeadController extends Controller
 
             return response()->json([
                 'meta' => ['next_page' => $page->hasMorePages() ? $page->currentPage() + 1 : null],
-                'data' => $leads->map(function ($lead) use ($linkedPropertyIds, $linkedPropertiesMap, $portfolioBadges) {
+                'data' => $leads->map(function ($lead) use ($linkedPropertyIds, $linkedPropertiesMap, $interestsByLead, $portfolioBadges) {
                     return [
                         'id' => $lead->public_id,
                         'db_id' => $lead->id,
@@ -216,6 +225,7 @@ final class AdminLeadController extends Controller
                         'follow_up_updated_at' => $lead->last_touch_at ? Carbon::parse($lead->last_touch_at, 'UTC')->toISOString() : null,
                         'property_ids' => $linkedPropertyIds[$lead->id] ?? [],
                         'properties' => $linkedPropertiesMap[$lead->id] ?? [],
+                        'interests' => $interestsByLead[$lead->id] ?? [],
                         'created_at' => $lead->created_at ? Carbon::parse($lead->created_at, 'UTC')->toISOString() : null,
                         'updated_at' => $lead->updated_at ? Carbon::parse($lead->updated_at, 'UTC')->toISOString() : null,
                     ];
@@ -571,6 +581,7 @@ final class AdminLeadController extends Controller
                     'follow_up_updated_at' => $lead->last_touch_at ? Carbon::parse($lead->last_touch_at, 'UTC')->toISOString() : null,
                     'property_ids' => $propertyIds,
                     'properties' => $propertiesList,
+                    'interests' => app(LeadInterests::class)->forLead($tenantId, (int) $lead->id, $canViewPrices, (new LeadAccessPolicy)->viewSensitiveProfile($user, $tenantId)),
                     'created_at' => $lead->created_at ? Carbon::parse($lead->created_at, 'UTC')->toISOString() : null,
                     'updated_at' => $lead->updated_at ? Carbon::parse($lead->updated_at, 'UTC')->toISOString() : null,
                 ],

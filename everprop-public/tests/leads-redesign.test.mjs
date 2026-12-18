@@ -281,3 +281,101 @@ test('EVP-262 LeadExtendedProfileSection locks only the DNI when lockDocumentNum
   assert.equal(open.copy.includes('Bloqueado en edición'), false);
   assert.ok(!profileSectionView({}).input('x-personal-documentNumber').props.disabled);
 });
+
+const interestsLib = { exports: {}, crypto: { randomUUID: () => 'int-new' } };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/lead-interests.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+  ...interestsLib,
+  require: name => name === '@/data/admin-sample' ? { inferLeadInterestCategory: () => 'loteo' } : {},
+});
+
+test('EVP-301 formatInterestLabel formats project-only and project+unit and does not mark unit as required pending field', () => {
+  const { formatInterestLabel, getInterestPendingFields } = interestsLib.exports;
+  assert.equal(formatInterestLabel({ id: '1', companyId: 'c1', projectId: 'p1', projectName: 'Santa Emilia', createdAt: '', updatedAt: '' }), 'Santa Emilia');
+  assert.equal(formatInterestLabel({ id: '2', companyId: 'c1', projectId: 'p1', projectName: 'Santa Emilia', unitNumber: '7', createdAt: '', updatedAt: '' }), 'Santa Emilia · Lote / Unidad 7');
+  assert.equal(getInterestPendingFields({ id: '1', companyId: 'c1', projectId: 'p1', category: 'loteo', preferences: 'Esquina', notes: 'Ok', createdAt: '', updatedAt: '' }).length, 0);
+});
+
+test('EVP-301 LeadInterestEditor allows saving a project-only interest without a unit and rejects missing project', async () => {
+  const saved = [];
+  const state = [];
+  let cursor = 0;
+  const jsx = (type, props) => ({ type, props });
+  const components = new Proxy({}, { get: (_, key) => key });
+  const dependencies = {
+    react: { useState: initial => { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial; return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }]; }, useMemo: fn => fn() },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'lucide-react': components,
+    '@/data/admin-sample': { inferLeadInterestCategory: () => 'loteo' },
+    '@/lib/data-mode': { isMockDataMode: false },
+  };
+  const context = { exports: {}, crypto: { randomUUID: () => 'int-proj-only' }, require: name => dependencies[name] || components };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/components/admin/LeadInterestEditor.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  const render = () => {
+    cursor = 0;
+    return context.exports.LeadInterestEditor({
+      companyId: 'c1',
+      projects: [{ id: 'proj-1', name: 'Santa Emilia', type: 'land_development' }],
+      properties: [],
+      onClose: () => {},
+      onSave: async entry => { saved.push(entry); },
+    });
+  };
+  const text = node => node == null || typeof node === 'boolean' ? '' : ['string', 'number'].includes(typeof node) ? String(node) : Array.isArray(node) ? node.map(text).join(' ') : text(node.props?.children);
+  function find(node, predicate) {
+    if (!node || typeof node !== 'object') return;
+    if (!Array.isArray(node) && predicate(node)) return node;
+    for (const child of Array.isArray(node) ? node : [node.props?.children]) { const r = find(child, predicate); if (r) return r; }
+  }
+
+  await find(render(), node => node.type === 'form').props.onSubmit({ preventDefault: () => {} });
+  assert.equal(saved.length, 0);
+  assert.ok(text(render()).includes('Seleccioná un proyecto para guardar el interés.'));
+
+  const projectSelect = find(render(), node => node.type === 'select' && text(node).includes('Seleccionar proyecto'));
+  projectSelect.props.onChange({ target: { value: 'proj-1' } });
+  await find(render(), node => node.type === 'form').props.onSubmit({ preventDefault: () => {} });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].projectId, 'proj-1');
+  assert.equal(saved[0].projectName, 'Santa Emilia');
+  assert.equal(saved[0].propertyId, undefined);
+});
+
+test('EVP-301 LeadTable renders project-only and multi-interest badge (+N) in mobile and desktop', () => {
+  const jsx = (type, props) => ({ type, props });
+  const components = new Proxy({}, { get: (_, key) => key });
+  const dependencies = {
+    react: { useState: initial => [initial, () => {}] },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'lucide-react': components,
+    'next/link': { default: 'Link' },
+    'next/navigation': { useRouter: () => ({ push: () => {} }) },
+    '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
+    '@/lib/lead-whatsapp-message': { leadWhatsAppMessage: () => 'hola' },
+    '@/lib/conversation-presentation': { leadConversationHref: () => null },
+    '@/lib/lead-interests': interestsLib.exports,
+    '@/lib/portfolio-api': { leadPortfolioBadge: () => null },
+  };
+  const context = { exports: {}, require: name => dependencies[name] || components };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/components/admin/LeadTable.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  const tree = context.exports.default({
+    properties: [],
+    followUps: [],
+    leads: [{
+      id: 'l1',
+      companyId: 'c1',
+      name: 'Juan Pérez',
+      origin: 'WhatsApp',
+      propertyIds: [],
+      stage: 'new',
+      lastActivity: '2026-12-17T10:00:00Z',
+      interests: [
+        { id: 'i1', companyId: 'c1', projectId: 'p1', projectName: 'Santa Emilia', createdAt: '', updatedAt: '' },
+        { id: 'i2', companyId: 'c1', projectId: 'p2', projectName: 'Valle Verde', unitNumber: '4', createdAt: '', updatedAt: '' },
+      ],
+    }],
+  });
+  const text = node => node == null || typeof node === 'boolean' ? '' : ['string', 'number'].includes(typeof node) ? String(node) : Array.isArray(node) ? node.map(text).join(' ') : text(node.props?.children);
+  const rendered = text(tree);
+  assert.ok(rendered.includes('Santa Emilia'));
+  assert.ok(rendered.includes('+1'));
+});

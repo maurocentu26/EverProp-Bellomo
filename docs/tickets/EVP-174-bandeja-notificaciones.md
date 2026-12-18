@@ -56,3 +56,7 @@ Lleva a producción la bandeja nueva de `develop` y el flujo que la alimenta. Ig
 - Port a `develop`: solo este reporte y el ajuste del test de EVP-140, porque `develop` ya tiene el resto.
 - El push al celular necesita EVP-173 y su runbook de Railway.
 - El texto vacío de la bandeja dice "Cuando te asignen un lead, te escriban o venza una cuota", igual que en `develop`. Si el cliente no va a usar cobranzas por ahora, se puede ajustar en otro cambio.
+
+## Port a `develop` (2026-11-21)
+
+Se mergeó en `main` con el PR #154 (`86da620`). `develop` ya tenía los 7 commits portados, que salieron de ahí, y su `PublicLeadRecontactNotificationTest` usa `ConversationTestSupport`, que en `develop` existe. Por eso a `develop` solo entra este reporte.

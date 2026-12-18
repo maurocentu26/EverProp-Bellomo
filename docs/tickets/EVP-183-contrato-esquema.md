@@ -41,3 +41,14 @@ En un contenedor descartable con el código de esta rama, sobre el MySQL local d
 ## Pendiente
 
 - Correr `everprop:schema:verify` en producción después del merge. Además del contrato, revisa que el usuario de la API no sea root (`runtime_not_root`), y ese chequeo no se miró en este ticket.
+
+## Port a `develop` (2026-11-21)
+
+Se mergeó en `main` con el PR #162 (`74e55d1`). `develop` ya tenía la lógica de FKs de inventario y su test (`Collections\CollectionSchemaTest`), así que a `develop` entra solo lo demás:
+
+- **Verificador:** la parte de las tablas de Laravel (`runtime_tables`). Comparado con `develop`, el diff es solo eso.
+- **Contrato:** se conservan los números de `develop` (66 tablas, 60 por tenant, 143 FKs y `usage_budget_locks` entre las globales), más la clave `runtime_tables`.
+- **`SchemaContractVerifierTest`:** sin el caso de inventario, que ya está en `CollectionSchemaTest`. Queda un caso que comprueba que el contrato pasa sin drivers `database`, más el caso de las tablas de Laravel.
+- **Docs:** `database-contract.md` y `railway-backend.md`.
+
+En testing, `develop` usa Redis para sesiones y caché (`.env.example`), así que no se exigen tablas de Laravel y `CollectionSchemaTest` no cambia. No hay un stack local con el esquema de `develop` para correr los tests de base, así que esos quedan para CI.

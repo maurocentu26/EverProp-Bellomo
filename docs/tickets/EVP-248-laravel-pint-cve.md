@@ -39,8 +39,10 @@ Entorno: worktree limpio `hotfix/evp-248-laravel-pint-cve`, imagen `everprop-api
 - `composer validate --strict`: PASS (`./composer.json is valid`).
 - `composer audit --locked --no-interaction`: **No security vulnerability advisories found.**
 - `pint --test`, `phpstan analyse`, `php artisan test` y política de `main`: se verifican en el workflow de CI del PR hacia `main`.
+- **Port a `develop` (rama `ticket/EVP-248-laravel-pint-develop`, cherry-pick de `aff1698`):** verificado localmente en `everprop-api-php:local` con `composer validate --strict` PASS y `composer audit --locked --no-interaction` = `No security vulnerability advisories found.`.
 
 ## 5. Pendientes y riesgos
 
-- Una vez mergeado a `main`, sincronizar `main → develop` (que también tiene `laravel/pint` en `v1.30.4`) y actualizar la rama de `EVP-241` (#214).
+- Una vez mergeado a `develop`, actualizar las ramas de `EVP-242` (#218), `EVP-243` (#219) y `EVP-247` (#220) para que vuelvan a correr su CI en verde.
+- Una vez mergeado a `main`, sincronizar `main → develop` (que también tiene `laravel/pint` en `v1.30.4`) y actualizar la rama de `EVP-241` (#214). Lo hace EVP-272.
 - No requiere forwards SQL ni cambios de variables de entorno.

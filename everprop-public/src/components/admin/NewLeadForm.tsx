@@ -52,6 +52,7 @@ import { isMockDataMode } from "@/lib/data-mode";
 import {
   attachEverpropLeadProperty,
   createEverpropLead,
+  createEverpropLeadInterest,
   loadEverpropCatalog,
   loadEverpropLeadById,
   isLeadVersionConflict,
@@ -575,6 +576,12 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
               price: selectedAsset.price,
               currency: selectedAsset.currency,
             });
+          } else if (selectedProjectId && !(activeLead.interests ?? []).some((i) => i.projectId === selectedProjectId)) {
+            await createEverpropLeadInterest(activeLead.id, {
+              projectId: selectedProjectId,
+              operation: "SALE",
+              category: targetCategory || null,
+            });
           }
         } catch (e: any) {
           if (isLeadVersionConflict(e)) {
@@ -650,6 +657,13 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
           ...(needsDiscardReason ? { lostReason: discardReason } : {}),
         });
         nextLead.id = created.id;
+        if (!created.duplicate && !selectedAsset?.id && selectedProjectId) {
+          await createEverpropLeadInterest(created.id, {
+            projectId: selectedProjectId,
+            operation: "SALE",
+            category: selectedCategory || null,
+          });
+        }
         if (created.duplicate) {
           // EVP-232: say whose portfolio protects this client before opening the existing lead.
           const portfolio = created.portfolio ? `${portfolioBadgeText(created.portfolio)}. ` : "";

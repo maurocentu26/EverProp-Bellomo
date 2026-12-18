@@ -1,9 +1,10 @@
 import { apiFetch } from "@/lib/everprop-api";
 
 export type CommercialMetrics = {
-  simulated_leads: number; leads: number; active: number; won: number; lost: number; attended: number;
-  period_won: number; undated_won: number; current_active?: number;
+  simulated_leads: number; leads: number; active: number; won: number; lost: number; in_portfolio: number | null; attended: number;
+  period_won: number; undated_won: number; current_active?: number; conversations: number; answered: number; resolved: number;
   conversion: number | null; close_rate: number | null;
+  response_minutes: number | null; resolution_minutes: number | null;
 };
 export type CurrentPortfolioStage = { code: string; name: string; category: string; count: number; contacted: number };
 export type CurrentPortfolioAdvisor = {
@@ -14,6 +15,30 @@ export type CurrentPortfolioSnapshot = {
   by_stage: CurrentPortfolioStage[];
   by_advisor: CurrentPortfolioAdvisor[];
 };
+export type MonthlyStatisticsRow = {
+  id: string | null;
+  name: string;
+  values: (number | null)[];
+  total: number;
+};
+export type MonthlyStatisticsMatrix = {
+  rows: MonthlyStatisticsRow[];
+  totals: (number | null)[];
+  total: number;
+};
+export type CommercialStatisticsTable = {
+  months: string[];
+  from: string;
+  to: string;
+  portfolio_available: boolean;
+  operations_by_project: MonthlyStatisticsMatrix;
+  operations_by_advisor: MonthlyStatisticsMatrix;
+  new_leads_by_advisor: MonthlyStatisticsMatrix;
+  new_leads_by_project: MonthlyStatisticsMatrix;
+  portfolio_by_advisor: MonthlyStatisticsMatrix;
+  interviews: (number | null)[];
+  whatsapp: (number | null)[];
+};
 export type CommercialStatistics = {
   total: CommercialMetrics;
   has_simulated_data: boolean;
@@ -23,11 +48,33 @@ export type CommercialStatistics = {
   project_options?: { id: string; name: string }[];
   stage_options?: { code: string; name: string; category: string }[];
   current?: CurrentPortfolioSnapshot;
+  table?: CommercialStatisticsTable;
   all_time?: boolean;
   from: string; to: string; timezone: string;
 };
+export type StatisticsProjectSelection = { projectIds: string[]; withoutProject: boolean };
+export const MAX_STATISTICS_PROJECTS = 50;
+
+export function readStatisticsProjects(params: Pick<URLSearchParams, "get" | "getAll">): StatisticsProjectSelection {
+  const ids = params.getAll("project_ids[]");
+  const legacyId = params.get("project_id");
+  if (legacyId) ids.push(legacyId);
+  return {
+    projectIds: [...new Set(ids.filter(Boolean))],
+    withoutProject: params.get("without_project") === "1",
+  };
+}
+
+export function writeStatisticsProjects(params: URLSearchParams, selection: StatisticsProjectSelection) {
+  params.delete("project_id");
+  params.delete("project_ids[]");
+  params.delete("without_project");
+  for (const id of selection.projectIds) params.append("project_ids[]", id);
+  if (selection.withoutProject) params.set("without_project", "1");
+}
+
 export function loadCommercialStatistics(
-  filters: { from: string; to: string; advisor: string; projectId: string; stage: string; allTime?: boolean },
+  filters: { from: string; to: string; advisor: string; projectId?: string; stage?: string; allTime?: boolean; includeTable?: boolean } & Partial<StatisticsProjectSelection>,
   signal: AbortSignal,
 ) {
   const params = new URLSearchParams();
@@ -38,7 +85,9 @@ export function loadCommercialStatistics(
     params.set("to", filters.to);
   }
   if (filters.advisor) params.set("advisor", filters.advisor);
+  writeStatisticsProjects(params, { projectIds: filters.projectIds ?? [], withoutProject: !!filters.withoutProject });
   if (filters.projectId) params.set("project_id", filters.projectId);
   if (filters.stage) params.set("stage", filters.stage);
+  if (filters.includeTable) params.set("include_table", "1");
   return apiFetch<{ data: CommercialStatistics }>(`/api/v1/admin/commercial-statistics?${params}`, { signal });
 }

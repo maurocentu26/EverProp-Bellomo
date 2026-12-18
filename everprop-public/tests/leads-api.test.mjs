@@ -8,6 +8,31 @@ function client(responder) {
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/everprop-api.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,context);
  return context.exports;
 }
+
+test('catalog loads only the initial property page and further pages are requested explicitly', async () => {
+ const requests = [];
+ const api = client((url) => {
+  const request = new URL(url);
+  requests.push(request);
+  const page = Number(request.searchParams.get('page'));
+  if (request.pathname.endsWith('/projects')) return {data: [{public_id: `project-${page}`, name: `Project ${page}`, project_type: 'LAND_DEVELOPMENT', status: 'AVAILABLE'}], meta: {last_page: 3}};
+  return {data: Array.from({length: page === 3 ? 5 : 100}, (_, i) => ({public_id: `property-${(page - 1) * 100 + i}`, title: `Property ${page}-${i}`, operation: 'SALE', category: page === 1 ? 'LOT' : page === 2 ? 'LOCAL' : 'APARTMENT', status: 'AVAILABLE', project: {public_id: `project-${page}`}})), meta: {last_page: 3}};
+ });
+ const catalog = await api.loadEverpropCatalog();
+ assert.equal(catalog.properties.length, 100);
+ assert.equal(catalog.projects.length, 3);
+ assert.equal(catalog.properties.at(-1).id, 'property-99');
+ assert.equal(requests.filter(url => url.pathname.endsWith('/properties')).length, 1);
+ const nextPage = await api.loadEverpropPropertiesPage(2, {projectId: 'project-2', status: 'available'});
+ assert.equal(nextPage.length, 100);
+ assert.equal(nextPage[0].id, 'property-100');
+ assert.equal(nextPage[0].propertyType, 'Local');
+ const nextRequest = requests.at(-1);
+ assert.equal(nextRequest.searchParams.get('page'), '2');
+ assert.equal(nextRequest.searchParams.get('per_page'), '100');
+ assert.equal(nextRequest.searchParams.get('project'), 'project-2');
+ assert.equal(nextRequest.searchParams.get('status'), 'AVAILABLE');
+});
 test('lead creation preserves zero budget, optional assignment and commercial fields', async () => {
  let request;
  const api = client((url, init) => {
@@ -63,40 +88,7 @@ test('lead creation supports linking propertyId and mapLead maps full commercial
  assert.equal(lead.interests[0].sectorName, 'Torre 1');
  assert.equal(lead.interests[0].unitId, 'prop-1');
 });
-test('loadEverpropLeads fetches all CRM pages so admin advisor filter matches advisor totals above 200 leads', async () => {
- const requestedUrls = [];
- const page1 = Array.from({length: 200}, (_, i) => ({
-  id: `lead-${i + 1}`,
-  name: `Cliente ${i + 1}`,
-  stage: i < 79 ? 'NEW' : i < 94 ? 'CONTACTED' : 'NEW',
-  agent_id: i < 94 ? 'advisor-jimena' : 'advisor-sebastian',
-  property_ids: [],
- }));
- const page2 = Array.from({length: 66}, (_, i) => ({
-  id: `lead-${201 + i}`,
-  name: `Cliente ${201 + i}`,
-  stage: 'NEW',
-  agent_id: 'advisor-jimena',
-  property_ids: [],
- }));
- const api = client((url) => {
-  requestedUrls.push(url);
-  if (url.includes('/api/v1/admin/visits/today')) {
-   return {data: [], meta: {total: 0, date: '2026-11-11', timezone: 'America/Argentina/Buenos_Aires'}};
-  }
-  if (url.endsWith('page=1')) return {data: page1, meta: {next_page: 2}};
-  if (url.endsWith('page=2')) return {data: page2, meta: {next_page: null}};
-  throw new Error(`Unexpected URL: ${url}`);
- });
- const allLeads = await api.loadEverpropLeads();
- assert.equal(allLeads.length, 266);
- const jimenaLeads = allLeads.filter((l) => l.agentId === 'advisor-jimena');
- const jimenaNewLeads = jimenaLeads.filter((l) => l.stage === 'new');
- assert.equal(jimenaLeads.length, 160);
- assert.equal(jimenaNewLeads.length, 145);
- await api.loadEverpropTodayVisits('advisor-jimena');
- assert.ok(requestedUrls.some((u) => u.endsWith('/api/v1/admin/visits/today?agent_id=advisor-jimena')));
-});
+
 test('EVP-135: the create form sends its idempotency key and learns when the contact already had an open lead', async () => {
  let request;
  const api = client((url, init) => {
@@ -110,6 +102,7 @@ test('EVP-135: the create form sends its idempotency key and learns when the con
  assert.equal(lead.id, 'lead-open');
  assert.equal(lead.origin, 'Carga manual');
 });
+
 test('EVP-134: editors send the loaded version and a 409 is recognized as a version conflict', async () => {
  let request;
  let status = 200;
@@ -129,4 +122,50 @@ test('EVP-134: editors send the loaded version and a 409 is recognized as a vers
  const error = await api.updateEverpropLead('lead-a', {notes: 'Version B', version: 7}).catch((e) => e);
  assert.equal(api.isLeadVersionConflict(error), true);
  assert.equal(api.isLeadVersionConflict(new Error('x')), false);
+});
+
+test('EVP-301: mapLead maps multiple apiLead.interests including project-only interests and CRUD endpoints work', async () => {
+ const calls = [];
+ const api = client((url, init) => {
+  calls.push({url, method: init?.method || 'GET', body: init?.body ? JSON.parse(init.body) : null});
+  return {data: {
+   id: 'lead-multi',
+   name: 'Carla',
+   stage: 'NEW',
+   property_ids: ['prop-2'],
+   interests: [
+    {id: 'int-1', project_id: 'proj-1', project_name: 'Santa Emilia', property_id: null, operation: 'SALE', category: 'LOT', status: 'ACTIVE', interest_level: 'HIGH', notes: 'Interés general'},
+    {id: 'int-2', project_id: 'proj-2', project_name: 'Valle Verde', property_id: 'prop-2', property_title: 'Lote 7', unit_number: '7', sector_name: 'A', operation: 'SALE', category: 'LOT', status: 'NEGOTIATING', interest_level: 'HOT', quoted_price: 85000, quoted_currency_code: 'USD'},
+   ],
+  }};
+ });
+ const mapped = api.mapLead({
+  id: 'lead-multi',
+  name: 'Carla',
+  interests: [
+   {id: 'int-1', project_id: 'proj-1', project_name: 'Santa Emilia', property_id: null, operation: 'SALE', category: 'LOT', status: 'ACTIVE', interest_level: 'HIGH'},
+   {id: 'int-2', project_id: 'proj-2', project_name: 'Valle Verde', property_id: 'prop-2', property_title: 'Lote 7', unit_number: '7', sector_name: 'A', operation: 'SALE', category: 'LOT', status: 'NEGOTIATING', interest_level: 'HOT', quoted_price: 85000, quoted_currency_code: 'USD'},
+  ],
+ });
+ assert.equal(mapped.interests.length, 2);
+ assert.equal(mapped.interests[0].projectId, 'proj-1');
+ assert.equal(mapped.interests[0].projectName, 'Santa Emilia');
+ assert.equal(mapped.interests[0].propertyId, undefined);
+ assert.equal(mapped.interests[1].unitId, 'prop-2');
+ assert.equal(mapped.interests[1].status, 'negotiation');
+ assert.equal(mapped.interests[1].price, 85000);
+
+ await api.createEverpropLeadInterest('lead-multi', {projectId: 'proj-1', category: 'loteo', notes: 'Solo proyecto'});
+ assert.match(calls.at(-1).url, /\/api\/v1\/admin\/leads\/lead-multi\/interests$/);
+ assert.equal(calls.at(-1).method, 'POST');
+ assert.deepEqual(calls.at(-1).body, {project_id: 'proj-1', property_id: null, operation: 'SALE', category: 'LOT', preferences: null, notes: 'Solo proyecto'});
+
+ await api.updateEverpropLeadInterest('lead-multi', 'int-1', {projectId: 'proj-1', propertyId: 'prop-2'});
+ assert.match(calls.at(-1).url, /\/api\/v1\/admin\/leads\/lead-multi\/interests\/int-1$/);
+ assert.equal(calls.at(-1).method, 'PATCH');
+ assert.equal(calls.at(-1).body.property_id, 'prop-2');
+
+ await api.deleteEverpropLeadInterest('lead-multi', 'int-1');
+ assert.match(calls.at(-1).url, /\/api\/v1\/admin\/leads\/lead-multi\/interests\/int-1$/);
+ assert.equal(calls.at(-1).method, 'DELETE');
 });

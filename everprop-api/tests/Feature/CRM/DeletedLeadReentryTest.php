@@ -9,6 +9,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Feature\Conversations\ConversationTestSupport;
 use Tests\TestCase;
 
 /**
@@ -17,6 +18,8 @@ use Tests\TestCase;
  */
 final class DeletedLeadReentryTest extends TestCase
 {
+    use ConversationTestSupport;
+
     /** @var list<int> */
     private array $tenants = [];
 
@@ -24,24 +27,6 @@ final class DeletedLeadReentryTest extends TestCase
     {
         $this->deleteSyntheticTenants($this->tenants);
         parent::tearDown();
-    }
-
-    /** @param list<int> $tenantIds */
-    private function deleteSyntheticTenants(array $tenantIds): void
-    {
-        if ($tenantIds === []) {
-            return;
-        }
-        $tables = DB::table('information_schema.COLUMNS')->where('COLUMNS.TABLE_SCHEMA', DB::getDatabaseName())
-            ->where('COLUMNS.COLUMN_NAME', 'tenant_id')->join('information_schema.TABLES as t', fn ($j) => $j
-            ->on('t.TABLE_NAME', '=', 'COLUMNS.TABLE_NAME')->on('t.TABLE_SCHEMA', '=', 'COLUMNS.TABLE_SCHEMA'))
-            ->where('t.TABLE_TYPE', 'BASE TABLE')->pluck('COLUMNS.TABLE_NAME');
-        DB::statement('SET FOREIGN_KEY_CHECKS=0');
-        foreach ($tables as $table) {
-            DB::table($table)->whereIn('tenant_id', $tenantIds)->delete();
-        }
-        DB::table('tenants')->whereIn('id', $tenantIds)->delete();
-        DB::statement('SET FOREIGN_KEY_CHECKS=1');
     }
 
     public function test_the_same_contact_can_come_back_after_its_lead_is_deleted(): void

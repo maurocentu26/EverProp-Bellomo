@@ -127,11 +127,9 @@ final class LeadPortfolio
             return null;
         }
         $followUps = $this->followUps($tenantId, $leadId);
-        // EVP-241: main has no lead_interests (EVP-178); projects come from the lead's linked properties, as in statistics.
-        $projects = DB::table('lead_properties as lp')
-            ->join('properties as p', fn ($j) => $j->on('p.id', '=', 'lp.property_id')->on('p.tenant_id', '=', 'lp.tenant_id'))
-            ->join('projects as j', fn ($j) => $j->on('j.id', '=', 'p.project_id')->on('j.tenant_id', '=', 'p.tenant_id'))
-            ->where('lp.tenant_id', $tenantId)->where('lp.lead_id', $leadId)->whereNull('j.deleted_at')->distinct()->get(['j.public_id as id', 'j.name']);
+        $projects = DB::table('lead_interests as lp')
+            ->join('projects as j', fn ($j) => $j->on('j.id', '=', 'lp.project_id')->on('j.tenant_id', '=', 'lp.tenant_id'))
+            ->where('lp.tenant_id', $tenantId)->where('lp.lead_id', $leadId)->whereNull('lp.deleted_at')->whereNull('j.deleted_at')->distinct()->get(['j.public_id as id', 'j.name']);
         $timezone = $this->timezone($tenantId);
 
         return ['lead_id' => $row->lead_uuid, 'lead_name' => $row->display_name ?: $row->title,

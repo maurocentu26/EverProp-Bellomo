@@ -6,7 +6,8 @@ import { useState, useMemo, useEffect } from "react";
 import { RotatorLeadQueue } from "@/components/admin/RotatorLeadQueue";
 import LeadTable, { STAGE_LABELS } from "@/components/admin/LeadTable";
 import { Button } from "@/components/ui/button";
-import { Plus, Filter, Search, RotateCcw, AlertTriangle } from "lucide-react";
+import { Plus, Filter, Search, RotateCcw, AlertTriangle, ArrowRight, SlidersHorizontal } from "lucide-react";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import Link from "next/link";
 import {
   type Lead,
@@ -21,15 +22,14 @@ import {
   appendLeadFollowUpToStorage,
   saveLeadList
 } from "@/lib/admin-storage";
-import { getLeadFollowUpState } from "@/lib/lead-follow-up";
+import { getLeadFollowUpState, needsFollowUp, type LeadFollowUpState } from "@/lib/lead-follow-up";
 import { deferEffectUpdate } from "@/lib/deferred-effect";
 import { InputGroup, InputGroupInput, InputGroupAddon } from "@/components/ui/input-group";
 import { isMockDataMode } from "@/lib/data-mode";
-import { loadEverpropCatalog, loadEverpropLeads, updateEverpropLead, createEverpropLeadFollowUp, loadEverpropAllFollowUps } from "@/lib/everprop-api";
+import { loadEverpropCatalog, loadEverpropLeads, loadEverpropLeadsPage, updateEverpropLead, createEverpropLeadFollowUp, loadEverpropAllFollowUps } from "@/lib/everprop-api";
 import { toast } from "sonner";
 import { useDashboardMode } from "@/lib/dashboard-context";
 import { useCurrentSession } from "@/hooks/use-current-session";
-import { useLeadAdvisors } from "@/hooks/use-lead-advisors";
 import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
 import { useDiscardReasonPrompt } from "@/components/admin/DiscardReasonDialog";
@@ -37,7 +37,7 @@ import { discardReasonText, type DiscardReason } from "@/lib/lead-discard-reason
 
 type LeadStageFilter = "all" | "new" | "contacted" | "visiting" | "negotiation" | "closing" | "discarded";
 type AssetTypeFilter = "all" | "lote" | "departamento" | "comercial" | "tradicional";
-type FollowUpFilter = "all" | "dueSoon" | "overdue";
+type FollowUpFilter = "all" | "attention" | "dueSoon" | "overdue";
 type LeadSortOrder = "newest" | "oldest" | "priority";
 
 const LEAD_STAGE_FILTERS: { id: LeadStageFilter; label: string }[] = [
@@ -50,8 +50,14 @@ const LEAD_STAGE_FILTERS: { id: LeadStageFilter; label: string }[] = [
   { id: "discarded", label: "Descartados" },
 ];
 
+// EVP-50: "attention" is what the follow-up alerts point at (/admin/leads?seguimiento=1).
+function followUpMatches(state: LeadFollowUpState, filter: FollowUpFilter) {
+  return filter === "attention" ? needsFollowUp(state) : state.kind === filter;
+}
+
 const FOLLOW_UP_FILTERS: { id: FollowUpFilter; label: string }[] = [
   { id: "all", label: "Todos" },
+  { id: "attention", label: "Necesitan seguimiento" },
   { id: "dueSoon", label: "Próximos a vencer" },
   { id: "overdue", label: "Vencidos" },
 ];
@@ -90,16 +96,16 @@ export default function LeadsPage() {
 }
 
 function AllLeadsPage() {
-  const { mode: dashboardMode, globalSelectedAgentId, setGlobalSelectedAgentId } = useDashboardMode();
+  const { mode: dashboardMode } = useDashboardMode();
   const { isEngineer, isAdvisor, user } = useCurrentSession();
-  const { advisors } = useLeadAdvisors(!isAdvisor);
 
   const [allLeads, setAllLeads] = useState<Lead[]>([]);
   const [catalogProperties, setCatalogProperties] = useState<Property[]>(isMockDataMode ? sampleProperties : []);
   const [originFilter, setOriginFilter] = useState("all");
-  const [advisorFilter, setAdvisorFilter] = useState(() => (!isAdvisor && globalSelectedAgentId !== "all" ? globalSelectedAgentId : "all"));
+  const [advisorFilter, setAdvisorFilter] = useState("all");
   const [followUps, setFollowUps] = useState<LeadFollowUp[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [activeStage, setActiveStage] = useState<LeadStageFilter>("all");
   const [assetType, setAssetType] = useState<AssetTypeFilter>("all");
   const [followUpFilter, setFollowUpFilter] = useState<FollowUpFilter>("all");
@@ -107,16 +113,11 @@ function AllLeadsPage() {
   const [sortAnnouncement, setSortAnnouncement] = useState<LeadSortOrder | null>(null);
   const [loadError, setLoadError] = useState("");
   const [isLoaded, setIsLoaded] = useState(false);
+  const [page, setPage] = useState(1);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [followUpLead, setFollowUpLead] = useState<Lead | null>(null);
   const [stageUpdateLead, setStageUpdateLead] = useState<Lead | null>(null);
   const { askDiscardReason, discardReasonDialog } = useDiscardReasonPrompt();
-
-  useEffect(() => {
-    if (isAdvisor) return;
-    return deferEffectUpdate(() => {
-      setAdvisorFilter(globalSelectedAgentId);
-    });
-  }, [globalSelectedAgentId, isAdvisor]);
 
   useEffect(() => {
     let active = true;
@@ -152,6 +153,11 @@ function AllLeadsPage() {
     };
   }, []);
 
+  // EVP-50: follow-up notifications link here with ?seguimiento=1.
+  useEffect(() => deferEffectUpdate(() => {
+    if (new URLSearchParams(window.location.search).has("seguimiento")) setFollowUpFilter("attention");
+  }), []);
+
   // Reset filters when switching workspace modes
   useEffect(() => {
     return deferEffectUpdate(() => {
@@ -170,7 +176,6 @@ function AllLeadsPage() {
   const handleClearFilters = () => {
     setOriginFilter("all");
     setAdvisorFilter("all");
-    setGlobalSelectedAgentId("all");
     setSearchQuery("");
     setActiveStage("all");
     setAssetType("all");
@@ -181,12 +186,9 @@ function AllLeadsPage() {
 
   // Conteo dinámico para los tabs de etapas
   const stageCounts = useMemo(() => {
-    let base = isAdvisor && isMockDataMode
+    const base = isAdvisor && isMockDataMode
       ? allLeads.filter((l) => l.agentId === user?.id)
       : allLeads;
-    if (!isAdvisor && advisorFilter !== "all") {
-      base = base.filter((l) => (l.agentId || "unassigned") === advisorFilter);
-    }
 
     return {
       all: base.length,
@@ -197,7 +199,7 @@ function AllLeadsPage() {
       discarded: base.filter((l) => l.stage === "discarded").length,
       closing: base.filter((l) => l.stage === "closing").length,
     };
-  }, [allLeads, isAdvisor, user, advisorFilter]);
+  }, [allLeads, isAdvisor, user]);
 
   const filteredLeads = useMemo(() => {
     let filtered = allLeads;
@@ -240,13 +242,7 @@ function AllLeadsPage() {
     if (followUpFilter !== "all") {
       const now = new Date();
       filtered = filtered.filter((lead) => (
-        getLeadFollowUpState(
-          followUps,
-          lead.id,
-          lead.followUpUpdatedAt,
-          now,
-          lead.companyId,
-        ).kind === followUpFilter
+        followUpMatches(getLeadFollowUpState(followUps, lead.id, lead.followUpUpdatedAt, now, lead.companyId), followUpFilter)
       ));
     }
 
@@ -360,13 +356,57 @@ function AllLeadsPage() {
     );
   }
 
+  const handleLoadMore = async () => {
+    if (isLoadingMore) return;
+    setIsLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const newLeads = await loadEverpropLeadsPage(nextPage);
+      if (newLeads.length === 0) return;
+      setAllLeads(prev => [...prev, ...newLeads]);
+      setPage(nextPage);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
+
   if (!isLoaded) return <div className="h-96 animate-pulse bg-slate-100 rounded-3xl" />;
 
-  const nextLead = filteredLeads.find((lead) => {
-    if (lead.stage === "closing" || lead.stage === "discarded") return false;
-    const kind = getLeadFollowUpState(followUps, lead.id, lead.followUpUpdatedAt, new Date(), lead.companyId).kind;
-    return kind === "overdue" || kind === "dueSoon" || kind === "none";
-  });
+  const nextLead = filteredLeads.find(lead => lead.stage !== "closing" && lead.stage !== "discarded" && needsFollowUp(getLeadFollowUpState(followUps, lead.id, lead.followUpUpdatedAt, new Date(), lead.companyId)));
+
+  // EVP-257: un solo bloque de filtros; en escritorio va en línea y en mobile dentro del panel inferior.
+  const sheetFilterCount = [assetType, originFilter, advisorFilter, followUpFilter].filter(value => value !== "all").length + (sortOrder !== "newest" ? 1 : 0);
+  const filterLine = (
+    <div className="leads-filter-line" aria-label="Filtros de clientes">
+      <div role="group" aria-label="Tipo de interés" className="leads-tabs">
+        {([['all', 'Todos'], ['lote', 'Loteos'], ['departamento', 'Edificios'], ['tradicional', 'Tradicional'], ['comercial', 'Comercial']] as const).map(([id, label]) =>
+          <button key={id} type="button" aria-pressed={assetType === id} onClick={() => setAssetType(id)}>{label}</button>)}
+      </div>
+      <label className="leads-stage-filter">Etapa<select aria-label="Filtrar por etapa comercial" value={activeStage} onChange={e => setActiveStage(e.target.value as LeadStageFilter)}>
+        {LEAD_STAGE_FILTERS.map(tab => <option key={tab.id} value={tab.id}>{tab.label} ({stageCounts[tab.id]})</option>)}
+      </select></label>
+      <label>Origen<select aria-label="Filtrar por origen" value={originFilter} onChange={e => setOriginFilter(e.target.value)}>
+        <option value="all">Todos</option>{[...new Set(allLeads.map(lead => lead.origin))].sort().map(origin => <option key={origin}>{origin}</option>)}
+      </select></label>
+      <label>Seguimiento<select aria-label="Filtrar por seguimiento" value={followUpFilter} onChange={e => setFollowUpFilter(e.target.value as FollowUpFilter)}>
+        {FOLLOW_UP_FILTERS.map(filter => <option key={filter.id} value={filter.id}>{filter.label}</option>)}
+      </select></label>
+      {!isAdvisor && <label>Asesor<select aria-label="Filtrar por asesor" value={advisorFilter} onChange={e => setAdvisorFilter(e.target.value)}>
+        <option value="all">Todos</option><option value="unassigned">Sin asignar</option>
+        {[...new Map(allLeads.filter(lead => lead.agentId).map(lead => [lead.agentId!, lead.agentName || "Asesor asignado"])).entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>}
+      <label>Ordenar<select aria-label="Ordenar clientes" value={sortOrder} onChange={(e) => {
+        const nextOrder = e.target.value as LeadSortOrder;
+        setSortOrder(nextOrder);
+        setSortAnnouncement(nextOrder);
+      }}>
+        {LEAD_SORT_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+      </select></label>
+      {hasActiveFilters && <Button variant="outline" onClick={handleClearFilters}><RotateCcw aria-hidden="true" /> Limpiar filtros</Button>}
+    </div>
+  );
 
   return (
     <div className="mi-day leads-workspace leads-list mx-auto max-w-[1500px] space-y-6 pb-10">
@@ -380,8 +420,8 @@ function AllLeadsPage() {
           </p>
         </div>
 
-        <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center xl:w-auto">
-          <InputGroup className="w-full rounded-xl border-slate-200 bg-white shadow-sm sm:min-w-72 xl:w-72">
+        <div className="leads-header-actions flex w-full flex-row items-center gap-2 sm:gap-3 xl:w-auto">
+          <InputGroup className="min-w-0 flex-1 rounded-xl border-slate-200 bg-white shadow-sm sm:min-w-72 xl:w-72 xl:flex-none">
             <InputGroupAddon><Search className="h-4 w-4 text-slate-400" /></InputGroupAddon>
             <InputGroupInput
               aria-label="Buscar leads por nombre, teléfono o lote"
@@ -392,13 +432,25 @@ function AllLeadsPage() {
             />
           </InputGroup>
 
+          {/* EVP-257 · mobile: los filtros van en un panel desde abajo para que la lista arranque arriba. */}
+          <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <SheetTrigger render={<Button type="button" variant="outline" className="leads-filters-trigger relative min-h-11 min-w-11 px-0 md:hidden" aria-label={sheetFilterCount ? `Filtros (${sheetFilterCount} ${sheetFilterCount === 1 ? "activo" : "activos"})` : "Filtros"} />}>
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              {sheetFilterCount > 0 && <span className="leads-filters-count" aria-hidden="true">{sheetFilterCount}</span>}
+            </SheetTrigger>
+            <SheetContent side="bottom" className="admin-workspace mi-day leads-workspace leads-filters-sheet">
+              <SheetTitle>Filtros</SheetTitle>
+              <SheetDescription className="sr-only">Filtrá y ordená tus clientes</SheetDescription>
+              {filterLine}
+              <Button type="button" className="min-h-11 w-full" onClick={() => setFiltersOpen(false)}>Ver {filteredLeads.length} {filteredLeads.length === 1 ? "cliente" : "clientes"}</Button>
+            </SheetContent>
+          </Sheet>
+
           {!isEngineer && (
-            <div className="flex w-full gap-2 sm:w-auto">
-              <Button nativeButton={false} role="link" render={<Link href="/admin/leads/new" />} className="min-h-11 flex-1 sm:flex-none w-full gap-2 bg-blue-600 text-white hover:bg-blue-700 font-bold shadow-sm">
-                  <Plus className="h-4 w-4" />
-                  Nuevo lead
+              <Button nativeButton={false} role="link" render={<Link href="/admin/leads/new" />} aria-label="Nuevo lead" className="min-h-11 min-w-11 shrink-0 gap-2 bg-blue-600 px-0 text-white hover:bg-blue-700 font-bold shadow-sm sm:px-4">
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span className="max-sm:sr-only">Nuevo lead</span>
                 </Button>
-            </div>
           )}
         </div>
       </div>
@@ -410,53 +462,26 @@ function AllLeadsPage() {
         </div>
         {nextLead && <Link className="leads-white-action" href={`/admin/leads/${nextLead.id}`}>Abrir ficha de {nextLead.name}</Link>}
       </section>}
+      {/* Mobile: el próximo paso en una línea. */}
+      {!loadError && nextLead && <Link className="leads-focus-compact" href={`/admin/leads/${nextLead.id}`}>
+        <span>Próximo paso:</span> <strong>{nextLead.name}</strong><ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+      </Link>}
 
-      <div className="leads-filter-line" aria-label="Filtros de clientes">
-        <div role="group" aria-label="Tipo de interés" className="leads-tabs">
-          {([["all", "Todos"], ["lote", "Loteos"], ["departamento", "Edificios"], ["tradicional", "Tradicional"], ["comercial", "Comercial"]] as const).map(([id, label]) =>
-            <button key={id} type="button" aria-pressed={assetType === id} onClick={() => setAssetType(id)}>{label}</button>)}
-        </div>
-        <label>Etapa<select aria-label="Filtrar por etapa comercial" value={activeStage} onChange={e => setActiveStage(e.target.value as LeadStageFilter)}>
-          {LEAD_STAGE_FILTERS.map(tab => <option key={tab.id} value={tab.id}>{tab.label} ({stageCounts[tab.id]})</option>)}
-        </select></label>
-        <label>Origen<select aria-label="Filtrar por origen" value={originFilter} onChange={e => setOriginFilter(e.target.value)}>
-          <option value="all">Todos</option>{[...new Set(allLeads.map(lead => lead.origin))].sort().map(origin => <option key={origin}>{origin}</option>)}
-        </select></label>
-        <label>Seguimiento<select aria-label="Filtrar por seguimiento" value={followUpFilter} onChange={e => setFollowUpFilter(e.target.value as FollowUpFilter)}>
-          {FOLLOW_UP_FILTERS.map(filter => <option key={filter.id} value={filter.id}>{filter.label}</option>)}
-        </select></label>
-        {!isAdvisor && <label>Asesor<select aria-label="Filtrar por asesor" value={advisorFilter} onChange={(event) => {
-          const val = event.target.value;
-          setAdvisorFilter(val);
-          setGlobalSelectedAgentId(val === "unassigned" ? "all" : val);
-        }}>
-          <option value="all">Todos</option><option value="unassigned">Sin asignar</option>
-          {[...new Map([
-            ...advisors.map((a) => [a.id, a.name] as const),
-            ...allLeads.filter((lead) => lead.agentId).map((lead) => [lead.agentId!, lead.agentName || "Asesor asignado"] as const),
-          ]).entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select></label>}
-        <label>Ordenar<select aria-label="Ordenar clientes" value={sortOrder} onChange={(e) => {
-          const nextOrder = e.target.value as LeadSortOrder;
-          setSortOrder(nextOrder);
-          setSortAnnouncement(nextOrder);
-        }}>
-          {LEAD_SORT_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-        </select></label>
-        {hasActiveFilters && <Button variant="outline" onClick={handleClearFilters}><RotateCcw aria-hidden="true" /> Limpiar filtros</Button>}
-      </div>
+      <div className="leads-filter-inline">{filterLine}</div>
       <p role="status" className="sr-only">
         {sortAnnouncement
           ? `Clientes ordenados por ${LEAD_SORT_OPTIONS.find((option) => option.id === sortAnnouncement)?.label.toLowerCase()}, ${filteredLeads.length} ${filteredLeads.length === 1 ? "cliente" : "clientes"}.`
           : ""}
       </p>
       <div className="leads-stage-counts" aria-label="Clientes cargados por etapa">
+        <button type="button" className="leads-stage-all" aria-pressed={activeStage === "all"} onClick={() => setActiveStage("all")}><span>Todos</span><strong>{stageCounts.all}</strong></button>
         {LEAD_STAGE_FILTERS.filter(stage => stage.id !== "all").map(stage => <button type="button" key={stage.id} aria-pressed={activeStage === stage.id} onClick={() => setActiveStage(stage.id)}><span>{stage.label}</span><strong>{stageCounts[stage.id]}</strong></button>)}
       </div>
 
       {/* Tabla Pro de Leads */}
       <div className="min-h-[500px]">
         {loadError ? <p role="alert" className="rounded-xl border border-amber-500/40 p-4 text-sm">{loadError}</p> : filteredLeads.length > 0 ? (
+            <>
               <LeadTable
                 properties={catalogProperties}
                 leads={filteredLeads}
@@ -464,6 +489,17 @@ function AllLeadsPage() {
                 onStageChange={handleStageChange}
                 onFollowUp={(lead) => setFollowUpLead(lead)}
               />
+              {!isMockDataMode && <div className="pt-8 pb-4 flex justify-center">
+                <Button 
+                  variant="outline" 
+                  onClick={handleLoadMore} 
+                  disabled={isLoadingMore}
+                  className="w-full max-w-sm rounded-xl font-semibold border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  {isLoadingMore ? "Cargando..." : "Cargar más leads"}
+                </Button>
+              </div>}
+            </>
           ) : (
           <div className="h-64 flex flex-col items-center justify-center border-2 border-dashed border-slate-200 rounded-3xl bg-slate-50">
             <Filter className="h-8 w-8 text-slate-300 mb-3" />

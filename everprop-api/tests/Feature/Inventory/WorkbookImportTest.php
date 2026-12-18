@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Inventory;
 
+use App\Domain\AgentRuntime\Tools\PublicInventory;
 use App\Domain\Inventory\Models\Property;
 use App\Domain\Inventory\Services\InventorySourceImport;
 use App\Domain\Inventory\Services\WorkbookInventorySource;
@@ -94,6 +95,51 @@ final class WorkbookImportTest extends TestCase
         self::assertSame('Test loteo', $query->value('name'));
     }
 
+    public function test_official_copy_restores_workbook_labels_but_keeps_names_edited_in_the_panel(): void
+    {
+        $this->tenant = Tenant::query()->where('slug', 'bellomo')->first() ?? Tenant::factory()->create(['slug' => 'bellomo']);
+        $project = fn (int $legacyId, string $name, string $city): int => DB::table('projects')->insertGetId([
+            'tenant_id' => $this->tenant->id, 'public_id' => (string) Str::uuid(), 'legacy_id' => $legacyId, 'name' => $name,
+            'project_type' => 'LAND_DEVELOPMENT', 'status' => 'UNKNOWN', 'total_units' => 0, 'city' => $city, 'province' => 'Jujuy',
+        ]);
+        $label = $project(34, 'LAS COLINAS', 'S.S. DE JUJUY');
+        $edited = $project(87, 'Arrabal editado', 'Otra ciudad');
+
+        $this->artisan('everprop:seed-bellomo-copy', ['--tenant' => $this->tenant->id])->assertSuccessful();
+
+        $restored = DB::table('projects')->where('id', $label)->first();
+        self::assertSame('Las Colinas 1', $restored->name);
+        self::assertSame('San Salvador de Jujuy', $restored->city);
+        self::assertStringContainsString('Ruta Nacional', (string) $restored->address);
+        self::assertSame(34, (int) $restored->legacy_id);
+        $kept = DB::table('projects')->where('id', $edited)->first();
+        self::assertSame('Arrabal editado', $kept->name);
+        self::assertSame('Otra ciudad', $kept->city);
+    }
+
+    public function test_linking_legacy_ids_before_import_avoids_duplicate_projects(): void
+    {
+        $this->tenant = Tenant::query()->where('slug', 'bellomo')->first() ?? Tenant::factory()->create(['slug' => 'bellomo']);
+        $existing = DB::table('projects')->insertGetId([
+            'tenant_id' => $this->tenant->id, 'public_id' => (string) Str::uuid(), 'name' => 'Las Colinas 1',
+            'project_type' => 'LAND_DEVELOPMENT', 'status' => 'COMPLETED', 'progress' => 0, 'total_units' => 20,
+            'city' => 'Ciudad', 'province' => 'Jujuy',
+        ]);
+        $source = $this->source();
+        $source['sheets']['Edificio']['records'][0]['data']['EdId'] = 34;
+        $source['sheets']['Productos']['records'][0]['data']['EdId'] = 34;
+
+        $this->artisan('everprop:seed-bellomo-copy', ['--tenant' => $this->tenant->id, '--link-legacy' => true])->assertSuccessful();
+        $this->applySource($source);
+
+        $projects = DB::table('projects')->where('tenant_id', $this->tenant->id)->where('legacy_id', 34)->get();
+        self::assertCount(1, $projects);
+        self::assertSame($existing, (int) $projects[0]->id);
+        self::assertSame('COMPLETED', $projects[0]->status);
+        self::assertSame(1, (int) $projects[0]->total_units);
+        self::assertSame($existing, (int) DB::table('properties')->where('tenant_id', $this->tenant->id)->where('legacy_ed_id', 34)->value('project_id'));
+    }
+
     public function test_reviving_a_deleted_project_does_not_republish_it(): void
     {
         $source = $this->source();
@@ -131,6 +177,7 @@ final class WorkbookImportTest extends TestCase
             ->orderBy('legacy_status_id')->get(['legacy_status_id', 'operation']);
 
         self::assertSame([[1, 'RENT'], [2, 'SALE']], $public->map(fn ($p) => [(int) $p->legacy_status_id, $p->operation->value])->all());
+        self::assertSame(2, app(PublicInventory::class)->query($this->tenant->id)->count());
     }
 
     public function test_other_tenants_are_unchanged_and_cross_tenant_cleanup_is_rejected(): void

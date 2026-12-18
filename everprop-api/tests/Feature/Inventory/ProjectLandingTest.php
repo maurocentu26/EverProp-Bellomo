@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Inventory;
 
+use App\Domain\AgentRuntime\Tools\PublicInventory;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Inventory\Services\ProjectLanding;
 use App\Domain\Tenancy\Models\Tenant;
@@ -343,7 +344,7 @@ final class ProjectLandingTest extends TestCase
         $this->getJson('/api/v1/public/landing/projects')->assertStatus(503)->assertJsonMissingPath('data');
     }
 
-    public function test_hiding_also_removes_units_from_public_api(): void
+    public function test_hiding_also_removes_units_from_public_api_and_bellomito(): void
     {
         $tenant = $this->identity();
         $project = $this->project($tenant);
@@ -353,6 +354,7 @@ final class ProjectLandingTest extends TestCase
         $this->putJson($this->endpoint($project), array_replace($this->payload(), ['is_visible' => false]))->assertOk();
         $this->getJson('/api/v1/public/properties/'.$publicId)->assertNotFound();
         $this->getJson('/api/v1/public/properties')->assertJsonMissing(['public_id' => $publicId]);
+        $this->assertNull(app(PublicInventory::class)->find($tenant->id, $publicId));
     }
 
     public function test_editor_without_publish_cannot_withdraw_an_unconfigured_public_project(): void

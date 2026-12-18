@@ -33,13 +33,19 @@ SESSION_DOMAIN=null
 CACHE_STORE=redis
 CACHE_PREFIX=everprop_production_cache
 QUEUE_CONNECTION=redis
+# Worker service only: connection to consume when it differs from QUEUE_CONNECTION (redis|database).
+QUEUE_WORKER_CONNECTION=
+# Worker service only: queues in priority order. Empty = webhooks,outbound,agent,default. A dedicated
+# fast-lane worker uses webhooks,outbound so webhooks never wait for an AI turn (EVP-131).
+QUEUE_WORKER_QUEUES=
 SANCTUM_STATEFUL_DOMAINS=app.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 TRUSTED_HOSTS=api.example.com,healthcheck.railway.app
 TENANT_HOST_MAP_JSON={"api.example.com":"bellomo"}
 TENANT_ALLOW_LOCAL_RESOLVER=false
-# Exact proxy IPs/CIDRs supplied by the hosting platform. Do not trust arbitrary forwarded hosts.
-TRUSTED_PROXIES=
+# Railway: REMOTE_ADDR trusts only the edge proxy that connects to the container, so request->ip() is the real
+# caller (EVP-132). Never '*': it trusts every hop and lets the client pick its IP. Or exact IPs/CIDRs.
+TRUSTED_PROXIES=REMOTE_ADDR
 PRIVATE_FILES_DISK=s3
 FILESYSTEM_DISK=s3
 AWS_ACCESS_KEY_ID=REPLACE_WITH_SECRET
@@ -48,6 +54,44 @@ AWS_DEFAULT_REGION=auto
 AWS_BUCKET=REPLACE_WITH_PRIVATE_BUCKET
 AWS_ENDPOINT=https://REPLACE_WITH_STORAGE_ENDPOINT
 AWS_USE_PATH_STYLE_ENDPOINT=false
+# EVP-92: daily database dump (scheduler, 06:00 UTC). Own R2 bucket with Bucket Lock and a write-only token,
+# never the app's bucket or keys. See docs/backup-restore.md.
+BACKUP_ACCESS_KEY_ID=REPLACE_WITH_SECRET
+BACKUP_SECRET_ACCESS_KEY=REPLACE_WITH_SECRET
+BACKUP_REGION=auto
+BACKUP_BUCKET=REPLACE_WITH_BACKUP_BUCKET
+BACKUP_ENDPOINT=https://REPLACE_WITH_ACCOUNT_ID.r2.cloudflarestorage.com
 MAIL_MAILER=log
 MAIL_FROM_ADDRESS=noreply@example.com
 MAIL_FROM_NAME=EverProp
+
+# Eversys Conversations — see docs/eversys-conversations/go-live.md
+CONVERSATIONS_AI_ENABLED=false
+CONVERSATIONS_COPILOT_ENABLED=false
+# EVP-148: days domain_outbox keeps events with no consumer yet (daily prune, minimum 7)
+# OUTBOX_RETENTION_DAYS=30
+AGENT_LLM_PROVIDER=disabled
+AGENT_LLM_MODEL=
+# EVP-115: a turn starts 3 s after the visitor's last message (one answer per burst); one retry waits
+# Retry-After (+ jitter), never more than 10 s. Defaults shown; leave unset unless measured otherwise.
+# AGENT_BURST_WINDOW_SECONDS=3
+# AGENT_RETRY_MAX_WAIT_SECONDS=10
+ANTHROPIC_API_KEY=REPLACE_WITH_SECRET
+META_SEND_ENABLED=false
+# Embedded Signup (Tech Provider W4). Public IDs; onboarding stays off until X04 authorizes it.
+META_APP_ID=
+META_EMBEDDED_SIGNUP_CONFIG_ID=
+META_ONBOARDING_ENABLED=false
+# EVP-245: Messenger (Facebook Login for Business). Off until X04; redirect = panel /integrations/messenger/callback.
+META_MESSENGER_ONBOARDING_ENABLED=false
+META_MESSENGER_LOGIN_CONFIG_ID=
+META_MESSENGER_REDIRECT_URI=
+META_MESSENGER_REDIRECT_URIS_JSON={}
+# Instagram Login: separate secrets, configured only when this pilot is enabled.
+META_INSTAGRAM_APP_SECRET=
+META_INSTAGRAM_WEBHOOK_VERIFY_TOKEN=
+META_APP_SECRET=REPLACE_WITH_SECRET
+META_WEBHOOK_VERIFY_TOKEN=REPLACE_WITH_SECRET
+USAGE_GLOBAL_CAP_MICROS=30000000
+REDIS_QUEUE_RETRY_AFTER=240
+DB_QUEUE_RETRY_AFTER=240

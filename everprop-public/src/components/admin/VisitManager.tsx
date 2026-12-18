@@ -204,7 +204,7 @@ export default function VisitManager({
                       onChange={(e) => setSelectedPropertyId(e.target.value)}
                       className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
                   >
-                      <option value="">Seleccionar propiedad...</option>
+                      <option value="">En oficina (sin proyecto)</option>
                       {propertyOptions.map(p => (
                           <option key={p.id} value={p.id}>{p.title}</option>
                       ))}
@@ -420,6 +420,7 @@ export default function VisitManager({
                     <div className="min-w-0 flex-1 basis-48">
                         <div className="flex flex-wrap items-center gap-2 mb-0.5">
                             <p className="font-bold text-slate-900 dark:text-slate-100 break-words">{visit.leadName}</p>
+                            <p className="text-sm text-muted-foreground">{visit.propertyTitle || (!visit.propertyId ? "Oficina" : propertyOptions?.find(property => property.id === visit.propertyId)?.title || "Activo no disponible")}</p>
                             <Badge className={cn("shrink-0 border-none text-[10px] px-2 py-0", visit.status === "cancelled" ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300")}>
                                 {visit.status === "cancelled" ? "Cancelada" : visit.status === "completed" ? "Realizada" : "Programada"}
                             </Badge>
@@ -462,7 +463,7 @@ export default function VisitManager({
             <DialogTitle className="dark:text-slate-100">¿Cancelar esta cita?</DialogTitle>
             <DialogDescription className="dark:text-slate-400">
               {visits.filter(visit => visit.id === deletingVisitId).map(visit => <span key={visit.id} className="block">
-                {visit.leadName} · {formatArgentinaDateTime(visit.scheduledAt)} · Teléfono: {visit.phone || "Sin informar"} · Correo: {visit.email || "Sin informar"} · Activo: {propertyOptions?.find(property => property.id === visit.propertyId)?.title || visit.propertyId || "Sin informar"} · Notas: {visit.notes || "Sin notas"}.
+                {visit.leadName} · {formatArgentinaDateTime(visit.scheduledAt)} · Teléfono: {visit.phone || "Sin informar"} · Correo: {visit.email || "Sin informar"} · Lugar: {visit.propertyTitle || (!visit.propertyId ? "Oficina" : propertyOptions?.find(property => property.id === visit.propertyId)?.title || "Activo no disponible")} · Notas: {visit.notes || "Sin notas"}.
               </span>)}
               La cita dejará de contar como pendiente y quedará conservada en el historial.
             </DialogDescription>

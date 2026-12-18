@@ -1,10 +1,12 @@
 "use client";
+import { loadExpiringPortfolio, type ExpiringPortfolio } from "@/lib/portfolio-alerts";
+import { leadWhatsAppMessage } from "@/lib/lead-whatsapp-message";
 import { FINAL_DELIVERY_ENABLED } from "@/lib/release-visibility";
 import { useCollections } from "@/hooks/use-collections";
 
 import { useState, useEffect, useMemo, type UIEvent } from "react";
 import Link from "next/link";
-import { ArrowRight, AlertCircle, Clock, UserPlus, CalendarDays, ClipboardCheck, HelpCircle, MessageCircle, Phone, Plus, Search } from "lucide-react";
+import { ArrowRight, AlertCircle, Clock, UserPlus, CalendarDays, ClipboardCheck, Eye, HelpCircle, MessageCircle, MoreHorizontal, Phone, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { 
   type Lead, 
@@ -22,11 +24,11 @@ import {
   appendLeadFollowUpToStorage,
   saveLeadList,
 } from "@/lib/admin-storage";
-import { cleanPhoneNumber, evaluateInstallmentStatus, getTodayDateString } from "@/lib/installment-notifications";
+import { evaluateInstallmentStatus, getTodayDateString } from "@/lib/installment-notifications";
 import { isNotificationForUser } from "@/lib/notifications";
-import { leadWhatsAppMessage } from "@/lib/lead-whatsapp-message";
 import { commercialDay, commercialQueueGroups, hasRecordedContact } from "@/lib/commercial-queue";
 import { isCommercialContact } from "@/lib/lead-follow-up";
+import { normalizeLeadInterests } from "@/lib/lead-interests";
 import { isMockDataMode } from "@/lib/data-mode";
 import { 
   loadEverpropLeads, 
@@ -47,10 +49,10 @@ import { useDiscardReasonPrompt } from "@/components/admin/DiscardReasonDialog";
 import type { DiscardReason } from "@/lib/lead-discard-reason";
 import { AdminMonthBalanceWidget } from "@/components/admin/advisor/AdminMonthBalanceWidget";
 import { AdvisorDayGuide } from "@/components/admin/advisor/AdvisorDayGuide";
-import { MONTH_BALANCE_EVENT, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
+import { MONTH_BALANCE_EVENT, QuickActionsMenu, QuickActionsSheet } from "@/components/admin/QuickActionsSheet";
 import { leadInitials } from "@/lib/advisor-day-guide";
 import { Button } from "@/components/ui/button";
-import { inventoryPriceLabel } from "@/lib/inventory-labels";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { getLeadFollowUps, parseArgentinaDate } from "@/lib/lead-follow-up";
 import { cn } from "@/lib/utils";
 import { leadPortfolioBadge } from "@/lib/portfolio-api";
@@ -66,7 +68,7 @@ const STAGE_OPTIONS: { id: Lead["stage"]; label: string; apiCode: string; color:
 ];
 
 // Phone carousel order (EVP-216): the most urgent light first.
-const FOCUS_ORDER = ["overdue", "today", "new", "visits"] as const;
+const FOCUS_ORDER = ["overdue", "today", "new", "visits", "portfolio"] as const;
 type FocusFilter = typeof FOCUS_ORDER[number];
 
 function interestParts(property?: Property, interest?: LeadInterest, project?: Project) {
@@ -77,6 +79,10 @@ function interestParts(property?: Property, interest?: LeadInterest, project?: P
     sector && (/^manzana\b/i.test(sector) ? sector : `Manzana ${sector}`),
     unit ? (/^(lote|departamento)\b/i.test(unit) ? unit : `${unitPrefix} ${unit}`) : property?.title || interest?.propertyTitle,
   ].filter((part): part is string => Boolean(part));
+}
+
+function interestLabel(property?: Property, interest?: LeadInterest, project?: Project) {
+  return interestParts(property, interest, project).join(" · ") || "Sin inmueble vinculado";
 }
 
 function InterestText({ parts }: { parts: string[] }) {
@@ -92,13 +98,14 @@ export default function AdvisorCockpit() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [apiVisits, setApiVisits] = useState<TodayVisits | null>(null);
+  const [expiringPortfolio, setExpiringPortfolio] = useState<ExpiringPortfolio[] | null>(isMockDataMode ? [] : null);
   const [visitsError, setVisitsError] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [clock, setClock] = useState(() => new Date());
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadedUserId, setLoadedUserId] = useState<string>();
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeQueueFilter, setActiveQueueFilter] = useState<"all" | "overdue" | "today" | "new" | "visits">("all");
+  const [activeQueueFilter, setActiveQueueFilter] = useState<"all" | "overdue" | "today" | "new" | "visits" | "portfolio">("all");
   const [selectedProperties, setSelectedProperties] = useState<Record<string, string>>({});
   const [followUpLead, setFollowUpLead] = useState<Lead | null>(null);
   const [stageUpdateLead, setStageUpdateLead] = useState<Lead | null>(null);
@@ -123,15 +130,16 @@ export default function AdvisorCockpit() {
 
       if (!isMockDataMode) {
         try {
-          const selectedVisitAgent = user?.role === "ADMIN" && globalSelectedAgentId !== "all" ? globalSelectedAgentId : undefined;
-          const [apiLeads, catalog, apiFollowUps, visits] = await Promise.all([
-            loadEverpropLeads({ agentId: selectedVisitAgent }),
+          const [apiLeads, catalog, apiFollowUps, visits, portfolio] = await Promise.all([
+            loadEverpropLeads(),
             loadEverpropCatalog(),
             loadEverpropAllFollowUps(),
-            loadEverpropTodayVisits(selectedVisitAgent).catch(() => null),
+            loadEverpropTodayVisits().catch(() => null),
+            loadExpiringPortfolio().catch(() => null),
           ]);
           if (active) {
             setApiVisits(visits);
+            setExpiringPortfolio(portfolio);
             setVisitsError(visits === null);
             loadedLeads = apiLeads;
             loadedProperties = catalog.properties;
@@ -192,7 +200,7 @@ export default function AdvisorCockpit() {
       window.removeEventListener("everprop_leads_updated", handleLeadsUpdated);
       channel?.close();
     };
-  }, [user?.id, user?.role, globalSelectedAgentId]);
+  }, [user?.id]);
 
   const todayStr = commercialDay(clock);
   const todayFormatted = clock.toLocaleDateString("es-AR", {
@@ -203,11 +211,10 @@ export default function AdvisorCockpit() {
     const today = getTodayDateString();
     return installments.filter((inst) => {
       if (isMockDataMode && user && !isNotificationForUser(inst.advisorId, user)) return false;
-      if (user?.role === "ADMIN" && globalSelectedAgentId !== "all" && String(inst.advisorId) !== globalSelectedAgentId) return false;
       const { status } = evaluateInstallmentStatus(inst, today);
       return status === "OVERDUE";
     }).length;
-  }, [installments, user, globalSelectedAgentId]);
+  }, [installments, user]);
 
   // Filtrar leads del asesor comercial (si es admin, ve todos los leads de la empresa)
   const myLeads = useMemo(() => {
@@ -221,6 +228,11 @@ export default function AdvisorCockpit() {
     return filtered;
   }, [leads, user, globalSelectedAgentId]);
 
+  const portfolioEntries = useMemo(() => (expiringPortfolio ?? [])
+    .filter(entry => user?.role !== "ADMIN" || globalSelectedAgentId === "all" || entry.holder.id === globalSelectedAgentId)
+    .filter(entry => !myLeads.some(lead => lead.id === entry.lead_id && (lead.stage === "closing" || lead.stage === "discarded"))), [expiringPortfolio, user, globalSelectedAgentId, myLeads]);
+  const portfolioLeads = useMemo(() => new Set(portfolioEntries.map(entry => entry.lead_id)), [portfolioEntries]);
+
   // Cards, tabs and visible rows share exactly the same classified snapshot.
   const queueGroups = useMemo(() => commercialQueueGroups(myLeads, followUps, clock), [myLeads, followUps, clock]);
   const waitingCount = queueGroups.all.filter(item => item.priorityWeight > 0).length;
@@ -232,7 +244,7 @@ export default function AdvisorCockpit() {
   const newLeads = queueGroups.new;
   const localVisitsToday = useMemo(() => myLeads.flatMap(lead => (lead.visits ?? [])
     .filter(visit => commercialDay(visit.scheduledAt) === todayStr && visit.status === "scheduled")
-    .map(visit => ({ lead, scheduledAt: visit.scheduledAt, notes: visit.notes }))), [myLeads, todayStr]);
+    .map(visit => ({ lead, scheduledAt: visit.scheduledAt, notes: visit.notes, propertyTitle: visit.propertyTitle || (!visit.propertyId ? "Oficina" : undefined) }))), [myLeads, todayStr]);
   const [visibleLeadCount, setVisibleLeadCount] = useState(4);
   const selectQueueFilter = (filter: typeof activeQueueFilter) => {
     setActiveQueueFilter(filter);
@@ -269,7 +281,7 @@ export default function AdvisorCockpit() {
 
   // Cola prioritaria de acción
   const priorityQueue = useMemo(() => {
-    let queue = activeQueueFilter === "visits" ? queueGroups.all.filter(item => scheduledVisitsToday.some(visit => visit.lead.id === item.lead.id)) : queueGroups[activeQueueFilter];
+    let queue = activeQueueFilter === "portfolio" ? queueGroups.all.filter(item => portfolioLeads.has(item.lead.id)) : activeQueueFilter === "visits" ? queueGroups.all.filter(item => scheduledVisitsToday.some(visit => visit.lead.id === item.lead.id)) : queueGroups[activeQueueFilter];
 
     // Filtro de búsqueda por texto
     if (searchQuery.trim()) {
@@ -284,15 +296,17 @@ export default function AdvisorCockpit() {
 
     // Ordenar por urgencia descendente
     return [...queue].sort((a, b) => b.priorityWeight - a.priorityWeight);
-  }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday]);
+  }, [queueGroups, activeQueueFilter, searchQuery, scheduledVisitsToday, portfolioLeads]);
 
-  const focusCount = (filter: FocusFilter) => filter === "visits" ? visitsTotal : queueGroups[filter].length;
-  // Phones have no "Todos" chip: they open on the first light with contacts.
+  const focusCount = (filter: FocusFilter) => filter === "portfolio" ? expiringPortfolio === null ? undefined : portfolioEntries.length : filter === "visits" ? visitsTotal : queueGroups[filter].length;
+  // Phones open once on the first light with contacts; tapping "Ver todos" keeps "all".
   useEffect(() => {
-    if (!isLoaded || activeQueueFilter !== "all" || !matchMedia("(max-width: 767.98px)").matches) return;
-    const first = FOCUS_ORDER.find(filter => (filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
+    const track = document.getElementById("day-focus-track");
+    if (!isLoaded || activeQueueFilter !== "all" || track?.dataset.initialFilter || !matchMedia("(max-width: 767.98px)").matches) return;
+    if (track) track.dataset.initialFilter = "1";
+    const first = FOCUS_ORDER.find(filter => (filter === "portfolio" ? portfolioEntries.length : filter === "visits" ? visitsTotal ?? 0 : queueGroups[filter].length) > 0);
     if (first) setActiveQueueFilter(first);
-  }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal]);
+  }, [isLoaded, activeQueueFilter, queueGroups, visitsTotal, portfolioEntries, expiringPortfolio]);
 
   // The "+" menu opens the balance from any screen: an event here, the hash after navigating.
   useEffect(() => {
@@ -349,15 +363,16 @@ export default function AdvisorCockpit() {
       const updated = leads.map((l) => {
         if (l.id !== leadId) return l;
 
-        let updatedInterests = l.interests;
-        if (targetPropId && l.interests && l.interests.length > 0) {
-          updatedInterests = l.interests.map((interest) => {
-            if (interest.propertyId === targetPropId || interest.unitId === targetPropId) {
-              return { ...interest, status: newStage };
-            }
-            return interest;
-          });
-        }
+        // EVP-257: cada inmueble guarda su etapa. Si el lead aún no tiene intereses (datos legacy/mock),
+        // se crean con la etapa vigente para que el cambio no se propague a los demás inmuebles.
+        const baseInterests = l.interests?.length
+          ? l.interests
+          : normalizeLeadInterests(l, properties).map((interest) => ({ ...interest, status: l.stage }));
+        const updatedInterests = targetPropId
+          ? baseInterests.map((interest) => interest.propertyId === targetPropId || interest.unitId === targetPropId
+            ? { ...interest, status: newStage }
+            : interest)
+          : baseInterests;
 
         return {
           ...l,
@@ -395,6 +410,7 @@ export default function AdvisorCockpit() {
       result: followUp.result, nextAction: followUp.nextAction,
       nextContactAt: followUp.nextContactAt, agentId: followUp.agentId,
     });
+    if (!isMockDataMode) setExpiringPortfolio(await loadExpiringPortfolio().catch(() => null));
     setFollowUps(isMockDataMode
       ? appendLeadFollowUpToStorage(recorded, followUps, target.companyId)
       : [recorded, ...followUps]);
@@ -414,8 +430,8 @@ export default function AdvisorCockpit() {
   // Confirmación de nueva etapa post-seguimiento
   async function handleConfirmStageUpdate(newStage: Exclude<Lead["stage"], "new">, lostReason?: DiscardReason) {
     if (!stageUpdateLead) return;
-    const activePropId = stageUpdateLead.propertyIds?.[0] || stageUpdateLead.interests?.[0]?.propertyId;
-    await handleStageChange(stageUpdateLead.id, newStage, activePropId, lostReason);
+    // EVP-257: la etapa cambia en el inmueble elegido en la card, no siempre en el primero.
+    await handleStageChange(stageUpdateLead.id, newStage, contactFor(stageUpdateLead).propertyId, lostReason);
     setStageUpdateLead(null);
   }
 
@@ -435,18 +451,47 @@ export default function AdvisorCockpit() {
 
   // One place for the selected property, WhatsApp text and phone: rows and focus cards must agree.
   function contactFor(lead: Lead) {
-    const propertyIds = [...new Set([...(lead.propertyIds ?? []), ...(lead.interests ?? []).map(interest => interest.propertyId || interest.unitId).filter((id): id is string => Boolean(id))])];
-    const propertyId = selectedProperties[lead.id] || propertyIds[0];
-    const interest = lead.interests?.find(entry => entry.propertyId === propertyId || entry.unitId === propertyId);
-    const property = properties.find(entry => entry.id === propertyId);
-    const project = projects.find(entry => entry.id === (property?.projectId || interest?.projectId || lead.projectId));
-    const propertyParts = interestParts(property, interest, project);
-    const propertyLabel = propertyParts.join(" · ") || undefined;
+    const interests = lead.interests ?? [];
+    const fallbackIds = interests.length === 0 ? (lead.propertyIds ?? []) : [];
+    const interestItems = interests.length > 0
+      ? interests.map((entry) => {
+          const itemPropId = entry.unitId || entry.propertyId;
+          const itemProp = itemPropId ? properties.find((p) => p.id === itemPropId) : undefined;
+          const itemProject = projects.find((proj) => proj.id === (itemProp?.projectId || entry.projectId || lead.projectId));
+          return {
+            key: entry.id,
+            propertyId: itemPropId,
+            interest: entry,
+            property: itemProp,
+            project: itemProject,
+            label: interestLabel(itemProp, entry, itemProject),
+          };
+        })
+      : fallbackIds.map((id) => {
+          const itemProp = properties.find((p) => p.id === id);
+          const itemProject = projects.find((proj) => proj.id === (itemProp?.projectId || lead.projectId));
+          return {
+            key: id,
+            propertyId: id,
+            interest: undefined,
+            property: itemProp,
+            project: itemProject,
+            label: interestLabel(itemProp, undefined, itemProject),
+          };
+        });
+    const selectedKey = selectedProperties[lead.id] || interestItems[0]?.key || "";
+    const selected = interestItems.find((item) => item.key === selectedKey) ?? interestItems[0];
+    const property = selected?.property;
+    const interest = selected?.interest;
+    const project = selected?.project ?? projects.find((entry) => entry.id === lead.projectId);
+    const propertyLabel = selected?.label || interestLabel(property, interest, project);
     const message = leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propertyLabel });
-    return { propertyIds, propertyId, interest, property, project, propertyParts, propertyLabel, message, phone: lead.phone?.replace(/[^+0-9]/g, "") };
+    // Para los modales: solo un inmueble o proyecto real, nunca "Sin inmueble vinculado".
+    const workedPropertyLabel = selected && interestParts(property, interest, project).length ? propertyLabel : undefined;
+    return { interestItems, selectedKey, propertyId: selected?.propertyId, interest, property, project, propertyLabel, workedPropertyLabel, message, phone: lead.phone?.replace(/[^+0-9]/g, "") };
   }
   function contactActions(lead: Lead, phone: string | undefined, message: string) {
-    return phone ? <><a className="mi-day-secondary" href={`https://wa.me/${cleanPhoneNumber(lead.phone) || phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden />WhatsApp</a><a className="mi-day-primary" href={`tel:${phone}`} onClick={() => setFollowUpLead(lead)}><Phone aria-hidden />Llamar</a></> : <Link className="mi-day-primary" href={`/admin/leads/${lead.id}`}>Ver cliente</Link>;
+    return phone ? <><a className="mi-day-secondary" href={`https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" title="WhatsApp"><MessageCircle aria-hidden /><span className="day-action-label">WhatsApp</span></a><a className="mi-day-primary" href={`tel:${phone}`} onClick={() => setFollowUpLead(lead)}><Phone aria-hidden />Llamar</a></> : <Link className="mi-day-primary" href={`/admin/leads/${lead.id}`}>Ver cliente</Link>;
   }
   const timeLabel = (value: string) => new Date(value).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" });
   const focusCards = ([
@@ -454,12 +499,18 @@ export default function AdvisorCockpit() {
     { filter: "today", label: "Para hoy", short: "Para hoy", color: "day-amber", empty: "Nada pendiente para hoy", reason: "Acordaste contactarlo hoy" },
     { filter: "new", label: "Nuevos", short: "Nuevos", color: "day-blue", empty: "No hay leads nuevos sin contacto", reason: "Todavía no lo contactaste" },
     { filter: "visits", label: "Citas", short: "Citas", color: "day-green", empty: "No tenés citas para hoy", reason: "" },
+    { filter: "portfolio", label: "Cartera por vencer", short: "Cartera", color: "day-amber", empty: expiringPortfolio === null ? "No pudimos cargar tu cartera" : "No tenés cartera por vencer", reason: "La protección está por vencer" },
   ] as const).map(card => {
     const count = focusCount(card.filter);
     if (card.filter === "visits") {
       const visit = scheduledVisitsToday[0];
       const lead = visit && (myLeads.find(entry => entry.id === visit.lead.id) ?? null);
       return { ...card, count, name: visit?.lead.name, leadId: visit?.lead.id ?? undefined, lead, reason: visit ? `Visita ${visit.scheduledAt ? `a las ${timeLabel(visit.scheduledAt)}` : "hoy"}` : "" };
+    }
+    if (card.filter === "portfolio") {
+      const entry = portfolioEntries[0];
+      const lead = myLeads.find(item => item.id === entry?.lead_id) ?? null;
+      return { ...card, count, name: entry?.lead_name, leadId: entry?.lead_id, lead };
     }
     const top = [...queueGroups[card.filter]].sort((a, b) => b.priorityWeight - a.priorityWeight)[0];
     return { ...card, count, name: top?.lead.name, leadId: top?.lead.id, lead: top?.lead ?? null };
@@ -472,17 +523,17 @@ export default function AdvisorCockpit() {
     <div className="advisor-workspace mi-day day-board">
       {discardReasonDialog}
       <header className="day-heading">
-        <div><p className="day-muted">{todayFormatted}</p><h1>Bienvenido, {user?.name || "Asesor"}</h1></div>
+        {/* EVP-220: one row on desktop — greeting left, advisor filter and a single "+ Crear" right. */}
+        <div className="day-heading-title"><p className="day-muted">{todayFormatted}</p><h1>Hola, {user?.name?.split(" ")[0] || "de nuevo"}</h1></div>
         <div className="day-heading-actions">
           {user?.role === "ADMIN" && <label>Asesor <select value={globalSelectedAgentId} onChange={e => setGlobalSelectedAgentId(e.target.value)}><option value="all">Todo el equipo</option>{advisors.map(advisor => <option key={advisor.id} value={advisor.id}>{advisor.name}</option>)}</select></label>}
-          <Link className="mi-day-secondary day-desktop-only" href="/admin/leads/new"><Plus aria-hidden />Nuevo lead</Link>
-          <Link className="mi-day-secondary day-desktop-only" href="/admin/agenda"><CalendarDays aria-hidden />Mi agenda</Link>
-          <Button variant="outline" className="day-desktop-only" onClick={() => setShowMonthBalance(!showMonthBalance)}>Balance del mes</Button>
-          {/* Advisors reach these from the dock "+"; other roles have no dock, so the same menu sits here on phones. */}
-          {user?.role !== "ADVISOR" && <QuickActionsSheet onBalance={() => setShowMonthBalance(true)} trigger={<button type="button" className="day-quick-trigger" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />}
+          <span className="day-desktop-only"><QuickActionsMenu showStats={user?.role === "ADMIN"} /></span>
+          {/* Advisors and admins reach these from the dock "+"; other roles have no dock, so the same menu sits here on phones. */}
+          {user?.role !== "ADVISOR" && user?.role !== "ADMIN" && <QuickActionsSheet onBalance={() => setShowMonthBalance(true)} trigger={<button type="button" className="day-quick-trigger" aria-label="Crear o registrar"><Plus aria-hidden /></button>} />}
         </div>
       </header>
       {loadError && <p role="alert" className="day-alert">{loadError}</p>}
+      {!isMockDataMode && expiringPortfolio === null && isLoaded && <p role="status" className="day-alert">No pudimos cargar la cartera. Volveremos a intentar al actualizar.</p>}
       {showMonthBalance && <AdminMonthBalanceWidget leads={myLeads} followUps={followUps} properties={properties} projects={projects} />}
       <section className="day-traffic" aria-label="Semáforo de urgencia">
         {([
@@ -490,8 +541,17 @@ export default function AdvisorCockpit() {
           { filter: "today", count: todayLeads.length, one: "Lead por contactar hoy", many: "Leads por contactar hoy", color: "day-amber", Icon: Clock },
           { filter: "new", count: newLeads.length, one: "Lead nuevo sin contacto", many: "Leads nuevos sin contacto", color: "day-blue", Icon: UserPlus },
           { filter: "visits", count: visitsTotal, one: "Cita agendada para hoy", many: "Citas agendadas para hoy", color: "day-green", Icon: CalendarDays },
+          { filter: "portfolio", count: expiringPortfolio === null ? undefined : portfolioEntries.length, one: "Cartera por vencer", many: "Cartera por vencer", color: "day-amber", Icon: Clock },
         ] as const).map(({ filter, count, one, many, color, Icon }, index) => <button key={filter} type="button" className={cn("day-traffic-card", color, count === 0 && "day-traffic-zero")} aria-pressed={activeQueueFilter === filter} onClick={() => selectQueueFilter(filter)}><Icon aria-hidden /><strong>{loadError ? "—" : count ?? "—"}</strong><span>{count === 1 ? one : many}</span><small aria-hidden>{focusCards[index].short}</small></button>)}
       </section>
+      <button
+        type="button"
+        className="day-mobile-all-filter"
+        aria-pressed={activeQueueFilter === "all"}
+        onClick={() => selectQueueFilter("all")}
+      >
+        Ver todos los leads ({queueGroups.all.length})
+      </button>
       <div id="day-focus-track" className="day-focus-track" onScroll={onFocusScroll} aria-label="Próximo contacto por semáforo" role="group">
         {focusCards.map(card => {
           const contact = card.lead ? contactFor(card.lead) : null;
@@ -507,7 +567,7 @@ export default function AdvisorCockpit() {
             </div>
             {card.name && !loadError && <div className="day-focus-actions">{contact?.phone
               ? <a className="day-focus-call" href={`tel:${contact.phone}`} onClick={() => card.lead && setFollowUpLead(card.lead)} aria-label={`Llamar a ${card.name}`}><Phone aria-hidden /></a>
-              : <Link className="day-focus-call" href={card.lead ? `/admin/leads/${card.lead.id}` : "/admin/agenda"} aria-label={card.lead ? `Ver a ${card.name}` : "Ver en la agenda"}>{card.lead ? <ArrowRight aria-hidden /> : <CalendarDays aria-hidden />}</Link>}</div>}
+              : <Link className="day-focus-call" href={card.leadId ? `/admin/leads/${card.leadId}` : "/admin/agenda"} aria-label={card.leadId ? `Ver a ${card.name}` : "Ver en la agenda"}>{card.leadId ? <ArrowRight aria-hidden /> : <CalendarDays aria-hidden />}</Link>}</div>}
           </section>;
         })}
       </div>
@@ -523,7 +583,7 @@ export default function AdvisorCockpit() {
             {skipFirst && priorityQueue.length === 1 && <p className="day-mobile-only day-muted">No hay más en {activeFocus?.label.toLowerCase()}. Deslizá arriba para ver el siguiente semáforo.</p>}
             {priorityQueue.slice(0, visibleLeadCount).map(item => {
               const { lead } = item;
-              const { propertyIds, propertyId, interest, property, propertyParts, message, phone } = contactFor(lead);
+              const { interestItems, selectedKey, interest, property, project, message, phone } = contactFor(lead);
               const status = item.isOverdue ? "Vencido" : item.isDueToday ? "Vence hoy" : item.isNew ? "Sin contacto previo" : "Al día";
               const color = item.isOverdue ? "day-rose" : item.isDueToday ? "day-amber" : item.isNew ? "day-blue" : "day-green";
               const lastInteractionAt = [item.state.lastContactAt, getLeadFollowUps(followUps, lead.id, lead.companyId)[0]?.occurredAt,
@@ -532,17 +592,13 @@ export default function AdvisorCockpit() {
               ].find(value => value && !Number.isNaN(parseArgentinaDate(value).getTime()));
               return <article className="day-next-row" key={lead.id}>
                 <span className={cn("day-avatar", color)} aria-hidden>{leadInitials(lead.name)}</span>
-                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><span className={cn("day-chip", color)}>{status}</span></div><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" /><p className="day-property">{propertyIds.length <= 1 && <InterestText parts={propertyParts} />}<strong>{property ? inventoryPriceLabel(property) : "Precio a consultar"}</strong></p>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : item.isNew && <p className="day-meta">Todavía no hay contactos registrados</p>}
-                  {propertyIds.length > 1 && <div className="day-property-pills" role="group" aria-label={`Inmuebles de ${lead.name}`}>{propertyIds.map(id => {
-                    const pillProperty = properties.find(entry => entry.id === id);
-                    const pillInterest = lead.interests?.find(entry => entry.propertyId === id || entry.unitId === id);
-                    const pillProject = projects.find(entry => entry.id === (pillProperty?.projectId || pillInterest?.projectId || lead.projectId));
-                    return <button key={id} type="button" aria-pressed={id === propertyId} onClick={() => setSelectedProperties(previous => ({ ...previous, [lead.id]: id }))}><InterestText parts={interestParts(pillProperty, pillInterest, pillProject)} /></button>;
-                  })}</div>}
-                  <label className="day-stage">Etapa<select value={interest?.status || lead.stage} onChange={event => void handleStageChange(lead.id, event.target.value as Lead["stage"], propertyId)}>{STAGE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label></div>
+                <div className="day-person"><div className="day-person-head"><Link href={`/admin/leads/${lead.id}`}>{lead.name}</Link><DropdownMenu><DropdownMenuTrigger type="button" className="day-mobile-more lead-more-trigger" aria-label={`Más acciones para ${lead.name}`}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={6} className="lead-more-menu"><DropdownMenuItem onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden="true" />Registrar resultado</DropdownMenuItem><DropdownMenuItem render={<Link href={`/admin/leads/${lead.id}`} />}><Eye aria-hidden="true" />Ver ficha</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div><div className="day-person-badges"><span className={cn("day-chip", color)}>{status}</span><LeadPortfolioBadge badge={leadPortfolioBadge(lead)} /></div><div className="day-property-box">{interestItems.length <= 1 && <p className="day-property"><InterestText parts={interestParts(property, interest, project)} /></p>}{interestItems.length > 1 && <label className="day-property-select"><span>Intereses ({interestItems.length})</span><select aria-label={`Inmuebles de ${lead.name}`} value={selectedKey} onChange={event => setSelectedProperties(previous => ({ ...previous, [lead.id]: event.target.value }))}>{interestItems.map(option => (
+                    <option key={option.key} value={option.key}>{option.label}</option>
+                  ))}</select></label>}</div>{lastInteractionAt && !item.isNew ? <p className="day-meta">Último contacto: {parseArgentinaDate(lastInteractionAt).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p> : null}
+                  <p className="day-stage">Etapa: <strong>{STAGE_OPTIONS.find(option => option.id === (interest?.status || lead.stage))?.label ?? "Nuevo"}</strong></p></div>
                 <div className="day-row-actions">
                   {contactActions(lead, phone, message)}
-                  <Button variant="ghost" className="day-record" onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden />Registrar resultado</Button>
+                  <Button variant="ghost" className="day-record" title="Registrar resultado" onClick={() => setFollowUpLead(lead)}><ClipboardCheck aria-hidden /><span className="day-action-label">Registrar resultado</span></Button>
                 </div>
               </article>;
             })}
@@ -561,12 +617,13 @@ export default function AdvisorCockpit() {
         </section>
         <section className="day-card day-agenda" aria-labelledby="day-agenda-title">
           <div className="day-section-head"><h2 id="day-agenda-title">Hoy en tu agenda</h2><span className="day-chip day-purple">{visitsTotal ?? "—"}</span></div>
-          {scheduledVisitsToday.map((visit, index) => <div className="day-agenda-row" key={`${visit.lead.id}-${index}`}><span className="day-chip day-purple">{visit.scheduledAt ? new Date(visit.scheduledAt).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" }) : "Hoy"}</span><div><h3>Visita agendada</h3><Link href={visit.lead.id ? `/admin/leads/${visit.lead.id}` : "/admin/agenda"}>{visit.lead.name}</Link>{visit.notes && <p className="day-muted">{visit.notes}</p>}</div></div>)}
+          {scheduledVisitsToday.map((visit, index) => <div className="day-agenda-row" key={`${visit.lead.id}-${index}`}><span className="day-chip day-purple">{visit.scheduledAt ? new Date(visit.scheduledAt).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" }) : "Hoy"}</span><div><h3>Visita agendada</h3><Link href={visit.lead.id ? `/admin/leads/${visit.lead.id}` : "/admin/agenda"}>{visit.lead.name}</Link>{visit.propertyTitle && <p className="day-muted">{visit.propertyTitle}</p>}{visit.notes && <p className="day-muted">{visit.notes}</p>}</div></div>)}
           {scheduledVisitsToday.length === 0 && <div className="day-empty"><CalendarDays aria-hidden /><h3>{visitsError ? "No pudimos cargar tus citas" : "Hoy tenés espacio en tu agenda"}</h3><p>{visitsError ? "Reintentaremos automáticamente. Podés consultar tu agenda." : "Tus visitas agendadas para hoy van a aparecer acá."}</p></div>}
           <Link className="mi-day-secondary" href="/admin/agenda">Abrir agenda <ArrowRight aria-hidden /></Link>
         </section>
 
         {FINAL_DELIVERY_ENABLED && <section className="day-card day-dues" aria-labelledby="day-dues-title"><div className="day-section-head"><h2 id="day-dues-title">Cuotas</h2>{!collectionsError && <span className={cn("day-chip", overdueInstallmentsCount > 0 && "day-rose")}>{overdueInstallmentsCount} vencidas</span>}</div><p className="day-muted" role={collectionsError ? "alert" : undefined}>{collectionsError || (overdueInstallmentsCount ? "Revisá los saldos pendientes de tus clientes." : "No tenés cuotas vencidas en tu cartera.")}</p><Link className="mi-day-secondary" href="/admin/cobranzas?status=overdue">Ver cuotas</Link></section>}
+        <section className="day-card day-messages" aria-labelledby="day-messages-title"><div className="day-section-head"><h2 id="day-messages-title">Mensajes</h2><MessageCircle aria-hidden /></div><div className="day-empty"><h3>Seguí la conversación</h3><p>Revisá los últimos mensajes de tus clientes en la bandeja.</p></div><Link className="mi-day-secondary" href="/admin/conversaciones">Abrir mensajes <ArrowRight aria-hidden /></Link></section>
         <details className="day-card day-help"><summary><HelpCircle aria-hidden />¿Cómo hago…?</summary><p>Empezá por los contactos que esperan. Después de llamar, tocá «Registrar resultado» para guardar qué pasó y acordar el próximo paso.</p><Link className="mi-day-secondary" href="/admin/settings">Texto grande y configuración</Link></details>
         </aside>
       </div>
@@ -576,6 +633,7 @@ export default function AdvisorCockpit() {
         <LeadFollowUpEditor
           className="mi-day"
           lead={followUpLead}
+          propertyLabel={contactFor(followUpLead).workedPropertyLabel}
           onClose={() => setFollowUpLead(null)}
           onConfirm={handleConfirmFollowUp}
         />
@@ -587,11 +645,8 @@ export default function AdvisorCockpit() {
           className="admin-workspace mi-day"
           open={Boolean(stageUpdateLead)}
           leadName={stageUpdateLead.name}
-          currentStage={(() => {
-            const activePropId = stageUpdateLead.propertyIds?.[0] || stageUpdateLead.interests?.[0]?.propertyId;
-            const interest = stageUpdateLead.interests?.find((i) => i.propertyId === activePropId || i.unitId === activePropId);
-            return interest?.status || stageUpdateLead.stage;
-          })()}
+          currentStage={contactFor(stageUpdateLead).interest?.status || stageUpdateLead.stage}
+          propertyLabel={contactFor(stageUpdateLead).workedPropertyLabel}
           onClose={() => setStageUpdateLead(null)}
           onConfirm={handleConfirmStageUpdate}
         />

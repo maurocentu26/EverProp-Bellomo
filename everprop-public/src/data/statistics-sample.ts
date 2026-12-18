@@ -3,6 +3,9 @@ import type {
   CommercialStatistics,
   CurrentPortfolioAdvisor,
   CurrentPortfolioStage,
+  MonthlyStatisticsMatrix,
+  MonthlyStatisticsRow,
+  StatisticsProjectSelection,
 } from "@/lib/commercial-statistics-api";
 
 const advisorOptions = [
@@ -10,10 +13,18 @@ const advisorOptions = [
   { id: "stats-marcos", name: "Marcos Villalba" },
   { id: "stats-lucia", name: "Lucía Fernández" },
 ];
+const sampleAdvisors = [...advisorOptions, { id: null, name: "Sin asignar" }];
 const projectOptions = [
   { id: "stats-colinas-2", name: "Colinas 2" },
   { id: "stats-loteo-san-pablo", name: "Loteo San Pablo" },
   { id: "stats-edificio-wasi", name: "Edificio Wasi" },
+];
+const withoutProjectBucket = projectOptions.length;
+const multipleProjectsBucket = withoutProjectBucket + 1;
+const projectBuckets = [
+  ...projectOptions,
+  { id: null, name: "Sin proyecto" },
+  { id: "multiple", name: "Varios proyectos" },
 ];
 const stageOptions = [
   { code: "NEW", name: "Nuevo", category: "OPEN" },
@@ -27,8 +38,8 @@ const stageOptions = [
 
 // A fixed 90-day window relative to today keeps previews useful as the calendar changes.
 export function loadSampleCommercialStatistics(filters: {
-  from: string; to: string; advisor: string; projectId: string; stage?: string; allTime?: boolean;
-}): { data: CommercialStatistics } {
+  from: string; to: string; advisor: string; projectId?: string; stage?: string; allTime?: boolean;
+} & Partial<StatisticsProjectSelection>): { data: CommercialStatistics } {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date());
@@ -38,34 +49,64 @@ export function loadSampleCommercialStatistics(filters: {
     return { date: date.toISOString().slice(0, 10), index };
   });
   const days = filters.allTime ? allDays : allDays.filter(day => day.date >= filters.from && day.date <= filters.to);
-  const selected = advisorOptions.filter(advisor => !filters.advisor || advisor.id === filters.advisor);
+  const selected = sampleAdvisors.filter(advisor => !filters.advisor || (advisor.id ?? "unassigned") === filters.advisor);
   const stageFilter = filters.stage || "";
+  const projectIds = new Set(filters.projectIds ?? []);
+  if (filters.projectId) projectIds.add(filters.projectId);
+  // Fixed synthetic cohorts include a lead with two projects and a lead without one.
+  const memberships = [
+    [0],
+    [1],
+    [0, 1],
+    [],
+    [2],
+  ];
+  const projectFilter = projectIds.size > 0 || filters.withoutProject;
+  const membershipBuckets = memberships.map(projects => {
+    const visible = projectFilter ? projects.filter(project => projectIds.has(projectOptions[project].id)) : projects;
+    if (projectFilter && visible.length === 0 && !(filters.withoutProject && projects.length === 0)) return null;
+    return visible.length > 1 ? multipleProjectsBucket : (visible[0] ?? withoutProjectBucket);
+  });
 
-  function metrics(indexes: number[], dayIndexes: number[], currentActiveForAdvisor = 0): CommercialMetrics {
-    let leads = 0, won = 0, lost = 0, attended = 0;
+  function metrics(indexes: number[], dayIndexes: number[], currentActiveForAdvisor = 0, bucket?: number): CommercialMetrics {
+    let leads = 0, won = 0, lost = 0, attended = 0, conversations = 0, answered = 0, resolved = 0;
+    let responseTotal = 0, resolutionTotal = 0;
     for (const index of indexes) for (const day of dayIndexes) {
-      const baseLeads = filters.projectId ? 2 + (day + index) % 2 : 2 + (day + index) % 4;
+      const baseLeads = 2 + (day + index) % 4;
       const baseWon = (day + index) % 5 === 0 ? 1 : 0;
       const baseLost = (day + index) % 3 === 0 ? 1 : 0;
-      const dailyLeads = stageFilter
-        ? (stageFilter === "WON" ? baseWon : stageFilter === "LOST" ? baseLost : Math.max(0, baseLeads - baseWon - baseLost))
-        : baseLeads;
-      const dailyWon = stageFilter && stageFilter !== "WON" ? 0 : (stageFilter === "WON" ? dailyLeads : baseWon);
-      const dailyLost = stageFilter && stageFilter !== "LOST" ? 0 : (stageFilter === "LOST" ? dailyLeads : baseLost);
+      let dailyLeads = 0, dailyWon = 0, dailyLost = 0;
+      for (let lead = 0; lead < baseLeads; lead++) {
+        const leadBucket = membershipBuckets[(day + index + lead) % membershipBuckets.length];
+        if (leadBucket === null || (bucket !== undefined && leadBucket !== bucket)) continue;
+        const stage = lead < baseWon ? "WON" : lead < baseWon + baseLost ? "LOST" : "OPEN";
+        if (stageFilter && stage !== (stageFilter === "WON" || stageFilter === "LOST" ? stageFilter : "OPEN")) continue;
+        dailyLeads++;
+        if (stage === "WON") dailyWon++;
+        if (stage === "LOST") dailyLost++;
+      }
       leads += dailyLeads; won += dailyWon; lost += dailyLost;
       attended += Math.min(dailyLeads, Math.max(0, dailyLeads - 1));
+      // Conversations follow the filtered leads, like the API does for project and stage.
+      const dailyAnswered = index === 2 ? 0 : Math.max(0, dailyLeads - 1);
+      const dailyResolved = index === 2 ? 0 : Math.min(1, dailyLeads);
+      conversations += dailyLeads; answered += dailyAnswered; resolved += dailyResolved;
+      responseTotal += dailyAnswered * (35 + index * 80 + day % 20);
+      resolutionTotal += dailyResolved * (240 + index * 120 + day % 60);
     }
     return {
-      simulated_leads: leads, leads, active: leads - won - lost, won, lost, attended,
-      period_won: won, undated_won: 0, current_active: currentActiveForAdvisor,
+      simulated_leads: leads, leads, active: leads - won - lost, won, lost, in_portfolio: Math.floor(leads / 4), attended,
+      period_won: won, undated_won: 0, current_active: currentActiveForAdvisor, conversations, answered, resolved,
       conversion: leads ? 100 * won / leads : null,
       close_rate: won + lost ? 100 * won / (won + lost) : null,
+      response_minutes: answered ? responseTotal / answered : null,
+      resolution_minutes: resolved ? resolutionTotal / resolved : null,
     };
   }
 
   const allDayIndexes = allDays.map(day => day.index);
   const byAdvisor: CurrentPortfolioAdvisor[] = selected.map(advisor => {
-    const full = metrics([advisorOptions.indexOf(advisor)], allDayIndexes);
+    const full = metrics([sampleAdvisors.indexOf(advisor)], allDayIndexes);
     return {
       id: advisor.id,
       name: advisor.name,
@@ -106,8 +147,34 @@ export function loadSampleCommercialStatistics(filters: {
     return { ...stage, count, contacted };
   });
 
-  const indexes = selected.map(advisor => advisorOptions.indexOf(advisor));
+  const indexes = selected.map(advisor => sampleAdvisors.indexOf(advisor));
   const periodDayIndexes = days.map(day => day.index);
+  const from = filters.allTime ? allDays[0].date : filters.from;
+  const to = filters.allTime ? allDays[allDays.length - 1].date : filters.to;
+  const months: string[] = [];
+  const cursor = new Date(`${to.slice(0, 7)}-01T12:00:00Z`);
+  for (let offset = 0; offset < 12 && cursor.toISOString().slice(0, 7) >= from.slice(0, 7); offset++) {
+    months.unshift(cursor.toISOString().slice(0, 7));
+    cursor.setUTCMonth(cursor.getUTCMonth() - 1);
+  }
+  const monthlyDays = months.map(month => days.filter(day => day.date.startsWith(month)).map(day => day.index));
+  const advisorMonths = selected.map((advisor, index) => ({
+    ...advisor,
+    metrics: monthlyDays.map(dayIndexes => metrics([indexes[index]], dayIndexes)),
+  }));
+  function matrix(rows: Omit<MonthlyStatisticsRow, "total">[]): MonthlyStatisticsMatrix {
+    const withTotals = rows
+      .map(row => ({ ...row, total: row.values.reduce<number>((sum, value) => sum + (value ?? 0), 0) }))
+      .filter(row => row.total > 0);
+    const totals = months.map((_, index) => withTotals.reduce((sum, row) => sum + (row.values[index] ?? 0), 0));
+    return { rows: withTotals, totals, total: totals.reduce((sum, value) => sum + value, 0) };
+  }
+  function byProject(metric: "leads" | "period_won") {
+    return matrix(projectBuckets.map((project, bucket) => ({
+      ...project,
+      values: monthlyDays.map(dayIndexes => metrics(indexes, dayIndexes, 0, bucket)[metric]),
+    })));
+  }
   return {
     data: {
       total: metrics(indexes, periodDayIndexes, currentTotal.active),
@@ -118,15 +185,35 @@ export function loadSampleCommercialStatistics(filters: {
       }),
       advisors: selected.map((advisor, idx) => ({
         ...advisor,
-        ...metrics([advisorOptions.indexOf(advisor)], periodDayIndexes, byAdvisor[idx]?.active ?? 0),
-      })),
+        ...metrics([sampleAdvisors.indexOf(advisor)], periodDayIndexes, byAdvisor[idx]?.active ?? 0),
+      })).filter(row => row.leads + row.period_won + row.undated_won + row.conversations > 0),
       advisor_options: advisorOptions,
       project_options: projectOptions,
       stage_options: stageOptions,
-      current: { ...currentTotal, by_stage: byStage, by_advisor: byAdvisor },
+      current: { ...currentTotal, by_stage: byStage, by_advisor: byAdvisor.filter(row => row.total_leads > 0) },
+      table: {
+        months,
+        from: months.length === 12 ? [from, `${months[0]}-01`].sort()[1] : from,
+        to,
+        portfolio_available: true,
+        operations_by_project: byProject("period_won"),
+        operations_by_advisor: matrix(advisorMonths.map(row => ({
+          id: row.id, name: row.name, values: row.metrics.map(month => month.period_won),
+        }))),
+        new_leads_by_advisor: matrix(advisorMonths.map(row => ({
+          id: row.id, name: row.name, values: row.metrics.map(month => month.leads),
+        }))),
+        new_leads_by_project: byProject("leads"),
+        portfolio_by_advisor: matrix(advisorMonths.map(row => ({
+          id: row.id, name: row.name, values: row.metrics.map(month => month.in_portfolio),
+        }))),
+        interviews: monthlyDays.map(dayIndexes => Math.floor(metrics(indexes, dayIndexes).attended / 3)),
+        whatsapp: monthlyDays.map((dayIndexes, index) => months[index] < allDays[0].date.slice(0, 7)
+          ? null : Math.floor(metrics(indexes, dayIndexes).leads / 2)),
+      },
       all_time: Boolean(filters.allTime),
-      from: filters.allTime ? allDays[0].date : filters.from,
-      to: filters.allTime ? allDays[allDays.length - 1].date : filters.to,
+      from,
+      to,
       timezone: "America/Argentina/Buenos_Aires",
     },
   };

@@ -65,3 +65,13 @@ Se probó en un stack Docker aislado, `evp173-qa`, con la imagen PHP de `main`.
 - La bandeja de notificaciones nueva, que es el ticket siguiente.
 - Avisar al operador o administrador cuando se carga un lead, que hay que definir con el cliente.
 - **Contrato y producción:** el contrato no cuenta `cache`, `cache_locks` ni `sessions`, que producción sí tiene porque usa sesiones y caché en base. Tampoco cuenta las 2 FKs de inventario que se crean al importar el Excel. Va en un ticket menor aparte.
+
+## Port a `develop` (2026-11-20)
+
+Se mergeó en `main` con el PR #152 (`45f7a75`). Se porta con `cherry-pick` en `ticket/EVP-173-cola-worker-push` desde `origin/develop`.
+
+- **Se conserva lo de `develop`:**
+  - El forward de colas es el mismo SQL.
+  - El contrato tiene 66 tablas, porque incluye conversaciones.
+  - El worker usa las colas por carril de EVP-131.
+- **Lo que entra:** este reporte, la sección de `docs/railway-backend.md` y el caso `sync requests with database worker` de `ProductionWorkerEntrypointTest`. El caso también vale con carriles, porque el comando sigue empezando con `queue:work database`.

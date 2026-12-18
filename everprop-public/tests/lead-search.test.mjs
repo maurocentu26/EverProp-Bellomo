@@ -13,7 +13,7 @@ function visit(node) {
 }
 visit(tree);
 assert.ok(filter, 'Use the actual list filtering callback');
-const helperNames = new Set(['normalizeLeadSearch', 'getLeadCreatedTimestamp', 'compareLeadCreatedAt']);
+const helperNames = new Set(['normalizeLeadSearch', 'getLeadCreatedTimestamp', 'compareLeadCreatedAt', 'followUpMatches']);
 const helpers = tree.statements.filter(node => ts.isFunctionDeclaration(node) && helperNames.has(node.name?.text)).map(node => node.getText(tree)).join('\n');
 function search(searchQuery, overrides = {}) {
   const context = {

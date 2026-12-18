@@ -9,15 +9,6 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/lib/adviso
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, context);
 const { dayPriorities, priorityReason, claimDayGuide, leadInitials } = context.exports;
-const loadLib = rel => {
-  const ctx = { exports: {} };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL(rel, import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, ctx);
-  return ctx.exports;
-};
-const whatsappLib = loadLib('../src/lib/lead-whatsapp-message.ts');
-const notificationsLib = loadLib('../src/lib/installment-notifications.ts');
 
 test('round keeps board order, excludes current contacts, handles zero to four and does not mutate the queue', () => {
   const queue = [3, 3, 2, 1, 1, 0].map((priorityWeight, id) => ({ lead: { id }, priorityWeight }));
@@ -57,9 +48,8 @@ test('guide welcome pluralizes round and pending counts independently', () => {
       'next/link': { default: 'Link' },
       'lucide-react': {},
       '@/lib/advisor-day-guide': context.exports,
-      '@/lib/installment-notifications': notificationsLib,
-      '@/lib/lead-whatsapp-message': whatsappLib,
       '@/components/admin/LeadFollowUpEditor': { LeadFollowUpEditor: 'Editor' },
+    '@/components/admin/LeadMessagesLink': { LeadMessagesLink: 'LeadMessagesLink' },
       '@/components/ui/button': { Button: 'Button' },
       '@/components/ui/dialog': Object.fromEntries(['Dialog', 'DialogContent', 'DialogDescription', 'DialogTitle', 'DialogTrigger'].map(key => [key, key])),
     };
@@ -95,9 +85,8 @@ function guideHarness(queue, onSave = async () => {}) {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: { useState: () => { const index = hook++; return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }]; }, useRef: () => ({ current: null }), useEffect: () => {} },
     'next/link': { default: 'Link' }, 'lucide-react': {}, '@/lib/advisor-day-guide': context.exports,
-    '@/lib/installment-notifications': notificationsLib,
-    '@/lib/lead-whatsapp-message': whatsappLib,
     '@/components/admin/LeadFollowUpEditor': { LeadFollowUpEditor: 'Editor' },
+    '@/components/admin/LeadMessagesLink': { LeadMessagesLink: 'LeadMessagesLink' },
     '@/components/ui/button': { Button: 'Button' },
     '@/components/ui/dialog': Object.fromEntries(['Dialog', 'DialogContent', 'DialogDescription', 'DialogTitle', 'DialogTrigger'].map(key => [key, key])),
   };
@@ -181,17 +170,12 @@ test('refreshing the queue does not reorder the captured round', () => {
 });
 
 
-test('whatsapp link uses rotated template for the current client without saving or advancing the guided round', () => {
+test('messages carries the current client without saving or advancing the guided round', () => {
   let saves = 0;
   const guide = guideHarness(roundQueue(), async () => { saves++; });
   guide.button('Empezar').props.onClick();
-  const action = guide.nodes(guide.render()).find(node => node.type === 'a' && node.props?.href?.startsWith('https://wa.me/'));
-  assert.ok(action);
-  assert.equal(action.props.target, '_blank');
-  assert.equal(guide.text(action), 'Mensaje por wpp');
-  const url = new URL(action.props.href);
-  assert.equal(url.pathname, '/543415550000');
-  assert.equal(url.searchParams.get('text'), whatsappLib.leadWhatsAppMessage({ id: 'lead-0', name: 'Cliente 0', propertyTitle: undefined }));
+  const action = guide.nodes(guide.render()).find(node => node.type === 'LeadMessagesLink');
+  assert.equal(action.props.lead.id, 'lead-0');
   assert.equal(guide.state[2], 0);
   assert.equal(saves, 0);
   assert.equal(Object.keys(guide.state[3]).length, 0);

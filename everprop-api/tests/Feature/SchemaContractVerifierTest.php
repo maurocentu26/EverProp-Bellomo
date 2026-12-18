@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Domain\Shared\Infrastructure\Database\SchemaContractVerifier;
-use App\Domain\Tenancy\Models\Tenant;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -23,22 +22,13 @@ final class SchemaContractVerifierTest extends TestCase
         config(['session.driver' => 'array', 'cache.default' => 'array']);
     }
 
-    public function test_contract_accepts_empty_inventory_but_requires_relations_after_import(): void
+    // The inventory FK case lives in Collections\CollectionSchemaTest on develop.
+
+    public function test_contract_passes_without_database_drivers(): void
     {
-        $verifier = new SchemaContractVerifier(DB::connection());
-        foreach ($verifier->verify() as $name => $check) {
+        foreach ((new SchemaContractVerifier(DB::connection()))->verify() as $name => $check) {
             self::assertTrue($check['passed'], $name);
         }
-
-        $tenant = Tenant::factory()->create();
-        DB::table('inventory_source_imports')->insert([
-            'tenant_id' => $tenant->id, 'source_sha256' => hash('sha256', 'evp183-schema-test'),
-            'source_name' => 'isolated-fixture.json', 'workbook_json' => '{}', 'report_json' => '{}',
-        ]);
-        $after = $verifier->verify();
-        self::assertSame(2, $after['inventory_foreign_keys']['expected']);
-        self::assertSame($after['inventory_foreign_keys']['actual'] === 2, $after['inventory_foreign_keys']['passed']);
-        self::assertSame(config('database-contract.foreign_keys') + 2, $after['foreign_keys']['expected']);
     }
 
     public function test_database_session_and_cache_drivers_require_their_tables(): void

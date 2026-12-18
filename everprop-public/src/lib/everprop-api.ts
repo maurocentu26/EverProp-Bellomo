@@ -1,4 +1,4 @@
-import type { Project, Property, Visit, Lead, LeadFollowUp, LeadFollowUpType, LeadInterestCategory } from "@/data/admin-sample";
+import type { Project, Property, PropertyFeature, Visit, Lead, LeadFollowUp, LeadFollowUpType, LeadInterestCategory } from "@/data/admin-sample";
 import type { UserProfile, UserRole } from "@/data/auth-sample";
 import type { ExtendedProfilePayload, ProfileSuggestions } from "@/lib/lead-extended-profile";
 import type { PortfolioBadge } from "@/lib/portfolio-api";
@@ -58,6 +58,8 @@ type ApiProject = {
   not_marketed_units_count?: number;
 };
 
+type ApiFeature = { id: number; feature_group: PropertyFeature["group"]; feature_code: string; label: string; value: unknown; unit_code?: string | null; is_filterable: boolean; sort_order: number };
+
 type ApiProperty = {
   version?: number;
   public_id: string;
@@ -69,16 +71,26 @@ type ApiProperty = {
   currency_code?: string | null;
   city?: string | null;
   neighborhood?: string | null;
+  rooms?: number | null;
   bedrooms?: number | null;
   bathrooms?: number | null;
   area_m2?: number | string | null;
+  covered_area_m2?: number | string | null;
+  uncovered_area_m2?: number | string | null;
+  floor?: string | null;
+  orientation?: string | null;
+  disposition?: string | null;
+  parking_spaces?: number | null;
+  expenses?: number | string | null;
+  expenses_currency_code?: "USD" | "ARS" | null;
+  features?: ApiFeature[];
   main_image_url?: string | null;
   description?: string | null;
   sector_name?: string | null;
   unit_number?: string | null;
   project?: { public_id?: string } | null;
     legacy?: { data?: Record<string, any> };
-  services?: Property["services"] | null;
+  services?: Property["services"] | string[] | null;
   commercial_features?: Property["commercialFeatures"] | null;
 };
 
@@ -113,7 +125,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}) {
     headers.set("X-Everprop-Tenant", TENANT);
   }
 
-  if (init.body) headers.set("Content-Type", "application/json");
+  // FormData (attachments) sets its own multipart boundary.
+  if (init.body && !(typeof FormData !== "undefined" && init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   if (init.method && !["GET", "HEAD"].includes(init.method.toUpperCase())) {
     const token = xsrfToken();
     if (token) headers.set("X-XSRF-TOKEN", token);
@@ -159,6 +172,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}) {
 
 function mapRole(role: string): UserRole {
   if (role === "ROTATOR") return "ROTATOR";
+  if (role === "ASSISTANT_TESTER") return "TESTER";
   if (role === "SUPER_ADMIN" || role === "TENANT_ADMIN" || role === "SALES_MANAGER") return "ADMIN";
   return "ADVISOR";
 }
@@ -179,7 +193,7 @@ function mapUser(user: ApiUser): UserProfile {
     apiRole: user.role,
     name,
     avatar: avatar || "EP",
-    title: user.role === "ROTATOR" ? "Rotador" : user.tenant?.name || "Usuario EverProp",
+    title: user.role === "ROTATOR" ? "Rotador" : user.role === "ASSISTANT_TESTER" ? "Prueba del asistente" : user.tenant?.name || "Usuario EverProp",
     permissions: user.capabilities,
     source: "api",
   };
@@ -234,6 +248,22 @@ function mapProject(project: ApiProject): Project {
   };
 }
 
+const serviceKeys: Record<string, string> = {
+  agua: "water", luz: "electricity", alumbrado: "lighting", cordon: "curb",
+  gas: "gas", cloacas: "sewage", internet: "internet",
+};
+
+function normalizeServices(raw: unknown): Property["services"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const services: Record<string, boolean> = Object.create(null);
+  for (const [key, value] of Object.entries(raw)) {
+    const legacyEntry = /^\d+$/.test(key) && typeof value === "string";
+    const name = legacyEntry ? value : key;
+    services[Object.hasOwn(serviceKeys, name) ? serviceKeys[name] : name] = legacyEntry ? true : Boolean(value);
+  }
+  return services;
+}
+
 function mapProperty(property: ApiProperty): Property {
   const categoryLabels: Record<string, string> = {
     LOT: "Lote",
@@ -263,7 +293,21 @@ function mapProperty(property: ApiProperty): Property {
     neighborhood: property.neighborhood || "",
     bedrooms: property.bedrooms || 0,
     bathrooms: property.bathrooms || 0,
+    rooms: property.rooms ?? null,
     area_m2: property.area_m2 == null ? undefined : Number(property.area_m2),
+    coveredAreaM2: property.covered_area_m2 == null ? null : Number(property.covered_area_m2),
+    uncoveredAreaM2: property.uncovered_area_m2 == null ? null : Number(property.uncovered_area_m2),
+    floor: property.floor ?? null,
+    orientation: property.orientation ?? null,
+    disposition: property.disposition ?? null,
+    parkingSpaces: property.parking_spaces ?? null,
+    expenses: property.expenses == null ? null : Number(property.expenses),
+    expensesCurrency: property.expenses_currency_code ?? null,
+    features: property.features?.map(feature => ({
+      id: feature.id, group: feature.feature_group, code: feature.feature_code,
+      label: feature.label, value: feature.value, unitCode: feature.unit_code,
+      isFilterable: feature.is_filterable, sortOrder: feature.sort_order,
+    })) ?? [],
     mainImage: property.main_image_url || undefined,
     description: cleanText(property.description) || undefined,
     projectId: property.project?.public_id || undefined,
@@ -271,7 +315,7 @@ function mapProperty(property: ApiProperty): Property {
     unitNumber: property.unit_number || undefined,
     status: status === "RENTED" ? "rented" : status === "SOLD" ? "sold" : status === "RESERVED" ? "reserved" : status === "AVAILABLE" ? "available" : status === "NOT_SELLABLE" ? "not_sellable" : status === "NOT_MARKETED" ? "not_marketed" : "unknown",
     legacyData: property.legacy?.data || undefined,
-    services: property.services || undefined,
+    services: normalizeServices(property.services),
     commercialFeatures: property.commercial_features || undefined,
   };
 }
@@ -353,7 +397,7 @@ export async function loadEverpropPropertiesPage(page: number, filters?: { proje
   let url = `/api/v1/admin/properties?per_page=100&page=${page}`;
   if (filters?.projectId && filters.projectId !== 'all') url += `&project=${filters.projectId}`;
   // The API validates category against its enum; free-text types from the data only filter locally.
-  if (filters?.category && ['LOT', 'GARAGE', 'LOCAL', 'TRADITIONAL', 'APARTMENT', 'HOUSE'].includes(filters.category)) url += `&category=${encodeURIComponent(filters.category)}`;
+  if (filters?.category && ['LOT', 'GARAGE', 'LOCAL', 'TRADITIONAL', 'APARTMENT', 'HOUSE'].includes(filters.category)) url +=`&category=${encodeURIComponent(filters.category)}`;
   if (filters?.operation && filters.operation !== 'all') url += `&operation=${encodeURIComponent(filters.operation === 'temporal' ? 'TEMPORARY' : filters.operation.toUpperCase())}`;
   if (filters?.status && filters.status !== 'all') {
     // If the frontend uses 'reserved' we map it, else pass as is
@@ -397,9 +441,18 @@ export type CreatePropertyPayload = {
   projectId?: string;
   sectorName?: string;
   unitNumber?: string;
+  rooms?: number | null;
   bedrooms?: number;
   bathrooms?: number;
   area_m2?: number;
+  coveredAreaM2?: number | null;
+  uncoveredAreaM2?: number | null;
+  floor?: string | null;
+  orientation?: string | null;
+  disposition?: string | null;
+  parkingSpaces?: number | null;
+  expenses?: number | null;
+  expensesCurrency?: "USD" | "ARS" | null;
   description?: string;
   services?: Property["services"];
   commercialFeatures?: Record<string, any>;
@@ -434,9 +487,18 @@ export async function createEverpropProperty(data: CreatePropertyPayload, intake
     project_id: projectId,
     sector_name: data.sectorName || null,
     unit_number: data.unitNumber || null,
+    rooms: data.rooms ?? null,
     bedrooms: data.bedrooms ?? null,
     bathrooms: data.bathrooms ?? null,
     area_m2: data.area_m2 ?? null,
+    covered_area_m2: data.coveredAreaM2 ?? null,
+    uncovered_area_m2: data.uncoveredAreaM2 ?? null,
+    floor: data.floor || null,
+    orientation: data.orientation || null,
+    disposition: data.disposition || null,
+    parking_spaces: data.parkingSpaces ?? null,
+    expenses: data.expenses ?? null,
+    expenses_currency_code: data.expenses == null ? null : data.expensesCurrency,
     description: data.description || null,
     services_json: data.services || null,
     commercial_features_json: data.commercialFeatures || null,
@@ -452,55 +514,33 @@ export async function createEverpropProperty(data: CreatePropertyPayload, intake
   return mapProperty(response.data);
 }
 
-export async function updateEverpropPropertyStatus(publicId: string, status: "available" | "reserved" | "sold", version?: number) {
+export async function updateEverpropPropertyStatus(publicId: string, status: "available" | "reserved" | "sold" | "not_marketed", version?: number) {
   return updateEverpropProperty(publicId, { status, version });
 }
 
-export type CreateProjectPayload = {
-  name: string;
-  city: string;
-  province?: string;
-  projectType?: "land_development" | "building" | "commercial";
-  status?: "planning" | "pre_sale" | "under_construction" | "completed";
-  progress?: number;
-  totalUnits?: number;
-  address?: string;
-  description?: string;
+export type ApiLeadInterest = {
+  id: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  property_id?: string | null;
+  property_title?: string | null;
+  property_deleted?: boolean;
+  unit_number?: string | null;
+  sector_name?: string | null;
+  operation?: string | null;
+  category?: string | null;
+  prototype_label?: string | null;
+  payment_method?: string | null;
+  installments_count?: number | null;
+  interest_level?: string | null;
+  status?: string | null;
+  quoted_price?: number | null;
+  quoted_currency_code?: string | null;
+  preferences?: string | null;
+  notes?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 };
-
-export async function createEverpropProject(data: CreateProjectPayload) {
-  const typeMap: Record<string, string> = {
-    land_development: "LAND_DEVELOPMENT",
-    building: "BUILDING",
-    commercial: "COMMERCIAL",
-  };
-
-  const statusMap: Record<string, string> = {
-    planning: "PLANNING",
-    pre_sale: "PRE_SALE",
-    under_construction: "UNDER_CONSTRUCTION",
-    completed: "COMPLETED",
-  };
-
-  const payload = {
-    name: data.name,
-    city: data.city,
-    province: data.province || "Jujuy",
-    project_type: typeMap[data.projectType || "land_development"] || "LAND_DEVELOPMENT",
-    status: statusMap[data.status || "under_construction"] || "UNDER_CONSTRUCTION",
-    progress: data.progress ?? 50,
-    total_units: data.totalUnits ?? 30,
-    address: data.address || null,
-    description: data.description || null,
-  };
-
-  const response = await apiFetch<ApiEnvelope<ApiProject>>("/api/v1/admin/projects", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-
-  return mapProject(response.data);
-}
 
 export type ApiLead = {
   source_channel?: string;
@@ -524,6 +564,7 @@ export type ApiLead = {
   last_touch_at?: string;
   follow_up_updated_at?: string;
   property_ids?: string[];
+  interests?: ApiLeadInterest[];
   properties?: Array<{
     id: string;
     title: string;
@@ -560,41 +601,64 @@ export function mapLead(apiLead: ApiLead): Lead {
     ? apiLead.property_ids
     : (apiLead.properties || []).map((p) => p.id);
 
-  const interests = (apiLead.properties || []).map((p) => {
-    const rawCat = (p.category || "").toUpperCase();
-    let mappedCategory: LeadInterestCategory | undefined = undefined;
-    if (rawCat === "LOT" || rawCat === "LOTEO") mappedCategory = "loteo";
-    else if (rawCat === "LOCAL" || rawCat === "COMMERCIAL" || rawCat === "GARAGE" || rawCat === "COCHERA") mappedCategory = "comercial";
-    else if (rawCat === "APARTMENT" || rawCat === "HOUSE" || rawCat === "TRADITIONAL") mappedCategory = "edificio";
+  const mapApiCategory = (raw?: string | null): LeadInterestCategory | undefined => {
+    const upper = (raw || "").toUpperCase();
+    if (upper === "LOT" || upper === "LOTEO") return "loteo";
+    if (upper === "LOCAL" || upper === "COMMERCIAL" || upper === "GARAGE" || upper === "COCHERA") return "comercial";
+    if (upper === "APARTMENT" || upper === "HOUSE" || upper === "TRADITIONAL") return "edificio";
+    return undefined;
+  };
 
-    return {
-      id: p.id,
-      companyId: "c1",
-      propertyId: p.id,
-      propertyTitle: p.title,
-      price: p.price != null ? Number(p.price) : undefined,
-      projectName: p.project_name || undefined,
-      unitNumber: p.unit_number || undefined,
-      unitId: p.unit_number ? p.id : undefined,
-      sectorName: p.sector_name || undefined,
-      currency: p.currency || "USD",
-      category: mappedCategory,
-      projectId: p.project_id || undefined,
-      status: (() => {
-        const raw = (p.status || "").toUpperCase();
-        if (raw === "VISIT_SCHEDULED" || raw === "VISITING") return "visiting";
-        if (raw === "NEGOTIATING" || raw === "NEGOTIATION") return "negotiation";
-        if (raw === "CONVERTED" || raw === "WON" || raw === "CLOSING") return "closing";
-        if (raw === "ACTIVE" || raw === "CONTACTED") return "contacted";
-        if (raw === "NEW") return "new";
-        return "contacted";
-      })(),
-      interestLevel: p.interest_level || "MEDIUM",
-      notes: p.notes || undefined,
-      createdAt: apiLead.created_at || new Date().toISOString(),
-      updatedAt: apiLead.updated_at || new Date().toISOString(),
-    };
-  });
+  const mapInterestStatus = (raw?: string | null): string => {
+    const upper = (raw || "").toUpperCase();
+    if (upper === "VISIT_SCHEDULED" || upper === "VISITING") return "visiting";
+    if (upper === "NEGOTIATING" || upper === "NEGOTIATION") return "negotiation";
+    if (upper === "CONVERTED" || upper === "WON" || upper === "CLOSING") return "closing";
+    if (upper === "DISCARDED" || upper === "LOST") return "discarded";
+    if (upper === "NEW") return "new";
+    return "contacted";
+  };
+
+  const interests = Array.isArray(apiLead.interests)
+    ? apiLead.interests.map((item) => ({
+        id: item.id,
+        companyId: "c1",
+        projectId: item.project_id || undefined,
+        projectName: item.project_name || undefined,
+        propertyId: item.property_id || undefined,
+        propertyTitle: item.property_title || undefined,
+        unitId: item.property_id && item.unit_number ? item.property_id : undefined,
+        unitNumber: item.unit_number || undefined,
+        sectorName: item.sector_name || undefined,
+        price: item.quoted_price != null ? Number(item.quoted_price) : undefined,
+        currency: item.quoted_currency_code || undefined,
+        category: mapApiCategory(item.category),
+        status: mapInterestStatus(item.status),
+        interestLevel: item.interest_level || "MEDIUM",
+        preferences: item.preferences || undefined,
+        notes: item.notes || undefined,
+        createdAt: item.created_at || apiLead.created_at || new Date().toISOString(),
+        updatedAt: item.updated_at || apiLead.updated_at || new Date().toISOString(),
+      }))
+    : (apiLead.properties || []).map((p) => ({
+        id: p.id,
+        companyId: "c1",
+        propertyId: p.id,
+        propertyTitle: p.title,
+        price: p.price != null ? Number(p.price) : undefined,
+        projectName: p.project_name || undefined,
+        unitNumber: p.unit_number || undefined,
+        unitId: p.unit_number ? p.id : undefined,
+        sectorName: p.sector_name || undefined,
+        currency: p.currency || "USD",
+        category: mapApiCategory(p.category),
+        projectId: p.project_id || undefined,
+        status: mapInterestStatus(p.status),
+        interestLevel: p.interest_level || "MEDIUM",
+        notes: p.notes || undefined,
+        createdAt: apiLead.created_at || new Date().toISOString(),
+        updatedAt: apiLead.updated_at || new Date().toISOString(),
+      }));
 
   return {
     id: apiLead.id,
@@ -640,9 +704,9 @@ async function loadAllCrmPages<T>(path: string, maxPages?: number): Promise<T[]>
   return rows;
 }
 
-export async function loadEverpropLeads(filters?: { agentId?: string }): Promise<Lead[]> {
-  const query = filters?.agentId && filters.agentId !== "all" ? `?agent_id=${encodeURIComponent(filters.agentId)}` : "";
-  return (await loadAllCrmPages<ApiLead>(`/api/v1/admin/leads${query}`)).map(mapLead);
+export async function loadEverpropLeads(): Promise<Lead[]> {
+  // Only fetch page 1 by default
+  return (await loadAllCrmPages<ApiLead>("/api/v1/admin/leads", 1)).map(mapLead);
 }
 
 export async function loadEverpropLeadsPage(page: number): Promise<Lead[]> {
@@ -868,6 +932,60 @@ export async function loadEverpropAllFollowUps(): Promise<LeadFollowUp[]> {
   }));
 }
 
+function mapInterestCategoryToApi(category?: string | null): string | null {
+  if (category === "loteo") return "LOT";
+  if (category === "comercial") return "LOCAL";
+  if (category === "edificio") return "APARTMENT";
+  return null;
+}
+
+export type EverpropLeadInterestInput = {
+  projectId?: string | null;
+  propertyId?: string | null;
+  operation?: string;
+  category?: string | null;
+  preferences?: string | null;
+  notes?: string | null;
+};
+
+export async function createEverpropLeadInterest(leadPublicId: string, data: EverpropLeadInterestInput) {
+  return apiFetch<{ data: ApiLeadInterest }>(`/api/v1/admin/leads/${leadPublicId}/interests`, {
+    method: "POST",
+    body: JSON.stringify({
+      project_id: data.projectId || null,
+      property_id: data.propertyId || null,
+      operation: data.operation || "SALE",
+      category: mapInterestCategoryToApi(data.category),
+      preferences: data.preferences?.trim() || null,
+      notes: data.notes?.trim() || null,
+    }),
+  });
+}
+
+export async function updateEverpropLeadInterest(
+  leadPublicId: string,
+  interestPublicId: string,
+  data: EverpropLeadInterestInput
+) {
+  return apiFetch<{ data: ApiLeadInterest }>(`/api/v1/admin/leads/${leadPublicId}/interests/${interestPublicId}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      project_id: data.projectId || null,
+      property_id: data.propertyId || null,
+      operation: data.operation || "SALE",
+      category: mapInterestCategoryToApi(data.category),
+      preferences: data.preferences?.trim() || null,
+      notes: data.notes?.trim() || null,
+    }),
+  });
+}
+
+export async function deleteEverpropLeadInterest(leadPublicId: string, interestPublicId: string) {
+  return apiFetch<{ status: string }>(`/api/v1/admin/leads/${leadPublicId}/interests/${interestPublicId}`, {
+    method: "DELETE",
+  });
+}
+
 export async function attachEverpropLeadProperty(
   leadPublicId: string,
   propertyPublicId: string | number,
@@ -959,17 +1077,28 @@ export type UpdatePropertyPayload = {
   operation?: Property['operation'];
   propertyType?: string;
   status?: Property['status'];
-  price?: number;
-  currency?: "USD" | "ARS";
+  price?: number | null;
+  currency?: "USD" | "ARS" | null;
   city?: string;
   province?: string;
   neighborhood?: string;
   sectorName?: string | null;
   unitNumber?: string | null;
   area_m2?: number | null;
-  bedrooms?: number;
-  bathrooms?: number;
+  rooms?: number | null;
+  bedrooms?: number | null;
+  bathrooms?: number | null;
+  coveredAreaM2?: number | null;
+  uncoveredAreaM2?: number | null;
+  floor?: string | null;
+  orientation?: string | null;
+  disposition?: string | null;
+  parkingSpaces?: number | null;
+  expenses?: number | null;
+  expensesCurrency?: "USD" | "ARS" | null;
   description?: string | null;
+  services?: Property["services"] | null;
+  commercialFeatures?: Property["commercialFeatures"] | null;
   version?: number;
 };
 
@@ -1002,7 +1131,7 @@ export async function updateEverpropProperty(publicId: string, data: UpdatePrope
   if (data.propertyType !== undefined) payload.category = categoryMap[data.propertyType] || "UNKNOWN";
   if (data.status !== undefined) payload.status = statusMap[data.status] || "UNKNOWN";
   if (data.price !== undefined) {
-    payload.price = Number(data.price);
+    payload.price = data.price === null ? null : Number(data.price);
   }
   if (data.currency !== undefined) payload.currency_code = data.currency;
   if (data.city !== undefined) payload.city = data.city;
@@ -1011,9 +1140,22 @@ export async function updateEverpropProperty(publicId: string, data: UpdatePrope
   if (data.sectorName !== undefined) payload.sector_name = data.sectorName;
   if (data.unitNumber !== undefined) payload.unit_number = data.unitNumber;
   if (data.area_m2 !== undefined) payload.area_m2 = data.area_m2 ? Number(data.area_m2) : null;
+  if (data.rooms !== undefined) payload.rooms = data.rooms;
   if (data.bedrooms !== undefined) payload.bedrooms = data.bedrooms ?? null;
   if (data.bathrooms !== undefined) payload.bathrooms = data.bathrooms ?? null;
+  if (data.coveredAreaM2 !== undefined) payload.covered_area_m2 = data.coveredAreaM2;
+  if (data.uncoveredAreaM2 !== undefined) payload.uncovered_area_m2 = data.uncoveredAreaM2;
+  if (data.floor !== undefined) payload.floor = data.floor;
+  if (data.orientation !== undefined) payload.orientation = data.orientation;
+  if (data.disposition !== undefined) payload.disposition = data.disposition;
+  if (data.parkingSpaces !== undefined) payload.parking_spaces = data.parkingSpaces;
+  if (data.expenses !== undefined || data.expensesCurrency !== undefined) {
+    payload.expenses = data.expenses ?? null;
+    payload.expenses_currency_code = data.expensesCurrency ?? null;
+  }
   if (data.description !== undefined) payload.description = data.description;
+  if (data.services !== undefined) payload.services_json = data.services;
+  if (data.commercialFeatures !== undefined) payload.commercial_features_json = data.commercialFeatures;
 
   const response = await apiFetch<ApiEnvelope<ApiProperty>>(`/api/v1/admin/properties/${publicId}`, {
     method: "PATCH",
@@ -1021,6 +1163,51 @@ export async function updateEverpropProperty(publicId: string, data: UpdatePrope
   });
 
   return mapProperty(response.data);
+}
+
+export type PropertyFeatureInput = {
+  group: PropertyFeature["group"];
+  code: string;
+  label: string;
+  value: unknown;
+  isFilterable?: boolean;
+};
+
+export async function createEverpropPropertyFeature(publicId: string, feature: PropertyFeatureInput) {
+  const response = await apiFetch<ApiEnvelope<ApiFeature>>(
+    `/api/v1/admin/properties/${encodeURIComponent(publicId)}/features`, {
+      method: "POST",
+      body: JSON.stringify({
+        feature_group: feature.group,
+        feature_code: feature.code,
+        label: feature.label,
+        feature_value: feature.value,
+        is_filterable: feature.isFilterable ?? true,
+      }),
+    },
+  );
+  return response.data;
+}
+
+export async function updateEverpropPropertyFeature(publicId: string, id: number, feature: Partial<PropertyFeatureInput>) {
+  return apiFetch<ApiEnvelope<unknown>>(`/api/v1/admin/properties/${encodeURIComponent(publicId)}/features/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      ...(feature.group !== undefined ? { feature_group: feature.group } : {}),
+      ...(feature.code !== undefined ? { feature_code: feature.code } : {}),
+      ...(feature.label !== undefined ? { label: feature.label } : {}),
+      ...(feature.value !== undefined ? { feature_value: feature.value } : {}),
+      ...(feature.isFilterable !== undefined ? { is_filterable: feature.isFilterable } : {}),
+    }),
+  });
+}
+
+export async function deleteEverpropPropertyFeature(publicId: string, id: number) {
+  await apiFetch<unknown>(`/api/v1/admin/properties/${encodeURIComponent(publicId)}/features/${id}`, { method: "DELETE" });
+}
+
+export async function deleteEverpropProperty(publicId: string): Promise<void> {
+  await apiFetch<unknown>(`/api/v1/admin/properties/${encodeURIComponent(publicId)}`, { method: "DELETE" });
 }
 
 /** EVP-171: edición de la ficha del proyecto (PUT existente de AdminProjectController). */
@@ -1067,7 +1254,7 @@ export async function generateLotsBatch(payload: GenerateLotsPayload) {
       corner_lots: payload.cornerLots || [],
       corner_price: payload.cornerPrice ? Number(payload.cornerPrice) : null,
       corner_area_m2: payload.cornerArea_m2 ? Number(payload.cornerArea_m2) : null,
-      services: payload.services || [],
+      services: normalizeServices(payload.services) || {},
       description: payload.description || undefined,
     }),
   });
@@ -1159,7 +1346,7 @@ export async function updateEverpropLeadPropertyStatus(
 
 
 export type TodayVisits = {
-  data: { id: string; lead: { id: string | null; name: string }; scheduledAt: string; notes?: string }[];
+  data: { id: string; lead: { id: string | null; name: string }; scheduledAt: string; notes?: string; propertyTitle?: string | null }[];
   meta: { total: number; date: string; timezone: string };
 };
 

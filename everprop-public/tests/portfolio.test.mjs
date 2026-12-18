@@ -178,11 +178,11 @@ test('EVP-232 badge: API embeds it, mock reads the sample, and every surface sho
   assert.match(read('../src/lib/everprop-api.ts'), /portfolio: apiLead\.portfolio \?\? null/);
   for (const [path, usage] of [
     ['../src/components/admin/LeadDetailView.tsx', '<LeadPortfolioBadge badge={portfolioBadge} />'],
-    ['../src/components/admin/LeadTable.tsx', '<LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" />'],
+    ['../src/components/admin/LeadTable.tsx', '<LeadPortfolioBadge badge={leadPortfolioBadge(lead)} />'],
     ['../src/components/admin/CardLead.tsx', '<LeadPortfolioBadge badge={portfolio ?? null} />'],
     ['../src/components/admin/kanban/KanbanCard.tsx', 'portfolio={leadPortfolioBadge(lead)}'],
     ['../src/components/admin/LeadKanban.tsx', 'portfolio={leadPortfolioBadge(activeLead)}'],
-    ['../src/components/admin/advisor/AdvisorCockpit.tsx', '<LeadPortfolioBadge badge={leadPortfolioBadge(lead)} className="mt-1" />'],
+    ['../src/components/admin/advisor/AdvisorCockpit.tsx', '<LeadPortfolioBadge badge={leadPortfolioBadge(lead)} />'],
     ['../src/components/admin/NewLeadForm.tsx', 'created.portfolio ? `${portfolioBadgeText(created.portfolio)}. `'],
   ]) assert.ok(read(path).includes(usage), path);
   assert.equal((read('../src/components/admin/LeadTable.tsx').match(/<LeadPortfolioBadge /g) || []).length, 2, 'mobile and desktop rows');

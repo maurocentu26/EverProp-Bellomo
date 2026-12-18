@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Inventory;
 
+use App\Domain\AgentRuntime\Tools\PublicInventory;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
@@ -72,6 +73,7 @@ final class ProjectIntakeTest extends TestCase
         ])->assertCreated()->json('data.public_id');
         $this->getJson('/api/v1/public/projects/'.$uuid)->assertNotFound();
         $this->getJson('/api/v1/public/properties/'.$propertyUuid)->assertNotFound();
+        $this->assertNull(app(PublicInventory::class)->find($tenant->id, $propertyUuid));
 
         $ticket = $this->postJson('/api/v1/admin/projects/'.$uuid.'/landing/media/upload-url', [
             'filename' => 'brochure.pdf', 'mime_type' => 'application/pdf', 'file_size' => 32,
@@ -90,6 +92,7 @@ final class ProjectIntakeTest extends TestCase
         $this->putJson('/api/v1/admin/projects/'.$uuid.'/landing', $landing)->assertOk()
             ->assertJsonPath('data.is_visible', false);
         $this->getJson('/api/v1/public/landing/projects')->assertJsonCount(0, 'data');
+        $this->assertNull(app(PublicInventory::class)->find($tenant->id, $propertyUuid));
 
         $landing['is_visible'] = true;
         $landing['commercial_status'] = 'ON_SALE';
@@ -98,6 +101,7 @@ final class ProjectIntakeTest extends TestCase
         $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.public_id', $uuid)
             ->assertJsonPath('data.0.documents.0.url', $asset['url']);
         $this->getJson('/api/v1/public/properties/'.$propertyUuid)->assertOk();
+        $this->assertNotNull(app(PublicInventory::class)->find($tenant->id, $propertyUuid));
     }
 
     public function test_creation_retries_are_durable_and_conflicting_payloads_return_conflict(): void
@@ -162,6 +166,7 @@ final class ProjectIntakeTest extends TestCase
         $this->postJson($endpoint, array_replace($payload, ['unit_number' => '1B']))->assertConflict();
         $this->assertSame(1, DB::table('properties')->where('tenant_id', $tenant->id)->count());
         $this->assertSame(1, DB::table('project_intake_units')->where('tenant_id', $tenant->id)->count());
+        $this->assertNull(app(PublicInventory::class)->find($tenant->id, $unit['public_id']));
         $this->postJson($endpoint, array_replace($payload, ['request_key' => (string) Str::uuid(), 'price' => '100']))
             ->assertUnprocessable()->assertJsonValidationErrors('price');
         $this->postJson($endpoint, array_replace($payload, ['request_key' => (string) Str::uuid(), 'project_id' => $project['id']]))

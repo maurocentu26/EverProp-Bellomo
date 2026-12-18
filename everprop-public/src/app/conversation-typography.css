@@ -1,0 +1,46 @@
+/* ==========================================================================
+   Conversaciones — Roles tipográficos ligados a los design tokens --panel-*
+   ========================================================================== */
+html[data-panel-text-size] .wa-inbox {
+  --conversation-text: var(--panel-body);
+  --conversation-control: var(--panel-control-text);
+  --conversation-secondary: var(--panel-body-sm);
+  --conversation-meta: var(--panel-meta);
+  --conversation-heading: var(--panel-h2);
+  --conversation-title: var(--panel-h1);
+  font-size: var(--panel-body);
+  line-height: 1.5;
+}
+html[data-panel-text-size] .wa-inbox :is(p,span,div,li,dt,dd,time,label) { font-size: inherit; line-height: inherit; }
+html[data-panel-text-size] .wa-inbox :is(button,a,select),
+html[data-panel-text-size] .wa-inbox .conversation-composer > :is(button,label),
+html[data-panel-text-size] .wa-inbox .conversation-tabs button { font-size: var(--panel-control-text); line-height: 1.25; }
+html[data-panel-text-size] .wa-inbox :is(input,textarea) { font-size: var(--panel-body); line-height: 1.5; }
+html[data-panel-text-size] .wa-inbox h1 { font-size: var(--panel-h1); line-height: 1.2; }
+html[data-panel-text-size] .wa-inbox h2 { font-size: var(--panel-h2); line-height: 1.3; }
+html[data-panel-text-size] .wa-inbox h3 { font-size: var(--panel-h3); line-height: 1.35; }
+html[data-panel-text-size] .wa-inbox .conversation-contact-name { font-size: var(--panel-body); }
+html[data-panel-text-size] .wa-inbox .conversation-preview { font-size: var(--panel-body-sm); }
+html[data-panel-text-size] .wa-inbox :is(.conversation-contact-meta,.conversation-sender,.conversation-action-description),
+html[data-panel-text-size] .wa-inbox .conversation-client-drawer-heading [data-slot="sheet-description"],
+html[data-panel-text-size] .wa-inbox .conversation-about dt,
+html[data-panel-text-size] .wa-inbox .conversation-visits > header p { font-size: var(--panel-body-sm); line-height: 1.45; }
+html[data-panel-text-size] .wa-inbox :is(.wa-meta,.conversation-timestamp,.conversation-day) { font-size: var(--panel-meta); line-height: 1.4; }
+html[data-panel-text-size] .wa-inbox .wa-bubble > p:not(.wa-meta):not(.conversation-sender) { font-size: var(--panel-body); }
+html[data-panel-text-size] .wa-inbox .conversation-handoff { font-size: var(--panel-body-sm); }
+html[data-panel-text-size] .wa-inbox .conversation-handoff :is(p,span,button) { font-size: inherit; }
+html[data-panel-text-size] .wa-inbox [role="menu"] > div > p { font-size: var(--panel-meta); }
+html[data-panel-text-size] .wa-inbox :is(.conversation-client-drawer-body,.conversation-about) { font-size: var(--panel-body); }
+/* Nested confirmation/trace dialogs must appear above the client drawer (z71). */
+html[data-panel-text-size] .wa-inbox[data-slot="dialog-content"] { z-index: 81; }
+body:has(.wa-inbox[data-slot="dialog-content"]) [data-slot="dialog-overlay"] { z-index: 80; }
+/* Full-screen workspace roles */
+html[data-panel-text-size] .wa-inbox :is(.conversation-who-sub,.conversation-flag,.conversation-handoff-title,.conversation-takeover-text,.conversation-quick-head,.conversation-search-note) { font-size: var(--panel-body-sm); line-height: 1.45; }
+html[data-panel-text-size] .wa-inbox .conversation-state-badge { font-size: var(--panel-tag-text); line-height: 1.25; }
+html[data-panel-text-size] .wa-inbox :is(.conversation-hint,.conversation-menu-head,.conversation-unread,.conversation-tabs button span) { font-size: var(--panel-meta); line-height: 1.4; }
+html[data-panel-text-size] .wa-inbox .conversation-avatar { font-size: var(--panel-body-sm); }
+html[data-panel-text-size] .wa-inbox .conversation-who-name { font-size: var(--panel-h3); line-height: 1.3; }
+html[data-panel-text-size] .wa-inbox .conversation-rail-item { font-size: var(--panel-meta); line-height: 1.2; }
+html[data-panel-text-size] .wa-inbox .conversation-rail-badge { font-size: var(--panel-tag-text); line-height: 1.25; }
+html[data-panel-text-size] .wa-inbox .conversation-who-name button { font-size: inherit; line-height: inherit; font-weight: 800; }
+@media (max-width: 767.98px) { html[data-panel-text-size] .wa-inbox .conversation-workspace-heading h1 { font-size: var(--panel-h1); } }

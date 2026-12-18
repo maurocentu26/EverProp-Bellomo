@@ -1,19 +1,19 @@
 /* EVP-71–75, EVP-78. Scoped to the catalog and personal management screens. */
 :is(.mi-agenda,.collections-view,.collections-dialog,.inventory-view,.inventory-dialog,.settings-view) {
-  --catalog-black: #141518;
-  --catalog-soft: #f2f4f3;
-  --catalog-mint: #d9f1e3;
-  --catalog-mint-ink: #17784a;
-  --catalog-sun: #fde9a8;
-  --catalog-sun-ink: #6e5200;
-  --catalog-sky: #dceafc;
-  --catalog-sky-ink: #2158b8;
-  --catalog-rose: #fbdde4;
-  --catalog-rose-ink: #b42d48;
-  --catalog-lilac: #e9e2fb;
-  --catalog-lilac-ink: #5d3bc4;
-  font-size: 17px;
-  line-height: 1.55;
+  --catalog-black: var(--panel-surface-inverse, #141518);
+  --catalog-soft: var(--panel-surface-subtle, #f2f4f3);
+  --catalog-mint: var(--panel-success-bg, #d9f1e3);
+  --catalog-mint-ink: var(--panel-success-ink, #14663f);
+  --catalog-sun: var(--panel-warning-bg, #fef3c7);
+  --catalog-sun-ink: var(--panel-warning-ink, #854d0e);
+  --catalog-sky: var(--panel-info-bg, #dbeafe);
+  --catalog-sky-ink: var(--panel-info-ink, #1e40af);
+  --catalog-rose: var(--panel-danger-bg, #ffe4e6);
+  --catalog-rose-ink: var(--panel-danger-ink, #9f1239);
+  --catalog-lilac: var(--panel-accent-bg, #f3e8ff);
+  --catalog-lilac-ink: var(--panel-accent-ink, #6b21a8);
+  font-size: var(--panel-body);
+  line-height: 1.5;
   min-width: 0;
 }
 :is(.mi-agenda,.collections-view,.collections-dialog,.inventory-view,.inventory-dialog,.settings-view) :is(h1,h2,h3,p,span,a,button,label,dt,dd,strong) {
@@ -21,21 +21,21 @@
   overflow-wrap: normal;
   hyphens: manual;
 }
-:is(.mi-agenda,.collections-view,.inventory-view,.settings-view) h1 { font-size: var(--panel-h1, 34px); line-height: 1.2; letter-spacing: -.03em; }
+:is(.mi-agenda,.collections-view,.inventory-view,.settings-view) h1 { font-size: var(--panel-h1); line-height: 1.2; letter-spacing: -.03em; }
 :is(.mi-agenda,.collections-view,.inventory-view,.settings-view) :is(h1,h2,h3) { text-wrap: balance; }
 :is(.mi-agenda,.collections-view,.inventory-view,.settings-view) :is(button,a,input,select,textarea) { transition: background-color 350ms, color 350ms, transform 150ms; }
 :is(.mi-agenda,.collections-view,.inventory-view,.settings-view) button:active { transform: scale(.97); }
-:is(.mi-agenda,.collections-view,.inventory-view,.settings-view) :is(input,select,textarea) { border-radius: 16px; }
-:is(.mi-agenda,.collections-view,.inventory-view,.settings-view) :focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+:is(.mi-agenda,.collections-view,.inventory-view,.settings-view) :is(input,select,textarea) { border-radius: var(--panel-radius-md); }
+:is(.mi-agenda,.collections-view,.inventory-view,.settings-view) :focus-visible { outline: 2px solid var(--panel-border-focus, var(--ring)); outline-offset: 2px; }
 .mi-agenda .agenda-primary,.mi-agenda .agenda-tabs button[aria-pressed="true"],.inventory-view button[aria-pressed="true"],.collections-view [aria-pressed="true"],.collections-cta,.inventory-cta {
   background: var(--catalog-black); color: #fff; border-color: transparent; border-radius: 999px;
 }
 .mi-agenda .agenda-primary:hover,.collections-cta:hover,.inventory-cta:hover { background: #303438; color: #fff; }
-.agenda-focus,.collections-priority,.inventory-notice { background: var(--catalog-black); border-radius: 24px; }
+.agenda-focus,.collections-priority,.inventory-notice { container-type: inline-size; background: var(--catalog-black); border-radius: var(--panel-radius-lg); }
 .agenda-focus .agenda-actions :is(button,a),.collections-priority .collections-cta { background: #fff; color: #141518; }
-.agenda-tabs,.project-filters { width: fit-content; padding: 5px; border-radius: 28px; background: var(--card); }
-.agenda-tabs button,.project-filters button { border: 0; border-radius: 999px; }
-.agenda-calendar,.agenda-day,.inventory-card,.lots-block,.settings-view > section,.collections-view .collections-installment { border: 0; border-radius: 24px; }
+.agenda-tabs,.project-filters { width: fit-content; padding: 5px; border-radius: var(--panel-radius-pill); background: var(--card); }
+.agenda-tabs button,.project-filters button { border: 0; border-radius: var(--panel-radius-pill); }
+.agenda-calendar,.agenda-day,.inventory-card,.lots-block,.settings-view > section,.collections-view .collections-installment { border: 0; border-radius: var(--panel-radius-lg); }
 .mi-agenda .agenda-days button { background: var(--catalog-soft); color: #41464d; border-radius: 18px; }
 .mi-agenda .agenda-days button[aria-pressed="true"] { background: var(--catalog-black); color: #fff; outline: none; }
 .mi-agenda .agenda-days button[aria-current="date"] > strong::after { content: ''; display: block; width: 8px; height: 8px; margin: 6px auto 0; border-radius: 50%; background: #e5484d; }
@@ -48,14 +48,14 @@
 .agenda-event { grid-template-columns: 110px minmax(0,1fr); align-items: start; }
 .agenda-event .agenda-actions { margin-top: 8px; }
 .agenda-status { background: var(--catalog-lilac); color: var(--catalog-lilac-ink); }
-.collections-overview { grid-template-columns: minmax(220px,1.2fr) minmax(0,2fr); }
-.collections-summary { grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); align-content: stretch; }
-.collections-summary h2 { font-size: 17px; font-weight: 500; color: inherit; margin-bottom: 16px; }
-.collections-summary article { padding: 24px; border: 0; border-radius: 24px; background: var(--card); }
+.collections-overview { container-type: inline-size; grid-template-columns: minmax(220px,1.2fr) minmax(0,2fr); align-items: stretch; }
+.collections-summary { grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); align-items: stretch; align-content: stretch; }
+.collections-summary h2 { font-size: var(--panel-h3); font-weight: 600; color: inherit; margin-bottom: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: calc(2 * 1.25em); }
+.collections-summary article { container-type: inline-size; display: flex; flex-direction: column; height: 100%; padding: var(--panel-pad-card); border: 0; border-radius: var(--panel-radius-lg); background: var(--card); }
 .collections-summary article:first-child { background: var(--catalog-mint); color: var(--catalog-mint-ink); }
-.collections-summary article strong { display: block; font-size: clamp(24px,2.2vw,34px); line-height: 1.2; margin-block: 12px; white-space: nowrap; }
+.collections-summary article strong { display: block; font-size: var(--panel-kpi-amount); line-height: 1.15; margin-block: 8px 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .collections-summary > [role="status"] { grid-column: 1 / -1; }
-.collections-priority .collections-amount { font-size: clamp(28px,2.5vw,42px); line-height: 1.2; white-space: nowrap; }
+.collections-priority .collections-amount { font-size: var(--panel-kpi-hero); line-height: 1.15; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .collections-view .collections-installments { padding: 0; gap: 16px; }
 .collections-view > .overflow-hidden { background: transparent; border: 0; box-shadow: none; }
 .collections-view .collections-installment { background: var(--card); }
@@ -63,13 +63,13 @@
 .collections-view .collections-status-filters > button { border-radius: 999px; }
 .collections-actions > :is(a,button) { border-radius: 999px; }
 .inventory-card { gap: 10px; }
-.inventory-card .inventory-status { width: fit-content; border-radius: 999px; padding: 4px 12px; background: var(--catalog-soft); color: #41464d; }
+.inventory-card .inventory-status { width: fit-content; border-radius: 999px; min-height: var(--panel-tag-min-h); padding: var(--panel-tag-pad-y) var(--panel-tag-pad-x); font-size: var(--panel-tag-text); line-height: 1.25; font-weight: 650; background: var(--catalog-soft); color: var(--panel-ink-secondary); }
 .inventory-card .inventory-status[data-status="available"] { background: var(--catalog-mint); color: var(--catalog-mint-ink); }
 .inventory-card .inventory-status[data-status="reserved"] { background: var(--catalog-sun); color: var(--catalog-sun-ink); }
 .inventory-card .inventory-status[data-status="sold"] { background: var(--catalog-rose); color: var(--catalog-rose-ink); }
-.inventory-card .inventory-price { margin-block: 8px; font-size: 26px; line-height: 1.25; }
+.inventory-card .inventory-price { margin-block: 8px; font-size: var(--panel-kpi-amount); line-height: 1.25; font-variant-numeric: tabular-nums; }
 .inventory-card .inventory-actions { padding-top: 8px; }
-.inventory-filters { border: 0; border-radius: 24px; gap: 16px; }
+.inventory-filters { border: 0; border-radius: var(--panel-radius-lg); gap: var(--panel-gap-md); }
 .projects-view .project-filters { display: flex; flex-direction: row; flex-wrap: wrap; max-width: 100%; width: fit-content; padding: 5px; gap: 4px; }
 .projects-view .project-filters button { flex: 0 0 auto; width: auto; }
 .inventory-secondary { display: inline-flex; align-items: center; justify-content: center; padding: 12px 18px; border-radius: 999px; background: var(--catalog-soft); color: var(--foreground); font-weight: 700; }
@@ -104,7 +104,7 @@
 .dark :is(.mi-agenda,.collections-view,.inventory-view,.settings-view) { --catalog-soft: #26332e; }
 .dark .mi-agenda .agenda-days button:not([aria-pressed="true"]),.dark .settings-view dd { color: #e6ebe7; }
 .dark .inventory-card .inventory-status:not([data-status="available"],[data-status="reserved"],[data-status="sold"]),.dark .lots-status[data-status="sold"],.dark .lots-cell[data-status="sold"] { color: #e6ebe7; }
-html[data-panel-text-size="grande"] :is(.mi-agenda,.collections-view,.collections-dialog,.inventory-view,.settings-view,.stats-view) { font-size: 20.4px; }
+html[data-panel-text-size="grande"] :is(.mi-agenda,.collections-view,.collections-dialog,.inventory-view,.settings-view,.knowledge-view,.stats-view) { font-size: var(--panel-body); }
 @media (width < 1200px) {
   .mi-agenda .agenda-days-week { grid-template-columns: repeat(4,minmax(0,1fr)); }
   .collections-overview { grid-template-columns: minmax(0,1fr); }
@@ -123,7 +123,7 @@ html[data-panel-text-size="grande"] :is(.mi-agenda,.collections-view,.collection
   .lots-content { grid-template-columns: minmax(0,1fr); }
   .lots-page .lots-cell { min-width: 0; width: 100%; }
   .settings-view:not(.settings-dialog) { grid-template-columns: minmax(0,1fr); gap: 18px; }
-  :is(.mi-agenda,.collections-view,.inventory-view,.settings-view) :is(button,input,select) { min-height: 52px; }
+  :is(.mi-agenda,.collections-view,.inventory-view,.settings-view) :is(button,input,select) { min-height: var(--panel-control-h); }
   .lots-sheet[data-slot="sheet-content"] { inset: auto 0 0; width: 100%; height: auto; max-height: 90dvh; border-radius: 24px 24px 0 0; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -7,8 +7,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The production worker must consume the connection producers write to. It used to hard-code redis,
- * so a deployment without Redis never consumed its database queue: Web Push deliveries queued with
- * WEBPUSH_QUEUE_CONNECTION=database stayed in `jobs` (EVP-173).
+ * so QUEUE_CONNECTION=database (supported by production-check and go-live.md) left jobs unconsumed:
+ * human replies and assistant turns would never be sent.
  */
 final class ProductionWorkerEntrypointTest extends TestCase
 {

@@ -17,15 +17,17 @@ case "${1:-web}" in
         exec /usr/bin/supervisord -c docker/production/supervisord.conf
         ;;
     worker)
-        # Consume the connection producers write to (redis or database). A deployment whose requests run with
-        # QUEUE_CONNECTION=sync but queue Web Push on the database (WEBPUSH_QUEUE_CONNECTION) sets
-        # QUEUE_WORKER_CONNECTION=database (EVP-173).
+        # Consume the connection producers use (QUEUE_CONNECTION: redis or database). A second worker service
+        # with QUEUE_WORKER_CONNECTION set is needed when another producer (e.g. WEBPUSH_QUEUE_CONNECTION) differs.
         connection="${QUEUE_WORKER_CONNECTION:-${QUEUE_CONNECTION:-redis}}"
         case "$connection" in
             redis|database) ;;
             *) echo "queue worker: unsupported connection '$connection' (use redis or database)" >&2; exit 1 ;;
         esac
-        exec php artisan queue:work "$connection" --sleep=2 --tries=3 --timeout=60 --max-time=3600 ;;
+        # EVP-131: lanes in priority order (config/queue.php `lanes`), `default` last. A second worker service with
+        # QUEUE_WORKER_QUEUES=webhooks,outbound keeps webhooks and replies moving while this one runs AI turns.
+        queues="${QUEUE_WORKER_QUEUES:-webhooks,outbound,agent,default}"
+        exec php artisan queue:work "$connection" --queue="$queues" --sleep=2 --tries=3 --timeout=60 --max-time=3600 ;;
     scheduler) exec php artisan schedule:work ;;
     *) exec "$@" ;;
 esac

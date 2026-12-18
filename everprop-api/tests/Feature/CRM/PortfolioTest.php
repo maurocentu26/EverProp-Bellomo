@@ -33,36 +33,28 @@ final class PortfolioTest extends TestCase
         $this->getJson("/api/v1/admin/leads/{$uuid}")->assertOk()->assertJsonPath('data.portfolio.status', 'ACTIVE');
     }
 
-    // EVP-241: on main the entry's projects come from the lead's linked properties; deleted projects are left out.
-    public function test_entry_projects_come_from_linked_properties_and_skip_deleted_projects(): void
+    public function test_entry_projects_come_from_active_interests_and_skip_deleted_projects(): void
     {
+        // EVP-272: main's EVP-241 test adapted to develop, where projects come from lead_interests (EVP-178).
         [$tenant, $user, $leadId, $uuid] = $this->fixture();
         $this->followUp($tenant->id, $leadId, $user->id, now()->subDay());
         $this->followUp($tenant->id, $leadId, $user->id, now()->subHour());
         $this->signIn($tenant, $user);
         $this->postJson("/api/v1/admin/leads/{$uuid}/portfolio")->assertCreated()->assertJsonPath('data.projects', []);
         $project = (string) Str::uuid();
-        foreach ([[$project, 'La Arbolada', null], [(string) Str::uuid(), 'Borrado', now()]] as [$public, $name, $deletedAt]) {
-            $projectId = DB::table('projects')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => $public, 'name' => $name, 'project_type' => 'LAND_DEVELOPMENT',
-                'status' => 'PRE_SALE', 'progress' => 0, 'total_units' => 2, 'city' => 'Salta', 'province' => 'Salta', 'deleted_at' => $deletedAt]);
-            foreach (['Lote 1', 'Lote 2'] as $title) {
-                $propertyId = DB::table('properties')->insertGetId(['tenant_id' => $tenant->id, 'project_id' => $projectId, 'public_id' => (string) Str::uuid(),
-                    'title' => $title, 'operation' => 'SALE', 'category' => 'LOT', 'status' => 'AVAILABLE', 'city' => 'Salta', 'province' => 'Salta']);
-                DB::table('lead_properties')->insert(['tenant_id' => $tenant->id, 'lead_id' => $leadId, 'property_id' => $propertyId]);
-            }
+        foreach ([[$project, 'La Arbolada', null, null], [(string) Str::uuid(), 'Borrado', now(), null], [(string) Str::uuid(), 'Interés borrado', null, now()]] as [$public, $name, $deletedAt, $interestDeletedAt]) {
+            $projectId = $this->project($tenant->id, $public, $name, $deletedAt);
+            DB::table('lead_interests')->insert(['public_id' => (string) Str::uuid(), 'tenant_id' => $tenant->id, 'lead_id' => $leadId, 'project_id' => $projectId, 'operation' => 'SALE', 'deleted_at' => $interestDeletedAt]);
         }
-        // Another tenant's project with the same name never shows up, and the schema rejects a cross-tenant link.
+        // Another tenant's project with the same name never shows up, and the schema rejects a cross-tenant interest.
         [$other, , $otherLead] = $this->fixture();
-        $otherProject = DB::table('projects')->insertGetId(['tenant_id' => $other->id, 'public_id' => (string) Str::uuid(), 'name' => 'La Arbolada', 'project_type' => 'LAND_DEVELOPMENT',
-            'status' => 'PRE_SALE', 'progress' => 0, 'total_units' => 1, 'city' => 'Salta', 'province' => 'Salta']);
-        $otherProperty = DB::table('properties')->insertGetId(['tenant_id' => $other->id, 'project_id' => $otherProject, 'public_id' => (string) Str::uuid(),
-            'title' => 'Lote ajeno', 'operation' => 'SALE', 'category' => 'LOT', 'status' => 'AVAILABLE', 'city' => 'Salta', 'province' => 'Salta']);
-        DB::table('lead_properties')->insert(['tenant_id' => $other->id, 'lead_id' => $otherLead, 'property_id' => $otherProperty]);
+        $otherProject = $this->project($other->id, (string) Str::uuid(), 'La Arbolada', null);
+        DB::table('lead_interests')->insert(['public_id' => (string) Str::uuid(), 'tenant_id' => $other->id, 'lead_id' => $otherLead, 'project_id' => $otherProject, 'operation' => 'SALE']);
         $this->getJson("/api/v1/admin/leads/{$uuid}/portfolio")->assertOk()
             ->assertJsonPath('data.entry.projects', [['id' => $project, 'name' => 'La Arbolada']]);
         try {
-            DB::transaction(fn () => DB::table('lead_properties')->insert(['tenant_id' => $tenant->id, 'lead_id' => $leadId, 'property_id' => $otherProperty]));
-            $this->fail('A lead_properties row pointing at another tenant\'s property must be rejected.');
+            DB::transaction(fn () => DB::table('lead_interests')->insert(['public_id' => (string) Str::uuid(), 'tenant_id' => $tenant->id, 'lead_id' => $leadId, 'project_id' => $otherProject, 'operation' => 'SALE']));
+            $this->fail('A lead_interests row pointing at another tenant\'s project must be rejected.');
         } catch (QueryException $e) {
             $this->assertSame('23000', $e->getCode());
         }
@@ -222,6 +214,12 @@ final class PortfolioTest extends TestCase
         $lead = DB::table('leads')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => $uuid, 'contact_id' => $contact, 'stage_id' => $stage, 'assigned_user_id' => $user->id, 'source_channel' => 'WEB_FORM', 'source_kind' => 'CONTACT_FORM', 'title' => 'Portfolio QA', 'first_touch_at' => now(), 'last_touch_at' => now()]);
 
         return [$tenant, $user, $lead, $uuid];
+    }
+
+    private function project(int $tenant, string $public, string $name, mixed $deletedAt): int
+    {
+        return DB::table('projects')->insertGetId(['tenant_id' => $tenant, 'public_id' => $public, 'name' => $name, 'project_type' => 'LAND_DEVELOPMENT',
+            'status' => 'PRE_SALE', 'progress' => 0, 'total_units' => 1, 'city' => 'Salta', 'province' => 'Salta', 'deleted_at' => $deletedAt]);
     }
 
     private function signIn(Tenant $tenant, User $user): void

@@ -1,6 +1,6 @@
--- Laravel database queue for jobs such as Web Push delivery (WEBPUSH_QUEUE_CONNECTION=database),
+-- Laravel database queue (QUEUE_CONNECTION=database) for the assistant turns and outbound sends,
 -- so production can run a worker without Redis. Global infrastructure tables (no tenant data:
--- payloads carry only tenant and record ids). Expand-only and re-runnable.
+-- payloads carry only tenant/conversation ids). Expand-only and re-runnable.
 
 CREATE TABLE IF NOT EXISTS jobs (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

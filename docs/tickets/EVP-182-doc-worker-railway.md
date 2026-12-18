@@ -30,3 +30,7 @@ Los archivos `railway*.json` no se tocan: siguen sirviendo de referencia.
 ## Pendiente, fuera de este ticket
 
 - Agregar el healthcheck `/readyz` a la API de `awake-dedication`. Es un cambio en Railway y necesita autorización.
+
+## Port a `develop` (2026-11-21)
+
+Se mergeó en `main` con el PR #160 (`63a7cd5`). En `develop` la tabla de la alternativa con Redis ya mencionaba los carriles de cola de EVP-131 (`webhooks,outbound,agent,default` y `QUEUE_WORKER_QUEUES`). La tabla nueva los conserva en la fila de la cola, y el segundo worker de IA se configura "con la misma configuración" en lugar de "con el mismo archivo".
