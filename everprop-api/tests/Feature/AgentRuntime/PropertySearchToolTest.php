@@ -117,6 +117,36 @@ final class PropertySearchToolTest extends TestCase
         $this->assertNotContains('12H', $codes);
     }
 
+    public function test_project_street_references_match_without_exposing_addresses_or_other_tenants(): void
+    {
+        $f = $this->seedTwoTenants();
+        DB::table('projects')->where('tenant_id', $f['tenant']->id)->where('name', 'Huasi Sintético')
+            ->update(['address' => 'Sargento Cabral 123, acceso principal']);
+        DB::table('projects')->where('tenant_id', $f['tenant']->id)->where('name', 'Huasi Oculto')
+            ->update(['address' => 'Sargento Cabral 999']);
+        DB::table('projects')->whereIn('tenant_id', array_values(array_diff($this->tenants, [(int) $f['tenant']->id])))->where('name', 'Huasi Sintético')
+            ->update(['address' => 'Sargento Cabral 555, dato ajeno']);
+        $context = new ToolContext($f['tenant']->id, 0, 0, $f['web_channel_id'], 'WEB_CHAT', 0, 0, 0, (string) Str::uuid());
+        $gateway = app(ToolGateway::class);
+
+        foreach (['query', 'location', 'neighborhood'] as $filter) {
+            $result = $gateway->execute($context, 'buscar_propiedades', [$filter => 'Sargento Cabral']);
+            $this->assertTrue($result['ok']);
+            $this->assertSame(['12A'], array_column($result['data']['items'], 'code'), $filter);
+            $this->assertSame(['Huasi Sintético'], array_column($result['data']['projects'], 'project'));
+            $payload = json_encode($result['data'], JSON_THROW_ON_ERROR);
+            foreach (['price', 'status', 'address'] as $field) {
+                $this->assertArrayNotHasKey($field, $result['data']['items'][0]);
+            }
+            $this->assertStringNotContainsString('dato ajeno', $payload);
+            $this->assertStringNotContainsString('999', $payload);
+        }
+        $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', ['city' => 'Sargento Cabral'])['data']['items']);
+        foreach (['query', 'location', 'neighborhood'] as $filter) {
+            $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', [$filter => 'Cabral%'])['data']['items']);
+        }
+    }
+
     public function test_public_inventory_summary_and_detail_expose_neighborhood_without_price_or_status(): void
     {
         $f = $this->seedTwoTenants();
