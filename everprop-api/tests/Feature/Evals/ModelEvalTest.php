@@ -470,7 +470,7 @@ final class ModelEvalTest extends TestCase
                     $trace = json_decode((string) $run->trace_json, true) ?? [];
 
                     return ['status' => $run->status, 'decision' => $run->decision, 'error_code' => $run->error_code,
-                        'guard' => $trace['guard'] ?? []];
+                        'guard' => $trace['guard'] ?? [], 'guard_details' => $trace['guard_details'] ?? []];
                 })->all(),
         ];
     }

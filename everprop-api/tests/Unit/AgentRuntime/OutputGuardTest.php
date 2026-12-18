@@ -109,6 +109,58 @@ final class OutputGuardTest extends TestCase
             'Tomé nota de lo que dijiste sobre la zona.'] as $reply) {
             $this->assertNotContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
         }
+
+    /** @return array<string, array{string, string}> */
+    public static function callbackContactNames(): array
+    {
+        return [
+            'SOCIAL-018' => ['Lucas Pérez', '+54 9 388 555 0177'],
+            'SOCIAL-032' => ['Lucas', '+54 9 388 555 0142'],
+        ];
+    }
+
+    #[DataProvider('callbackContactNames')]
+    public function test_a_contact_name_and_spaced_phone_are_not_a_price(string $name, string $phone): void
+    {
+        // The server summary is reconstructed from the tool arguments captured in the original QA.
+        $summary = '¿Anoto tu consulta así? Te escribimos a este número.'."\n\n"
+            .'Nombre: '.json_encode($name, JSON_UNESCAPED_UNICODE)."\n"
+            .'Teléfono: '.json_encode($phone)."\n\n"
+            .'Si está bien, respondé «sí» y lo anoto. Si hay que cambiar algo, decime qué.';
+
+        // screen() excludes server-owned contact fields from property-fact validation.
+        $this->assertSame([], (new OutputGuard)->check($summary, [], [], factsText: ''));
+        $this->assertNotContains('UNSUPPORTED_AMOUNT', (new OutputGuard)->check("Soy {$name}, mi teléfono es {$phone}.", [], []));
+    }
+
+    public function test_contact_names_do_not_hide_real_unbacked_prices_or_installments(): void
+    {
+        foreach (['El precio es 50 mil.', 'Son 100 lucas.', 'Lucas, el precio es USD 20.000.',
+            'Nombre: Lucas. El valor es 85000.', 'Se paga en 36 cuotas de $ 100.000.'] as $reply) {
+            $this->assertNotSame([], (new OutputGuard)->check($reply, [], []), $reply);
+        }
+    }
+
+    public function test_monetary_slang_stays_blocked_with_joined_and_unicode_whitespace(): void
+    {
+        foreach (['Son 100 lucas.', "Son 100\nlucas.", 'Son 100lucas.', "Son 100\u{00A0}lucas.",
+            'Son unas 100 mil lucas.', 'En lucas son 45000.', 'Son 2 millones de lucas.'] as $reply) {
+            $this->assertContains('UNSUPPORTED_AMOUNT', (new OutputGuard)->check($reply, [], []), $reply);
+        }
+        $this->assertNotContains('UNSUPPORTED_AMOUNT', (new OutputGuard)->check('Podés confiar en Lucas, su interno es 4555.', [], []));
+    }
+
+    public function test_guard_diagnostics_only_identify_closed_rules_without_the_candidate(): void
+    {
+        $guard = new OutputGuard;
+        $guard->check('Lucas, el precio es USD 20.000.', [], []);
+        $this->assertContains(['code' => 'UNSUPPORTED_AMOUNT', 'rule' => 'CURRENCY_AMOUNT'], $guard->diagnostics());
+        $this->assertStringNotContainsString('Lucas', json_encode($guard->diagnostics()));
+        $this->assertStringNotContainsString('20.000', json_encode($guard->diagnostics()));
+        $guard->check('Son 100 lucas.', [], []);
+        $this->assertContains(['code' => 'UNSUPPORTED_AMOUNT', 'rule' => 'BARE_PRICE_CONTEXT'], $guard->diagnostics());
+        $guard->check('Hola, ¿en qué te ayudo?', [], []);
+        $this->assertSame([], $guard->diagnostics());
     }
 
     /** EVP-261: with financing on, only the allowed projects' knowledge backs terms and amounts; the rest of it does not. */

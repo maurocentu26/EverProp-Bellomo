@@ -104,6 +104,60 @@ final class AgentTurnTest extends TestCase
         $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $this->trace($f)['guard']);
         $this->assertStringNotContainsString($claim, last($this->visible($f)));
         $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+
+    public function test_lucas_callback_summaries_wait_for_consent_without_a_price_guard(): void
+    {
+        foreach ([['Lucas Pérez', '+54 9 388 555 0177'], ['Lucas', '+54 9 388 555 0142'],
+            ['Juan Valor', '+1 202 555 0177'], ['Ana Sale', '+1 202 555 0177']] as [$name, $phone]) {
+            $f = $this->fixture();
+            $this->llm([ScriptedLlm::tool('registrar_contacto', ['contact_name' => $name,
+                'contact_phone' => $phone, 'notes' => 'Quiere que lo llamen.'])]);
+            $this->visitorSays($f, "Quiero que me llamen. Soy {$name}, mi teléfono es {$phone}.");
+
+            $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
+            $this->assertStringContainsString($name, last($this->visible($f)));
+            $this->assertSame([], $this->trace($f)['guard']);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+
+            $this->visitorSays($f, 'sí');
+            $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame([], $this->trace($f)['guard']);
+        }
+    }
+
+    public function test_guard_trace_only_records_closed_detector_labels(): void
+    {
+        $f = $this->fixture();
+        $candidate = 'Lucas, el precio es USD 20.000.';
+        $this->llm([ScriptedLlm::text($candidate)]);
+        $this->visitorSays($f, 'Hola');
+
+        $trace = $this->trace($f);
+        $this->assertContains(['code' => 'UNSUPPORTED_AMOUNT', 'rule' => 'CURRENCY_AMOUNT'], $trace['guard_details']);
+        $this->assertStringNotContainsString('Lucas', json_encode($trace));
+        $this->assertStringNotContainsString('20.000', json_encode($trace));
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertNotContains($candidate, $this->visible($f));
+    }
+
+    public function test_contact_coordinate_exclusion_cannot_hide_prices_in_names_notes_or_model_text(): void
+    {
+        foreach ([['Ana USD 20.000', 'Quiere información.'], ['Juan Valor', 'El precio es USD 20.000.']] as [$name, $notes]) {
+            $f = $this->fixture();
+            $this->llm([ScriptedLlm::tool('registrar_contacto', ['contact_name' => $name,
+                'contact_phone' => '+1 202 555 0177', 'notes' => $notes])]);
+            $this->visitorSays($f, "Anotame. Soy {$name}, mi teléfono es +1 202 555 0177.");
+            $this->assertContains('UNSUPPORTED_AMOUNT', $this->trace($f)['guard']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        }
+
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::text("Nombre: Juan Valor\nTeléfono: USD 20.000")]);
+        $this->visitorSays($f, 'Hola');
+        $this->assertContains('UNSUPPORTED_AMOUNT', $this->trace($f)['guard']);
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
     }
 
     public function test_a_price_question_gets_the_advisor_answer_without_price_or_availability(): void
