@@ -1,0 +1,95 @@
+# Producción EverProp en el VPS compartido. El TLS y el 80/443 los maneja el nginx de borde existente,
+# conectado a la red everprop_edge. Fase 1: panel. Fase 2: --profile backend (api, worker, mysql).
+# El scheduler va en su propio perfil: encenderlo activa recordatorios de cobranzas.
+name: everprop
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+services:
+  panel:
+    build:
+      context: ./src/everprop-public
+      args:
+        NEXT_PUBLIC_EVERPROP_API_URL: ${PANEL_API_URL:-https://api.everprop.app}
+        NEXT_PUBLIC_EVERPROP_TENANT: bellomo
+        NEXT_PUBLIC_DATA_MODE: api
+    image: everprop-panel:current
+    container_name: everprop-panel
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_EVERPROP_API_URL: ${PANEL_API_URL:-https://api.everprop.app}
+      NEXT_PUBLIC_EVERPROP_TENANT: bellomo
+      NEXT_PUBLIC_DATA_MODE: api
+    networks: [edge]
+    logging: *logging
+
+  api:
+    profiles: [backend]
+    build: { context: ./src/everprop-api, target: production }
+    image: everprop-api:current
+    container_name: everprop-api
+    restart: unless-stopped
+    env_file: ./api.env
+    environment: { PORT: "8080" }
+    volumes: [api_storage:/var/www/html/storage/app]
+    depends_on: { mysql: { condition: service_healthy } }
+    networks: [edge, data]
+    logging: *logging
+
+  worker:
+    profiles: [backend]
+    image: everprop-api:current
+    container_name: everprop-worker
+    command: ["worker"]
+    restart: unless-stopped
+    env_file: ./api.env
+    volumes: [api_storage:/var/www/html/storage/app]
+    environment: { QUEUE_WORKER_CONNECTION: database }
+    depends_on: { mysql: { condition: service_healthy } }
+    networks: [edge, data]
+    logging: *logging
+
+  scheduler:
+    profiles: [scheduler]
+    image: everprop-api:current
+    container_name: everprop-scheduler
+    command: ["scheduler"]
+    restart: unless-stopped
+    env_file: ./api.env
+    volumes: [api_storage:/var/www/html/storage/app]
+    depends_on: { mysql: { condition: service_healthy } }
+    networks: [edge, data]
+    logging: *logging
+
+  mysql:
+    profiles: [backend]
+    image: mysql:8.4
+    container_name: everprop-mysql
+    restart: unless-stopped
+    env_file: ./mysql.env
+    environment: { TZ: UTC }
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --local-infile=OFF
+      - --skip-name-resolve
+    volumes: [mysql_data:/var/lib/mysql]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    logging: *logging
+
+networks:
+  edge: { name: everprop_edge }
+  data: { internal: true }
+
+volumes:
+  mysql_data: {}
+  api_storage: {}
