@@ -289,6 +289,10 @@ final class AgentCoordinator
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
             }
+            // A failed visit needs the persisted fallback, not a final model reply that can merely promise a handoff.
+            if (! $copilot && $use['name'] === 'solicitar_visita' && ! $envelope['ok']) {
+                throw new LlmFailure($envelope['error']['code'], retryable: false, billable: false);
+            }
             $json = json_encode($this->withoutUnitCodes($envelope), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
             $this->collectFacts($use['name'], is_array($use['input'] ?? null) ? $use['input'] : [], $envelope, $trace);
             if ($use['name'] === 'solicitar_visita' && $envelope['ok']) {
