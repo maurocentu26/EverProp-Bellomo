@@ -88,7 +88,7 @@ function MonthlyPlanilla({ table, current, advisor, onAdvisor }: {
       activity={[{ name: "Entrevistas", values: table.interviews }, { name: "WhatsApp", values: table.whatsapp }]} />
     <MonthlyTable title="Fichas cargadas por proyecto" dimension="Proyecto" months={months} matrix={table.new_leads_by_project}
       description={table.new_leads_by_project.rows.some(row => row.id === "multiple")
-        ? "«Varios proyectos» agrupa fichas con interés activo en más de un proyecto. Cada ficha se cuenta una sola vez."
+        ? "«Varios proyectos» agrupa fichas con vínculos vigentes en más de un proyecto visible. Cada ficha se cuenta una sola vez."
         : undefined} />
     {table.portfolio_available
       ? <MonthlyTable title="Cartera por vendedor" dimension="Vendedor" months={months} matrix={table.portfolio_by_advisor} />
@@ -96,7 +96,7 @@ function MonthlyPlanilla({ table, current, advisor, onAdvisor }: {
     <details className={panelClass}>
       <summary className="cursor-pointer font-semibold">Cómo se calculan estas métricas</summary>
       <div className="mt-4 space-y-3">
-        <p>Las operaciones son cierres ganados con fecha registrada. Se atribuyen al titular de cartera al cierre si hay registro y al asesor asignado en los demás casos.</p>
+        <p>Las operaciones son cierres ganados con fecha registrada. Se atribuyen al titular de cartera al cierre si hay registro y al asesor asignado en los demás casos. Con el filtro de proyectos, las operaciones vinculadas a una unidad convertida cuentan en el proyecto del cierre cuando está seleccionado.</p>
         <p>Las fichas se cuentan por fecha de alta. Las entrevistas son visitas agendadas según su fecha y asesor, excluidas las canceladas. WhatsApp cuenta altas de ese canal.</p>
         <p>La cartera mensual cuenta clientes con protección vigente durante parte del mes. Si cambia el titular, se atribuyen al último titular con protección en ese mes. Los períodos anteriores sin registros disponibles no se pueden reconstruir.</p>
         <p>«–» representa cero. «s/d» señala meses sin datos medibles.</p>

@@ -125,6 +125,10 @@ test('mock project groups overlap without duplicating and Sin proyecto can be co
   assert.equal(bothPlusNone.total.leads, both.total.leads + none.total.leads);
   assert.equal(bothPlusNone.total.conversations, both.total.conversations + none.total.conversations);
   assert.equal(both.series.reduce((sum, row) => sum + row.leads, 0), both.total.leads);
+  assert.equal(first.table.new_leads_by_project.rows.map(row => row.id).join(','), 'stats-colinas-2');
+  assert.equal(first.table.new_leads_by_project.total, first.total.leads);
+  assert.equal(first.table.operations_by_project.rows.map(row => row.id).join(','), 'stats-colinas-2');
+  assert.ok(both.table.new_leads_by_project.rows.some(row => row.id === 'multiple'));
 });
 
 test('table preview reconciles operations and new leads and distinguishes empty periods', () => {

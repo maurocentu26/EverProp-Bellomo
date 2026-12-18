@@ -325,7 +325,7 @@ final class CommercialStatisticsController
         if ($request->boolean('include_table')) {
             $tableFrom = $allTime ? $toDate->subDay()->startOfMonth()->subMonths(11) : $fromDate;
             $data['table'] = (new CommercialStatisticsTable($tenantId, $tableFrom, $toDate, $advisorId, $advisorOnlyUnassigned))
-                ->build($attributedLeads, $baseLeads, $advisorLabels, $stageId !== null || $projectFilter);
+                ->build($attributedLeads, $baseLeads, $advisorLabels, $stageId !== null || $projectFilter, $projectFilter ? $projectIds : null);
         }
 
         return response()->json(['data' => $data]);

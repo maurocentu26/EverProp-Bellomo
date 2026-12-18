@@ -40,9 +40,10 @@ final class CommercialStatisticsTable
 
     /**
      * @param  Labels  $advisors
+     * @param  list<int>|null  $projectIds  Null means unfiltered; an empty list means only «Sin proyecto».
      * @return array<string, mixed>
      */
-    public function build(Builder $attributedLeads, Builder $assignedLeads, array $advisors, bool $visitsRequireLead): array
+    public function build(Builder $attributedLeads, Builder $assignedLeads, array $advisors, bool $visitsRequireLead, ?array $projectIds): array
     {
         $interestsAvailable = Schema::hasTable('lead_interests');
         $portfolioAvailable = Schema::hasTable('lead_portfolios');
@@ -53,16 +54,30 @@ final class CommercialStatisticsTable
 
         $from = $this->from->utc()->format('Y-m-d H:i:s.v');
         $to = $this->to->utc()->format('Y-m-d H:i:s.v');
-        $newLeads = (clone $assignedLeads)->where('l.created_at', '>=', $from)->where('l.created_at', '<', $to)
-            ->select(['l.id', 'l.assigned_user_id', 'l.created_at', 'l.source_channel']);
+        $linkedProjects = DB::table('lead_properties as lp')
+            ->join('properties as p', fn ($join) => $join->on('p.tenant_id', '=', 'lp.tenant_id')->on('p.id', '=', 'lp.property_id'))
+            ->where('lp.tenant_id', $this->tenantId)->whereColumn('lp.lead_id', 'l.id')->where('lp.status', '<>', 'DISCARDED')
+            ->selectRaw('CASE WHEN COUNT(DISTINCT p.project_id) > 1 THEN -1 ELSE MIN(p.project_id) END');
+        $visibleLinks = (clone $linkedProjects)
+            ->join('projects as pp', fn ($join) => $join->on('pp.tenant_id', '=', 'p.tenant_id')->on('pp.id', '=', 'p.project_id'))
+            ->whereNull('pp.deleted_at')
+            ->when($projectIds !== null, fn (Builder $query) => $query->whereIn('p.project_id', $projectIds));
         $interests = DB::table('lead_interests as li')
             ->where('li.tenant_id', $this->tenantId)->whereColumn('li.lead_id', 'l.id')->whereNull('li.deleted_at')
             ->where('li.status', '<>', 'DISCARDED')
             ->selectRaw('CASE WHEN COUNT(DISTINCT li.project_id) > 1 THEN -1 ELSE MIN(li.project_id) END');
+        $visibleInterests = (clone $interests)
+            ->join('projects as ip', fn ($join) => $join->on('ip.tenant_id', '=', 'li.tenant_id')->on('ip.id', '=', 'li.project_id'))
+            ->whereNull('ip.deleted_at')
+            ->when($projectIds !== null, fn (Builder $query) => $query->whereIn('li.project_id', $projectIds));
+
+        $newLeads = (clone $assignedLeads)->where('l.created_at', '>=', $from)->where('l.created_at', '<', $to)
+            ->select(['l.assigned_user_id', 'l.created_at', 'l.source_channel']);
+        if ($projectIds !== null || ! $interestsAvailable) {
+            $newLeads->selectSub($visibleLinks, 'linked_project');
+        }
         if ($interestsAvailable) {
-            $newLeads->selectSub((clone $interests)
-                ->join('projects as ip', fn ($join) => $join->on('ip.tenant_id', '=', 'li.tenant_id')->on('ip.id', '=', 'li.project_id'))
-                ->whereNull('ip.deleted_at'), 'interest_project');
+            $newLeads->selectSub($visibleInterests, 'interest_project');
         }
 
         $newByAdvisor = $newByProject = [];
@@ -70,7 +85,7 @@ final class CommercialStatisticsTable
         foreach ($newLeads->cursor() as $lead) {
             $month = $this->month($lead->created_at);
             $advisor = (int) ($lead->assigned_user_id ?? 0);
-            $project = (int) ($lead->interest_project ?? self::WITHOUT_PROJECT);
+            $project = $this->projectBucket($lead);
             $newByAdvisor[$advisor][$month] = ($newByAdvisor[$advisor][$month] ?? 0) + 1;
             $newByProject[$project][$month] = ($newByProject[$project][$month] ?? 0) + 1;
             if ($lead->source_channel === 'WHATSAPP') {
@@ -78,16 +93,15 @@ final class CommercialStatisticsTable
             }
         }
 
-        $linkedProjects = DB::table('lead_properties as lp')
-            ->join('properties as p', fn ($join) => $join->on('p.tenant_id', '=', 'lp.tenant_id')->on('p.id', '=', 'lp.property_id'))
-            ->where('lp.tenant_id', $this->tenantId)->whereColumn('lp.lead_id', 'l.id')->where('lp.status', '<>', 'DISCARDED')
-            ->selectRaw('CASE WHEN COUNT(DISTINCT p.project_id) > 1 THEN -1 ELSE MIN(p.project_id) END');
         $won = (clone $attributedLeads)->where('s.category', 'WON')->where('l.won_at', '>=', $from)->where('l.won_at', '<', $to)
             ->select(['l.assigned_user_id', 'l.won_at'])
-            ->selectSub($linkedProjects, 'linked_project')
+            ->selectSub($projectIds === null ? $linkedProjects : $visibleLinks, 'linked_project')
             ->selectSub((clone $linkedProjects)->where('lp.status', 'CONVERTED'), 'sold_project');
+        if ($projectIds !== null) {
+            $won->selectSub((clone $visibleLinks)->where('lp.status', 'CONVERTED'), 'selected_sold_project');
+        }
         if ($interestsAvailable) {
-            $won->selectSub($interests, 'interest_project');
+            $won->selectSub($projectIds === null ? $interests : $visibleInterests, 'interest_project');
         }
         if ($portfolioAvailable) {
             $snapshot = DB::table('audit_logs as a')
@@ -109,11 +123,13 @@ final class CommercialStatisticsTable
             if (! $this->includesAdvisor($owner)) {
                 continue;
             }
+            $soldProject = $projectIds === null ? $operation->sold_project : $operation->selected_sold_project;
+            // Keep the lead in its cohort, but never credit a converted unit to a different project.
+            if ($operation->sold_project !== null && $soldProject === null) {
+                continue;
+            }
             $month = $this->month($operation->won_at);
-            $linked = (int) ($operation->linked_project ?? self::WITHOUT_PROJECT);
-            $interest = (int) ($operation->interest_project ?? self::WITHOUT_PROJECT);
-            $hasDistinctProjects = $linked !== self::WITHOUT_PROJECT && $interest !== self::WITHOUT_PROJECT && $linked !== $interest;
-            $project = (int) ($operation->sold_project ?? ($hasDistinctProjects ? self::MULTIPLE_PROJECTS : ($linked ?: $interest)));
+            $project = $soldProject === null ? $this->projectBucket($operation) : (int) $soldProject;
             $operationsByAdvisor[$owner][$month] = ($operationsByAdvisor[$owner][$month] ?? 0) + 1;
             $operationsByProject[$project][$month] = ($operationsByProject[$project][$month] ?? 0) + 1;
         }
@@ -138,11 +154,22 @@ final class CommercialStatisticsTable
             'operations_by_project' => $this->matrix($operationsByProject, $projects),
             'operations_by_advisor' => $this->matrix($operationsByAdvisor, $advisors),
             'new_leads_by_advisor' => $this->matrix($newByAdvisor, $advisors),
-            'new_leads_by_project' => $this->matrix($newByProject, $projects, $interestsAvailable),
+            'new_leads_by_project' => $this->matrix($newByProject, $projects),
             'portfolio_by_advisor' => $this->matrix($portfolioAvailable ? $this->protectedPortfolio($attributedLeads, $advisors) : [], $advisors, $portfolioAvailable),
             'interviews' => array_values($interviews),
             'whatsapp' => array_values($whatsapp),
         ];
+    }
+
+    private function projectBucket(object $row): int
+    {
+        $linked = (int) ($row->linked_project ?? self::WITHOUT_PROJECT);
+        $interest = (int) ($row->interest_project ?? self::WITHOUT_PROJECT);
+        if ($linked !== self::WITHOUT_PROJECT && $interest !== self::WITHOUT_PROJECT && $linked !== $interest) {
+            return self::MULTIPLE_PROJECTS;
+        }
+
+        return $linked ?: $interest;
     }
 
     /**
