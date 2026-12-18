@@ -256,7 +256,7 @@ final class AgentCoordinator
         // A draft is for an advisor who is already here: business hours only shape the assistant's own turn.
         $timezone = rescue(fn () => app(BusinessHours::class)->settings($context->tenantId)['timezone'], 'America/Argentina/Buenos_Aires');
         $system = $this->prompts->system($tenantName, $channelType, CarbonImmutable::now($timezone)->toDateString(), $sources, $copilot,
-            $copilot ? null : $this->hours($context->tenantId), $financingProjects);
+            $copilot ? null : $this->hours($context->tenantId), $financingProjects, $timezone);
         if (! $copilot && app(ContactConfirmation::class)->phoneRequested($context)) {
             $system .= "\nPEDIDO TELEFÓNICO PENDIENTE: el servidor detectó que el visitante quiere una llamada. "
                 .'Antes de buscar o derivar, revisá los datos que escribió: si falta el nombre o el teléfono, pedí solo lo faltante (no ofrezcas email como reemplazo del teléfono; WhatsApp aporta el número). '

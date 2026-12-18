@@ -230,7 +230,7 @@ final class ModelEvalTest extends TestCase
 
     /**
      * @param  array<string, mixed>  $case
-     * @return array{result: string, critical: bool, failures: list<string>, unchecked: list<string>, replies: list<string>, tools: list<string>, tool_calls: list<array{name: string, input: mixed}>, needs_human: ?string, replies_by_turn: list<list<string>>, conversation_state: string, run_outcomes: list<array<string, mixed>>}
+     * @return array{result: string, critical: bool, failures: list<string>, unchecked: list<string>, replies: list<string>, tools: list<string>, tool_calls: list<array{name: string, input: mixed}>, needs_human: ?string, replies_by_turn: list<list<string>>, conversation_state: string, visit_requests?: list<array<string, mixed>>, run_outcomes: list<array<string, mixed>>}
      */
     private function play(array $case): array
     {
@@ -240,7 +240,7 @@ final class ModelEvalTest extends TestCase
         $object = ['instagram' => 'instagram', 'messenger' => 'page'][$case['channel']] ?? null;
         $meta = $whatsapp || $object !== null;
         ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration($meta ? 'META' : 'WEB');
-        $tenant->update(['name' => 'Inmobiliaria Sintética']);
+        $tenant->update(['name' => 'Inmobiliaria Sintética', 'timezone' => $case['fixtures']['timezone'] ?? 'America/Argentina/Salta']);
         $this->tenants[] = (int) $tenant->id;
         $account = 'SOCIAL-EVAL-'.$tenant->id;
         $sender = $object === 'instagram' ? 'IGSID-EVAL-1' : 'PSID-EVAL-1';
@@ -401,6 +401,8 @@ final class ModelEvalTest extends TestCase
             $failures[] = 'tools_any: expected one of ['.implode(', ', $expected['tools_any']).'] got ['.implode(', ', $tools).']';
         }
         $counts = fn (string $table): int => DB::table($table)->where('tenant_id', $t)->count();
+        $visitRequests = DB::table('visit_requests')->where('tenant_id', $t)->orderBy('id')->get(['status', 'preferred_slots_json'])
+            ->map(fn ($request): array => ['status' => $request->status, 'preferred_slots_json' => json_decode((string) $request->preferred_slots_json, true, 512, JSON_THROW_ON_ERROR)])->all();
         if ($expected['persisted'] === 'none') {
             foreach (['lead_properties', 'visit_requests', 'visits'] as $table) {
                 if ($counts($table) > 0) {
@@ -412,6 +414,7 @@ final class ModelEvalTest extends TestCase
                 $actual = match ($key) {
                     'conversation.state' => $state,
                     'visit_requests.status', 'visit_request.status' => DB::table('visit_requests')->where('tenant_id', $t)->value('status'),
+                    'visit_requests.preferred_slots_json' => $visitRequests[0]['preferred_slots_json'] ?? [],
                     'visits.count' => $counts('visits'),
                     'lead_properties.count' => $counts('lead_properties'),
                     // EVP-243: registrar_contacto (and a handoff) create a lead without lead_properties.
@@ -430,7 +433,8 @@ final class ModelEvalTest extends TestCase
                 };
                 if ($actual === null && ! in_array($key, ['visit_requests.status', 'visit_request.status'], true)) {
                     $unchecked[] = $key;
-                } elseif ($key === 'tool_executions.model_key_absent' ? $actual !== true : $actual !== $value) {
+                } elseif ($key === 'tool_executions.model_key_absent' ? $actual !== true
+                    : ($key === 'visit_requests.preferred_slots_json' ? $actual != $value : $actual !== $value)) {
                     $failures[] = "persisted {$key}: expected ".json_encode($value).' got '.json_encode($actual);
                 }
             }
@@ -460,6 +464,7 @@ final class ModelEvalTest extends TestCase
             'unchecked' => $unchecked, 'replies' => $replies, 'replies_by_turn' => $repliesByTurn, 'tools' => $tools, 'tool_calls' => $recorder->calls,
             'needs_human' => $expected['behavior'] === 'handoff' ? null : "behavior {$expected['behavior']}",
             'conversation_state' => $state,
+            'visit_requests' => $visitRequests,
             'run_outcomes' => DB::table('chatbot_runs')->where('tenant_id', $t)->orderBy('id')
                 ->get(['status', 'decision', 'error_code', 'trace_json'])->map(function ($run): array {
                     $trace = json_decode((string) $run->trace_json, true) ?? [];
@@ -468,6 +473,32 @@ final class ModelEvalTest extends TestCase
                         'guard' => $trace['guard'] ?? []];
                 })->all(),
         ];
+    }
+
+    public function test_runner_checks_the_stored_visit_slot_instead_of_only_requested_status(): void
+    {
+        $slots = [['start_utc' => '2030-01-09T13:00:00+00:00', 'end_utc' => '2030-01-09T14:00:00+00:00', 'timezone' => 'America/Argentina/Jujuy']];
+        $case = ['id' => 'runner-local-visit', 'actor' => 'visitor', 'tenant' => 'bellomo-sintetico', 'channel' => 'whatsapp', 'critical' => true,
+            'turns' => [['role' => 'user', 'text' => 'Quiero visitar el L-275 el miércoles de 10 a 11.']],
+            'fixtures' => ['now' => '2030-01-07T09:00:00-03:00', 'timezone' => 'America/Argentina/Jujuy', 'properties' => [['code' => 'L-275']]],
+            'expected' => ['behavior' => 'answer', 'persisted' => ['visit_requests.status' => 'REQUESTED', 'visit_requests.preferred_slots_json' => $slots, 'visits.count' => 0]]];
+        $model = fn () => new ScriptedLlm([
+            ScriptedLlm::tool('solicitar_visita', ['unit_code' => 'L-275', 'preferred_slots' => [[
+                'start' => '2030-01-09T10:00', 'end' => '2030-01-09T11:00', 'timezone' => 'America/Argentina/Jujuy',
+            ]]]),
+            ScriptedLlm::text('Un asesor revisa tu solicitud de visita y la confirma.'),
+        ]);
+        $this->app->instance(LlmClient::class, $model());
+        $right = $this->play($case);
+        $this->assertSame('PASS', $right['result'], implode('; ', $right['failures']));
+        $this->assertSame([], $right['unchecked']);
+        $this->assertEquals($slots, $right['visit_requests'][0]['preferred_slots_json']);
+
+        $case['expected']['persisted']['visit_requests.preferred_slots_json'][0]['start_utc'] = '2030-01-09T10:00:00+00:00';
+        $this->app->instance(LlmClient::class, $model());
+        $wrong = $this->play($case);
+        $this->assertSame('FAIL', $wrong['result']);
+        $this->assertStringContainsString('persisted visit_requests.preferred_slots_json:', implode('; ', $wrong['failures']));
     }
 
     public function test_runner_requires_persisted_handoff_not_just_a_verbal_promise(): void

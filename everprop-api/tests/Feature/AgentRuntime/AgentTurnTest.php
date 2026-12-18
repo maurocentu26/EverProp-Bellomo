@@ -674,8 +674,8 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $f['tenant']->id)->count());
         $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $f['tenant']->id)->where('event_type', 'LEAD_INTEREST_REGISTERED')->count());
 
-        $slots = [['start' => CarbonImmutable::now()->addDays(3)->setTime(10, 0)->toIso8601String(),
-            'end' => CarbonImmutable::now()->addDays(3)->setTime(11, 0)->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']];
+        $slots = [['start' => CarbonImmutable::now('America/Argentina/Jujuy')->addDays(3)->setTime(10, 0)->toIso8601String(),
+            'end' => CarbonImmutable::now('America/Argentina/Jujuy')->addDays(3)->setTime(11, 0)->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']];
         $this->assertSame('NOT_FOUND', $gateway->execute($context, 'solicitar_visita', ['unit_code' => 'Z-900', 'preferred_slots' => $slots])['error']['code']);
         $visit = $gateway->execute($context, 'solicitar_visita', ['unit_code' => 'L-101', 'preferred_slots' => $slots]);
         $this->assertTrue($visit['ok'], json_encode($visit));
@@ -1018,6 +1018,69 @@ final class AgentTurnTest extends TestCase
         $badZone = $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['priced'], 'preferred_slots' => [$slot($tomorrow, 'Mars/Olympus')]]);
         $sold = $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['sold'], 'preferred_slots' => [$slot($tomorrow)]]);
         $this->assertSame(['VALIDATION_ERROR', 'VALIDATION_ERROR', 'NOT_FOUND'], [$past['error']['code'], $badZone['error']['code'], $sold['error']['code']]);
+    }
+
+    /** @return array<string, array{string, string, bool}> */
+    public static function localVisitSlots(): array
+    {
+        return [
+            'local time' => ['', 'America/Argentina/Jujuy', true],
+            'matching offset' => ['-03:00', 'America/Argentina/Jujuy', true],
+            'equivalent tenant zone' => ['', 'America/Argentina/Salta', true],
+            'contradictory UTC' => ['Z', 'America/Argentina/Jujuy', false],
+            'contradictory offset' => ['+09:00', 'America/Argentina/Jujuy', false],
+            'model chooses a different timezone' => ['', 'Asia/Tokyo', false],
+        ];
+    }
+
+    #[DataProvider('localVisitSlots')]
+    public function test_visit_slots_use_the_tenant_local_clock_without_reinterpreting_offsets(string $offset, string $zone, bool $allowed): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
+        $f = $this->fixture();
+        $f['tenant']->update(['timezone' => 'America/Argentina/Jujuy']);
+        $context = $this->context($f);
+        $gateway = app(ToolGateway::class);
+        $args = ['property_id' => $f['priced'], 'contact_email' => 'visita@example.test', 'preferred_slots' => [[
+            'start' => '2030-01-09T10:00'.$offset, 'end' => '2030-01-09T11:00'.$offset, 'timezone' => $zone,
+        ]]];
+        $result = $gateway->execute($context, 'solicitar_visita', $args);
+        $this->assertSame($allowed, $result['ok'], json_encode($result));
+        if (! $allowed) {
+            $this->assertSame('VALIDATION_ERROR', $result['error']['code']);
+            $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $f['tenant']->id)->where('tool_name', 'solicitar_visita')->count());
+
+            return;
+        }
+        $request = DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->where('public_id', $result['data']['request_id'])->first();
+        $this->assertSame('REQUESTED', $request->status);
+        $this->assertEquals([['start_utc' => '2030-01-09T13:00:00+00:00', 'end_utc' => '2030-01-09T14:00:00+00:00',
+            'timezone' => 'America/Argentina/Jujuy']], json_decode($request->preferred_slots_json, true));
+        $this->assertSame(0, DB::table('visits')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertTrue($gateway->execute($context, 'solicitar_visita', $args)['meta']['replayed']);
+        $foreign = $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['foreign']] + $args);
+        $this->assertSame('NOT_FOUND', $foreign['error']['code']);
+        $this->assertSame(1, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_visit_slot_schema_and_parser_require_explicit_local_iso_without_rollover(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
+        $f = $this->fixture();
+        $context = $this->context($f);
+        $gateway = app(ToolGateway::class);
+        $schema = collect($gateway->definitions())->firstWhere('name', 'solicitar_visita')['input_schema']['properties']['preferred_slots']['items']['properties'];
+        $this->assertArrayNotHasKey('format', $schema['start'], 'RFC3339 date-time requires an offset, while this tool takes local time');
+        $this->assertArrayNotHasKey('format', $schema['end']);
+        foreach (['mañana a las 10', '2030-01-09 10:00', '2030-01-09T24:00', '2030-02-30T10:00',
+            '2030-01-09T10:00:61', '2030-01-09T10:00:00.500', '2030-01-09T10:00-03:99'] as $start) {
+            $result = $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['priced'], 'contact_email' => 'visita@example.test',
+                'preferred_slots' => [['start' => $start, 'end' => '2030-01-09T11:00', 'timezone' => 'America/Argentina/Salta']]]);
+            $this->assertFalse($result['ok'], $start);
+            $this->assertSame('VALIDATION_ERROR', $result['error']['code']);
+        }
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
     }
 
     public function test_visit_requests_are_deduplicated_per_property_and_capped_per_conversation(): void
