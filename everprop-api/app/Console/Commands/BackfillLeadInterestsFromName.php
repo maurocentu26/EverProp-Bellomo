@@ -17,9 +17,13 @@ final class BackfillLeadInterestsFromName extends Command
 {
     private const AUDIT_ACTION = 'BACKFILL_NAME';
 
+    private const AUDIT_DELETE_ACTION = 'BACKFILL_NAME_DELETE';
+
     protected $signature = 'leads:backfill-interests-from-name
         {--tenant= : ID numérico o UUID de un solo tenant}
-        {--apply : Crea intereses, limpia nombres y deja auditoría}';
+        {--apply : Crea intereses, limpia nombres y deja auditoría}
+        {--delete-uncleanable-without-followup : Soft-delete de leads cuyo nombre es solo el proyecto y no tienen seguimiento ni actividad}
+        {--allow-project-only=* : Nombres exactos de proyectos de una palabra permitidos cuando el nombre del lead es solo ese proyecto}';
 
     protected $description = 'Detecta proyectos en nombres de leads y emite un CSV privado. Por defecto solo simula.';
 
@@ -38,6 +42,12 @@ final class BackfillLeadInterestsFromName extends Command
             return self::INVALID;
         }
         $apply = (bool) $this->option('apply');
+        $deleteUncleanableWithoutFollowUp = (bool) $this->option('delete-uncleanable-without-followup');
+        /** @var list<string> $allowProjectOnly */
+        $allowProjectOnly = array_values(array_filter(
+            array_map(static fn (mixed $value): string => trim((string) $value), (array) $this->option('allow-project-only')),
+            static fn (string $value): bool => $value !== '',
+        ));
         if ($apply && $this->laravel->environment('production')
             && ! $this->output->getErrorStyle()->confirm('¿Tenés autorización expresa, revisaste la simulación y verificaste el backup de leads, contacts y lead_interests?', false)) {
             return self::FAILURE;
@@ -46,11 +56,11 @@ final class BackfillLeadInterestsFromName extends Command
         $tenantId = TenantContext::forTenant($tenant)->id();
         /** @var iterable<object{id: int, name: string}> $projects */
         $projects = DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->orderBy('id')->get(['id', 'name']);
-        $matcher = new LeadNameProjectMatcher($projects);
+        $matcher = new LeadNameProjectMatcher($projects, $allowProjectOnly);
         $csv = new SplTempFileObject(-1);
         $this->csv($csv, ['lead', 'nombre_actual', 'proyecto', 'nombre_propuesto', 'resultado']);
         foreach (DB::table('leads')->where('tenant_id', $tenantId)->whereNull('deleted_at')->select('id')->lazyById(250) as $candidate) {
-            $plan = fn (): ?array => $this->processLead($tenantId, (int) $candidate->id, $matcher, $interests, $apply);
+            $plan = fn (): ?array => $this->processLead($tenantId, (int) $candidate->id, $matcher, $interests, $apply, $deleteUncleanableWithoutFollowUp);
             $row = $apply ? DB::transaction($plan, 3) : $plan();
             if ($row !== null) {
                 $this->csv($csv, $row);
@@ -61,10 +71,16 @@ final class BackfillLeadInterestsFromName extends Command
     }
 
     /** @return array{string, string, string, string, string}|null */
-    private function processLead(int $tenantId, int $leadId, LeadNameProjectMatcher $matcher, LeadInterests $interests, bool $apply): ?array
-    {
+    private function processLead(
+        int $tenantId,
+        int $leadId,
+        LeadNameProjectMatcher $matcher,
+        LeadInterests $interests,
+        bool $apply,
+        bool $deleteUncleanableWithoutFollowUp,
+    ): ?array {
         $lead = DB::table('leads')->where('tenant_id', $tenantId)->where('id', $leadId)->whereNull('deleted_at')
-            ->when($apply, fn ($query) => $query->lockForUpdate())->first(['public_id', 'contact_id', 'title']);
+            ->when($apply, fn ($query) => $query->lockForUpdate())->first(['public_id', 'contact_id', 'title', 'notes', 'next_action_at']);
         if ($lead === null) {
             return null;
         }
@@ -119,6 +135,25 @@ final class BackfillLeadInterestsFromName extends Command
             && preg_match('/\X{2}/u', $match['proposedName']) === 1
             && preg_match('/\p{L}/u', $match['proposedName']) === 1;
         $proposed = $cleanable ? $match['proposedName'] : $name;
+
+        if (! $cleanable && $deleteUncleanableWithoutFollowUp && ! $alreadyExists && ! $this->hasFollowUpOrActivity($tenantId, $leadId, $lead)) {
+            if ($apply) {
+                $now = Carbon::now('UTC');
+                DB::table('leads')->where('tenant_id', $tenantId)->where('id', $leadId)->update([
+                    'deleted_at' => $now, 'is_open' => false, 'version' => DB::raw('version + 1'), 'updated_at' => $now,
+                ]);
+                DB::table('audit_logs')->insert([
+                    'tenant_id' => $tenantId, 'actor_type' => 'SYSTEM', 'action_code' => self::AUDIT_DELETE_ACTION,
+                    'entity_type' => 'LEAD', 'entity_id' => $leadId, 'occurred_at' => $now,
+                    'before_json' => json_encode(['name' => $name, 'title' => $title, 'display_name' => $contact->display_name], JSON_THROW_ON_ERROR),
+                    'after_json' => json_encode(['deleted_at' => $now->toISOString(), 'is_open' => false, 'project' => $project, 'project_id' => $projectId], JSON_THROW_ON_ERROR),
+                    'metadata_json' => json_encode(['ticket' => 'EVP-305', 'reason' => 'project_only_without_followup'], JSON_THROW_ON_ERROR),
+                ]);
+            }
+
+            return [$id, $name, $project, $name, 'ELIMINAR'];
+        }
+
         $result = $cleanable ? ($alreadyExists ? 'YA_TENÍA' : 'CREAR') : 'NOMBRE_NO_LIMPIABLE';
 
         if ($apply && (! $alreadyExists || $proposed !== $name)) {
@@ -151,6 +186,20 @@ final class BackfillLeadInterestsFromName extends Command
         }
 
         return [$id, $name, $project, $proposed, $result];
+    }
+
+    private function hasFollowUpOrActivity(int $tenantId, int $leadId, object $lead): bool
+    {
+        if (trim((string) ($lead->notes ?? '')) !== '' || ($lead->next_action_at ?? null) !== null) {
+            return true;
+        }
+        foreach (['lead_follow_ups', 'lead_touchpoints', 'visits', 'lead_properties', 'payment_agreements'] as $table) {
+            if (DB::table($table)->where('tenant_id', $tenantId)->where('lead_id', $leadId)->exists()) {
+                return true;
+            }
+        }
+
+        return DB::table('lead_interests')->where('tenant_id', $tenantId)->where('lead_id', $leadId)->whereNull('deleted_at')->exists();
     }
 
     private function maskContactDetails(string $value): string

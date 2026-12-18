@@ -382,18 +382,91 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         $this->assertDatabaseMissing('audit_logs', ['tenant_id' => $tenant->id]);
     }
 
+    public function test_delete_uncleanable_without_followup_soft_deletes_empty_project_only_leads_and_keeps_those_with_activity(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $arenales = $this->project($tenant, 'LOTEO ARENALES');
+        $emilia = $this->project($tenant, 'Edificio Emilia');
+        $colinas2 = $this->project($tenant, 'LOTEO LAS COLINAS 2');
+
+        $colinasNoFollowUp = $this->lead($tenant, 'COLINAS 2');
+        $colinasWithFollowUp = $this->lead($tenant, 'COLINAS 2');
+        $colinasWithNotes = $this->lead($tenant, 'COLINAS 2');
+        $arenalesNoFollowUp = $this->lead($tenant, 'ARENALES');
+        $arenalesWithFollowUp = $this->lead($tenant, 'arenales');
+        $arenalesWithSurname = $this->lead($tenant, 'Arenales Pérez');
+        $emiliaOnly = $this->lead($tenant, 'Emilia');
+
+        $advisorId = DB::table('users')->insertGetId([
+            'tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'email' => 'asesor.'.Str::random(6).'@example.invalid',
+            'password_hash' => 'hash', 'display_name' => 'Asesor Prueba', 'role_code' => 'SALES_ADVISOR', 'status' => 'ACTIVE',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('lead_follow_ups')->insert([
+            'tenant_id' => $tenant->id, 'lead_id' => $colinasWithFollowUp->id, 'user_id' => $advisorId, 'public_id' => (string) Str::uuid(),
+            'type' => 'CALL', 'occurred_at' => now(), 'summary' => 'Llamar cliente', 'result' => 'Atendió',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('lead_follow_ups')->insert([
+            'tenant_id' => $tenant->id, 'lead_id' => $arenalesWithFollowUp->id, 'user_id' => $advisorId, 'public_id' => (string) Str::uuid(),
+            'type' => 'WHATSAPP', 'occurred_at' => now(), 'summary' => 'Enviar plano', 'result' => 'Enviado',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('leads')->where('id', $colinasWithNotes->id)->update(['notes' => 'Pidió financiación']);
+
+        $dryRun = $this->runCommand($tenant, apply: false, extra: [
+            '--delete-uncleanable-without-followup' => true,
+            '--allow-project-only' => ['LOTEO ARENALES'],
+        ]);
+        $this->assertSame('ELIMINAR', $dryRun[$colinasNoFollowUp->public_id][3]);
+        $this->assertSame('ELIMINAR', $dryRun[$arenalesNoFollowUp->public_id][3]);
+        $this->assertSame('NOMBRE_NO_LIMPIABLE', $dryRun[$colinasWithFollowUp->public_id][3]);
+        $this->assertSame('NOMBRE_NO_LIMPIABLE', $dryRun[$colinasWithNotes->public_id][3]);
+        $this->assertSame('NOMBRE_NO_LIMPIABLE', $dryRun[$arenalesWithFollowUp->public_id][3]);
+        $this->assertSame('AMBIGUO', $dryRun[$arenalesWithSurname->public_id][3]);
+        $this->assertSame('AMBIGUO', $dryRun[$emiliaOnly->public_id][3]);
+        $this->assertDatabaseHas('leads', ['id' => $colinasNoFollowUp->id, 'deleted_at' => null, 'is_open' => 1]);
+        $this->assertDatabaseMissing('lead_interests', ['tenant_id' => $tenant->id]);
+
+        $applied = $this->runCommand($tenant, apply: true, extra: [
+            '--delete-uncleanable-without-followup' => true,
+            '--allow-project-only' => ['LOTEO ARENALES'],
+        ]);
+        $this->assertSame('ELIMINAR', $applied[$colinasNoFollowUp->public_id][3]);
+        $this->assertSame('ELIMINAR', $applied[$arenalesNoFollowUp->public_id][3]);
+        $this->assertNotNull(DB::table('leads')->where('id', $colinasNoFollowUp->id)->value('deleted_at'));
+        $this->assertSame(0, (int) DB::table('leads')->where('id', $colinasNoFollowUp->id)->value('is_open'));
+        $this->assertNotNull(DB::table('leads')->where('id', $arenalesNoFollowUp->id)->value('deleted_at'));
+        $this->assertSame(0, (int) DB::table('leads')->where('id', $arenalesNoFollowUp->id)->value('is_open'));
+        $this->assertDatabaseMissing('lead_interests', ['lead_id' => $colinasNoFollowUp->id]);
+        $this->assertDatabaseMissing('lead_interests', ['lead_id' => $arenalesNoFollowUp->id]);
+        $this->assertDatabaseHas('audit_logs', ['tenant_id' => $tenant->id, 'entity_id' => $colinasNoFollowUp->id, 'action_code' => 'BACKFILL_NAME_DELETE']);
+        $this->assertDatabaseHas('audit_logs', ['tenant_id' => $tenant->id, 'entity_id' => $arenalesNoFollowUp->id, 'action_code' => 'BACKFILL_NAME_DELETE']);
+
+        foreach ([[$colinasWithFollowUp, $colinas2], [$colinasWithNotes, $colinas2], [$arenalesWithFollowUp, $arenales]] as [$kept, $projectId]) {
+            $this->assertNull(DB::table('leads')->where('id', $kept->id)->value('deleted_at'));
+            $this->assertDatabaseHas('lead_interests', ['tenant_id' => $tenant->id, 'lead_id' => $kept->id, 'project_id' => $projectId, 'property_id' => null, 'operation' => 'SALE']);
+        }
+        $this->assertDatabaseMissing('lead_interests', ['lead_id' => $emiliaOnly->id]);
+        $this->assertDatabaseMissing('lead_interests', ['lead_id' => $arenalesWithSurname->id]);
+        $this->assertNotSame(0, $emilia);
+    }
+
     public function test_invalid_tenant_is_rejected_without_a_report(): void
     {
         $this->assertNotSame(0, Artisan::call('leads:backfill-interests-from-name', ['--tenant' => 'not-a-tenant', '--apply' => true]));
         $this->assertStringNotContainsString('nombre_actual', Artisan::output());
     }
 
-    /** @return array<string, list<string>> */
-    private function runCommand(Tenant $tenant, bool $apply = false): array
+    /**
+     * @param  array<string, mixed>  $extra
+     * @return array<string, list<string>>
+     */
+    private function runCommand(Tenant $tenant, bool $apply = false, array $extra = []): array
     {
         $this->assertSame(0, Artisan::call('leads:backfill-interests-from-name', [
             '--tenant' => (string) $tenant->id, '--apply' => $apply,
-        ]));
+        ] + $extra));
         $csv = new SplTempFileObject(-1);
         $csv->fwrite(Artisan::output());
         $csv->rewind();

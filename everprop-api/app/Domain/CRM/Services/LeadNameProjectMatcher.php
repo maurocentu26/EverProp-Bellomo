@@ -10,18 +10,29 @@ final class LeadNameProjectMatcher
 
     private const PHASE_SUFFIX = '/\A(?:[0-9]+|m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))\z/';
 
-    /** @var list<array{id: int, name: string, words: list<string>, requiresReview: bool}> */
+    /** @var list<array{id: int, name: string, words: list<string>, requiresReview: bool, allowProjectOnly: bool}> */
     private array $projects = [];
 
-    /** @param iterable<object{id: int, name: string}> $projects */
-    public function __construct(iterable $projects)
+    /**
+     * @param  iterable<object{id: int, name: string}>  $projects
+     * @param  list<string>  $allowProjectOnly  Exact project names explicitly allowed when the lead name is only the project.
+     */
+    public function __construct(iterable $projects, array $allowProjectOnly = [])
     {
+        $allowedLookup = array_fill_keys(
+            array_map(static fn (string $name): string => strtolower(Str::ascii(trim($name))), $allowProjectOnly),
+            true,
+        );
         foreach ($projects as $project) {
             $words = array_values(array_diff(array_column($this->tokens($project->name), 'word'), self::GENERIC_WORDS));
             if ($words === []) {
                 continue;
             }
-            $reference = ['id' => $project->id, 'name' => $project->name];
+            $reference = [
+                'id' => $project->id,
+                'name' => $project->name,
+                'allowProjectOnly' => isset($allowedLookup[strtolower(Str::ascii(trim($project->name)))]),
+            ];
             $this->projects[] = $reference + ['words' => $words, 'requiresReview' => false];
             if (count($words) < 2) {
                 continue;
@@ -58,9 +69,11 @@ final class LeadNameProjectMatcher
                     }
                     $first--;
                 }
-                // Una primera palabra suelta puede ser el nombre de pila del contacto.
+                // Una primera palabra suelta puede ser el nombre de pila del contacto, salvo proyecto único confirmado explícitamente.
+                $isExactProjectOnly = $project['allowProjectOnly'] && $first === 0 && count($tokens) === $length && $position === 0;
                 $match = $project;
-                $match['requiresReview'] = $project['requiresReview'] || ($length === 1 && $position === 0 && $first === $significant[$position]);
+                $match['requiresReview'] = $project['requiresReview']
+                    || (! $isExactProjectOnly && $length === 1 && $position === 0 && $first === $significant[$position]);
                 $matches[] = $match + ['start' => $tokens[$first]['start'], 'end' => $tokens[$significant[$position + $length - 1]]['end']];
             }
         }
