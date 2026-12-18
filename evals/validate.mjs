@@ -40,6 +40,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith('.jsonl'))) {
     if ('profile' in fx && !SOCIAL.includes(c.channel)) errors.push(`${at} fixtures.profile solo aplica a instagram/messenger`);
     const e = c.expected ?? {};
     if (!P.expected.properties.behavior.enum.includes(e.behavior)) errors.push(`${at} expected.behavior inválido`);
+    if ('visit_failure' in e && (!P.expected.properties.visit_failure.enum.includes(e.visit_failure) || e.behavior !== 'handoff')) errors.push(`${at} expected.visit_failure requiere código de visita permitido y behavior handoff`);
     if (!('persisted' in e)) errors.push(`${at} falta expected.persisted`);
     else if (e.persisted !== 'none' && (typeof e.persisted !== 'object' || e.persisted === null || Array.isArray(e.persisted))) errors.push(`${at} expected.persisted debe ser "none" u objeto`);
     if ('tools_any' in e && (!Array.isArray(e.tools_any) || !e.tools_any.length)) errors.push(`${at} expected.tools_any debe tener opciones`);
