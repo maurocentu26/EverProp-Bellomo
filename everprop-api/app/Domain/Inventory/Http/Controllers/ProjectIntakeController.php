@@ -11,7 +11,9 @@ use App\Domain\Inventory\Models\Property;
 use App\Domain\Inventory\Policies\ProjectPolicy;
 use App\Domain\Inventory\Policies\PropertyPolicy;
 use App\Domain\Inventory\Services\InventoryAccess;
+use App\Domain\Inventory\Services\ProjectLanding;
 use App\Domain\Tenancy\TenantContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,7 +24,7 @@ use Illuminate\Validation\ValidationException;
 final class ProjectIntakeController extends InventoryController
 {
     public function __construct(TenantContext $tenantContext, private readonly ProjectPolicy $policy,
-        private readonly InventoryAccess $access)
+        private readonly InventoryAccess $access, private readonly ProjectLanding $landing)
     {
         parent::__construct($tenantContext);
     }
@@ -35,14 +37,18 @@ final class ProjectIntakeController extends InventoryController
             ->whereExists(fn ($intake) => $intake->selectRaw('1')->from('project_intakes')
                 ->where('project_intakes.tenant_id', $this->tenantContext->id())
                 ->whereColumn('project_intakes.project_id', 'projects.id'))
-            ->orderByDesc('projects.updated_at')
+            ->leftJoin('project_landing as landing', fn ($join) => $join->on('landing.project_id', '=', 'projects.id')
+                ->on('landing.tenant_id', '=', 'projects.tenant_id'))
+            ->select('projects.*', 'landing.is_visible as web_visible', 'landing.updated_at as web_updated_at')
+            ->orderByRaw('GREATEST(projects.updated_at, COALESCE(landing.updated_at, projects.updated_at)) DESC')
             ->orderBy('projects.id')->limit(1001)->get();
         abort_if($projects->count() > 1000, 503, 'El listado supera los 1000 ingresos; requiere paginación.');
 
         return response()->json(['data' => $projects->map(fn (Project $project): array => [
             'public_id' => $project->public_id, 'name' => $project->name, 'status' => $project->status->value,
-            'is_visible' => false,
-            'updated_at' => $project->updated_at?->toISOString() ?? '',
+            'is_visible' => (bool) $project->getAttribute('web_visible'),
+            'updated_at' => max($project->updated_at?->toISOString() ?? '',
+                CarbonImmutable::parse($project->getAttribute('web_updated_at') ?? $project->updated_at, 'UTC')->toISOString()),
             'can_edit' => $this->policy->update($user, $project), 'can_publish' => $this->policy->publish($user, $project),
         ]), 'can_create' => $this->policy->create($user)])->header('Cache-Control', 'private, no-store');
     }
@@ -83,6 +89,12 @@ final class ProjectIntakeController extends InventoryController
                 $data = Validator::make($payload, $rules)->validate();
                 $data['status'] ??= 'UNKNOWN';
                 $project = Project::query()->create($data)->refresh();
+                $content = $this->landing->configuration($project);
+                unset($content['public_id'], $content['slug'], $content['is_visible'], $content['sort_order'], $content['updated_at']);
+                DB::table('project_landing')->insert([
+                    'tenant_id' => $this->tenantContext->id(), 'project_id' => $project->id,
+                    'is_visible' => false, 'sort_order' => 0, 'content' => json_encode($content, JSON_THROW_ON_ERROR),
+                ]);
                 DB::table('project_intakes')->where($identity)->update(['project_id' => $project->id]);
 
                 return [$project, true];
@@ -147,6 +159,7 @@ final class ProjectIntakeController extends InventoryController
 
         return response()->json(['data' => [
             'project' => (new ProjectResource($project->loadCount('properties')))->resolve($request),
+            'landing' => $this->landing->configuration($project), 'assets' => $this->landing->assets($project),
             'can_edit' => $this->policy->update($user, $project), 'can_publish' => $this->policy->publish($user, $project),
         ]], $status)->header('Cache-Control', 'private, no-store');
     }

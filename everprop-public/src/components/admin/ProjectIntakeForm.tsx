@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, FolderPlus, Save } from "lucide-react";
@@ -11,9 +11,10 @@ import type { Property } from "@/data/admin-sample";
 import { emptyIntakeBasics, intakeBasics, intakePayload, type IntakeBasics, type IntakeOption, type ProjectIntake } from "@/lib/project-intake";
 import { GenerateLotsModal } from "@/components/admin/GenerateLotsModal";
 import NewPropertyForm from "@/components/admin/NewPropertyForm";
+import ProjectWebEditor from "@/components/admin/ProjectWebEditor";
 import { ProjectBasicsFields } from "@/components/admin/ProjectBasicsFields";
 
-const steps = ["Datos básicos", "Unidades"];
+const steps = ["Datos básicos", "Unidades", "Material comercial", "Presentación Web", "Revisión y publicación"];
 type PendingCreate = { request_key: string; payload: ReturnType<typeof intakePayload> };
 
 export default function ProjectIntakeForm() {
@@ -21,7 +22,7 @@ export default function ProjectIntakeForm() {
   const query = useSearchParams();
   const { currentUser } = useAuth();
   const projectId = query.get("project") ?? "";
-  const step = Math.min(2, Math.max(1, Number(query.get("step")) || 1));
+  const step = Math.min(5, Math.max(1, Number(query.get("step")) || 1));
   const [intake, setIntake] = useState<ProjectIntake | null>(null);
   const [options, setOptions] = useState<IntakeOption[]>([]);
   const [canCreate, setCanCreate] = useState(false);
@@ -30,6 +31,7 @@ export default function ProjectIntakeForm() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [editorBusy, setEditorBusy] = useState(false);
   const [manual, setManual] = useState(false);
   const [unitSaving, setUnitSaving] = useState(false);
   const [lots, setLots] = useState(false);
@@ -74,13 +76,14 @@ export default function ProjectIntakeForm() {
     } catch { setError("No se pudo recuperar la solicitud. Revisá los ingresos recientes antes de iniciar otro."); }
   }, [storageKey, projectId]);
 
-  const blocked = saving || manual || lots;
+  const blocked = saving || editorBusy || manual || lots;
   useEffect(() => {
     if (!dirty && !blocked && !pending) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, blocked, pending]);
+  const setWebBusy = useCallback((busy: boolean) => setEditorBusy(busy), []);
 
   function go(next: number) {
     if (blocked || dirty || !projectId) return;
@@ -120,12 +123,12 @@ export default function ProjectIntakeForm() {
   return <div className="mx-auto max-w-5xl space-y-6 pb-10">
     <Link href="/admin/desarrollos" className="inline-flex min-h-11 items-center gap-2 text-sm text-muted-foreground" onClick={(event) => { if (dirty || blocked || pending) { event.preventDefault(); setError("Guardá los cambios o terminá la operación antes de salir."); } }}><ArrowLeft className="size-4" aria-hidden="true" />Proyectos y desarrollos</Link>
     <header className="space-y-2"><p className="text-sm font-medium text-muted-foreground">Inventario · Ingreso de proyectos</p><h1 className="text-3xl font-bold tracking-tight">{intake?.project.name ?? "Nuevo proyecto"}</h1><p className="text-muted-foreground">Completá lo que ya conocés, guardá el avance y prepará su publicación.</p></header>
-    <nav aria-label="Pasos del ingreso"><ol className="grid gap-2 sm:grid-cols-2">{steps.map((label, index) => <li key={label}><button type="button" disabled={!projectId || blocked || dirty} onClick={() => go(index + 1)} aria-current={step === index + 1 ? "step" : undefined} className={`flex min-h-14 w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-sm disabled:cursor-not-allowed ${step === index + 1 ? "border-primary bg-primary/10 font-semibold" : "border-border text-muted-foreground"}`}><span className="flex size-6 shrink-0 items-center justify-center rounded-full border text-xs">{index + 1}</span>{label}</button></li>)}</ol></nav>
+    <nav aria-label="Pasos del ingreso"><ol className="grid gap-2 sm:grid-cols-5">{steps.map((label, index) => <li key={label}><button type="button" disabled={!projectId || blocked || dirty} onClick={() => go(index + 1)} aria-current={step === index + 1 ? "step" : undefined} className={`flex min-h-14 w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-sm disabled:cursor-not-allowed ${step === index + 1 ? "border-primary bg-primary/10 font-semibold" : "border-border text-muted-foreground"}`}><span className="flex size-6 shrink-0 items-center justify-center rounded-full border text-xs">{index + 1}</span>{label}</button></li>)}</ol></nav>
     {error && <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-red-900 dark:bg-red-950 dark:text-red-100">{error}<Button type="button" variant="outline" className="ml-3" disabled={blocked || dirty || !!pending} onClick={() => setAttempt((value) => value + 1)}>Volver a cargar</Button></div>}
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-4 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100"><Check className="mr-2 inline size-4" aria-hidden="true" />{notice}</p>}
     {loading ? <p role="status" className="p-8">Cargando proyecto…</p> : <>
       {(!projectId || step === 1) && <>
-        {!projectId && options.length > 0 && <section className="rounded-xl border border-border p-5"><h2 className="font-semibold">Retomar un ingreso</h2><ul className="mt-2 divide-y divide-border">{options.map((option) => <li key={option.public_id}><Link className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 text-sm underline underline-offset-4" href={`/admin/desarrollos/nuevo?project=${option.public_id}&step=1`} onClick={(event) => { if (dirty || blocked || pending) { event.preventDefault(); setError("Guardá o resolvé el alta pendiente antes de retomar otro ingreso."); } }}>{option.name}</Link></li>)}</ul></section>}
+        {!projectId && options.length > 0 && <section className="rounded-xl border border-border p-5"><h2 className="font-semibold">Retomar un ingreso</h2><ul className="mt-2 divide-y divide-border">{options.map((option) => <li key={option.public_id}><Link className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 text-sm underline underline-offset-4" href={`/admin/desarrollos/nuevo?project=${option.public_id}&step=1`} onClick={(event) => { if (dirty || blocked || pending) { event.preventDefault(); setError("Guardá o resolvé el alta pendiente antes de retomar otro ingreso."); } }}>{option.name}<span className="text-xs text-muted-foreground">{option.is_visible ? "Publicado" : "Borrador"}</span></Link></li>)}</ul></section>}
         {(!projectId && !canCreate) || (intake && !intake.can_edit) ? <p role="status">Tu perfil no tiene permiso para ingresar o editar este proyecto.</p> : <form onSubmit={saveBasics} className="space-y-6 rounded-2xl border border-border bg-card p-5 sm:p-8">
           <div><h2 className="text-xl font-semibold">1. Datos básicos</h2><p className="mt-1 text-sm text-muted-foreground">El proyecto se guarda oculto. Las unidades se cargan en el paso siguiente.</p></div>
           {pending && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">Falta confirmar el alta anterior. Reintentá la misma solicitud para recuperar el proyecto sin duplicarlo.</p>}
@@ -141,7 +144,8 @@ export default function ProjectIntakeForm() {
         {properties.length > 0 && <ul className="divide-y divide-border">{properties.map((unit) => <li key={unit.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{unit.title}</span><span className="text-muted-foreground">{unit.unitNumber ?? "Sin número"} · {unit.propertyType}</span></li>)}</ul>}
         <GenerateLotsModal intakeMode open={lots} onOpenChange={setLots} defaultProjectId={projectId} onSuccess={() => { setLots(false); setAttempt((value) => value + 1); }} />
       </section>}
-      {projectId && intake && <footer className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"><Button type="button" variant="outline" disabled={step === 1 || blocked || dirty} onClick={() => go(step - 1)}>Anterior</Button><p className="text-sm text-muted-foreground">{dirty ? "Guardá los cambios para continuar." : "El avance guardado queda disponible para retomar."}</p>{step < 2 ? <Button type="button" disabled={blocked || dirty} onClick={() => go(step + 1)}>Continuar</Button> : <Link href="/admin/desarrollos" className="inline-flex min-h-11 items-center px-4 text-sm underline" onClick={(event) => { if (blocked || dirty) event.preventDefault(); }}>Volver al listado</Link>}</footer>}
+      {intake && step >= 3 && <section className="rounded-2xl border border-border bg-card p-5 sm:p-8"><h2 className="mb-5 text-xl font-semibold">{step}. {steps[step - 1]}</h2><ProjectWebEditor key={`${projectId}-${step}`} fixedProjectId={projectId} section={step === 3 ? "material" : step === 4 ? "presentation" : "review"} unitSummary={{ loaded: properties.length, declared: intake.project.total_units }} onGoToStep={go} onBusyChange={setWebBusy} /></section>}
+      {projectId && intake && <footer className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"><Button type="button" variant="outline" disabled={step === 1 || blocked || dirty} onClick={() => go(step - 1)}>Anterior</Button><p className="text-sm text-muted-foreground">{dirty || editorBusy ? "Guardá los cambios para continuar." : "El avance guardado queda disponible para retomar."}</p>{step < 5 ? <Button type="button" disabled={blocked || dirty} onClick={() => go(step + 1)}>Continuar</Button> : <Link href="/admin/desarrollos" className="inline-flex min-h-11 items-center px-4 text-sm underline" onClick={(event) => { if (blocked || dirty) event.preventDefault(); }}>Volver al listado</Link>}</footer>}
     </>}
   </div>;
 }
