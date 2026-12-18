@@ -73,8 +73,28 @@ Todo en el VPS de producción, sin cambiar nada: solo se usaron `plan` y `status
   - `deploy.ps1 status` da el mismo resultado que arriba.
   - `deploy.ps1 plan -Target all -Ref origin/release/evp-298-catalogo-landing` muestra API y panel pasando a `9a39d52`, y que falta solo `2026-10-22.001`.
 
+### Primer deploy real (2026-12-18, #264 `9a39d52`)
+
+**Antes del deploy**
+- Con autorización de Mauro, backup `everprop-20261218T154611Z.sql.gz` y forward `2026-10-22.001` aplicado a mano.
+
+**Primer intento: falló sin tocar producción**
+- PowerShell 5.1 cortó el wrapper con la primera línea de stderr de `docker build`. Eso cerró el SSH y mató el script remoto mientras compilaba.
+- Producción no cambió: no había imágenes nuevas ni tags movidos.
+- Se corrigió en `34be3a5`: el script remoto corre con `setsid` y escribe a `run.log`, y el wrapper solo sigue ese log.
+
+**Segundo intento: OK**
+- Compiló las dos imágenes, hizo el backup y activó primero la API y después el panel.
+- **API:** `/readyz` respondió 502 durante unos segundos y después OK. `schema:verify` dio PASS (61 tablas, 53 tenant, 127 FKs) y `production-check` dio todo OK, incluido `Schema: project landing`.
+- **Panel:** `/healthz` OK.
+- **Después del deploy:**
+  - `GET /api/v1/public/landing/projects` responde 200 con `data: []`: no hay proyectos publicados.
+  - `/login` del panel responde 200.
+  - Contenedores con 0 reinicios, sin errores en los logs y 0 `failed_jobs`.
+  - Quedan como `:rollback` las imágenes `ensayo-71338bb` y `ensayo-30569dc`.
+
 **Sin verificar:**
-- Un `deploy` real y un `rollback`.
+- Un `rollback` real.
 - `deploy.sh` de punta a punta: solo pasó `bash -n`.
 
 El primer uso real conviene hacerlo con #264: `plan`, aplicar su forward con autorización y después `deploy`.
