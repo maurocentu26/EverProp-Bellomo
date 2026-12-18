@@ -69,9 +69,13 @@ Todo en el VPS de producción, sin cambiar nada: solo se usaron `plan` y `status
 - Un destino inválido da error y sale con 1.
 - `/readyz` y `/healthz` responden 200 por `--resolve <host>:443:127.0.0.1`, la misma ruta que usa la verificación.
 
+- Desde Windows, con el kit ya commiteado:
+  - `deploy.ps1 status` da el mismo resultado que arriba.
+  - `deploy.ps1 plan -Target all -Ref origin/release/evp-298-catalogo-landing` muestra API y panel pasando a `9a39d52`, y que falta solo `2026-10-22.001`.
+
 **Sin verificar:**
 - Un `deploy` real y un `rollback`.
-- Los wrappers de punta a punta, porque toman el kit de lo commiteado.
+- `deploy.sh` de punta a punta: solo pasó `bash -n`.
 
 El primer uso real conviene hacerlo con #264: `plan`, aplicar su forward con autorización y después `deploy`.
 

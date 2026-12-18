@@ -23,7 +23,7 @@ $remoteArgs = $Action
 if ($Action -in 'plan', 'deploy') {
     Invoke-Native git -C $root fetch -q origin
     $sha = (git -C $root rev-parse --short=7 "$Ref^{commit}").Trim()
-    Write-Host "código: $Ref = $sha"
+    Write-Host "codigo: $Ref = $sha"  # ASCII: PowerShell 5.1 lee el .ps1 sin BOM como ANSI
     Invoke-Native git -C $root archive -o "$tmp\code.tar" $sha everprop-api everprop-public
     $remoteArgs = "$Action $work/code-$sha.tar $sha $Target"
 } elseif ($Action -eq 'rollback') {
