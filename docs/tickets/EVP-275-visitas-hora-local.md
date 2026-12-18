@@ -96,12 +96,27 @@ Hora de fin, corregida por Ramiro el 18/12: el cliente dice la hora a la que va 
 Cambios por esta decisión:
 
 - `solicitar_visita`: el fin de cada franja pasa a ser opcional. Si no viene, el servidor toma una hora desde el inicio (`DEFAULT_SLOT_MINUTES`), así el modelo no tiene que inventarlo. Un fin explícito se valida igual que antes: hora local, misma zona, posterior al inicio y de cuatro horas como máximo.
-- Prompt (`coordinator-2026-12-18.275.3`): sacamos la orden de preguntar el fin. Con el código exacto, el día y la hora, se pide la visita directo; si el cliente dio solo la hora, se omite `end`.
+- Prompt (`coordinator-2026-12-18.275.5`): sacamos la orden de preguntar el fin. Con el código exacto, el día y la hora, se pide la visita directo; si el cliente dio solo la hora, se omite `end`.
 - Test `test_visit_slot_with_only_the_arrival_time_lasts_one_hour`: el esquema exige solo `start` y `timezone`, y «miércoles a las 10» en Jujuy se guarda como 13:00Z–14:00Z, en `REQUESTED`.
 - Caso `dev` CRM-576: «este miércoles 9 de enero a las 10», que espera `solicitar_visita` directo con esa franja guardada.
 - Caso `dev` CRM-577: «el miércoles 9 de enero a la mañana», que espera la pregunta por la hora y ninguna visita, porque una hora vaga no se completa.
 - `consultar_propiedad`: su descripción pide el código, el día y la hora, en lugar de «una franja completa».
 - Revisión `llm-security-reviewer` del 18/12: nada bloqueante. El fin calculado no lo manda el modelo y `start` pasa los mismos controles de antes. Queda como mejora menor que el panel no distingue un fin calculado de uno que dijo el cliente: lo muestra como «10:00–11:00».
+- Refuerzo (`.275.5`): la descripción de `start` y el prompt dicen que «a la mañana», «a la tarde», «el finde» o un día sin hora no son una hora, y que con eso no se pide la visita.
+
+Corrida real con `gemini-3.1-flash-lite` del 18/12, sobre el ensamblaje de los 10 PR, 4 repeticiones por caso. Costo total de las tres tandas: unos USD 0,09.
+
+| Caso | `.275.3` (primer cambio) | `.275.5` (con refuerzo) |
+|---|---|---|
+| CRM-576, «a las 10» | 4/4; manda solo `start` | 3/4; la falla es un bloqueo de la guarda que deriva |
+| CRM-575, «de 10 a 11» | 3/4 | no se repitió |
+| CRM-271, visita por proyecto | 4/4 | no se repitió |
+| RIO-008, «agendame para el finde» (ciego) | **0/4**: inventa las 10 y pide la visita | 4/4: pide día y hora |
+| CRM-577, «a la mañana» | **0/4**: inventa 9 o 10 | **1/4**: 2 inventan las 9, 1 deriva |
+| CRM-004 (ciego) | 0/4, solo por `tools_any`; pide a las 10 sin `end` | igual |
+
+El primer cambio rompió RIO-008, que antes pasaba: con un solo valor obligatorio, al modelo le cuesta menos inventar la hora. El refuerzo lo corrige, pero «a la mañana» sigue débil. La alternativa es volver a exigir `end` y que el modelo ponga una hora después cuando el cliente da solo la hora de llegada. Se intentó medirla el 18/12, pero Gemini respondió con `TIMEOUT` en los 8 casos de hora vaga, así que queda sin medir. Que el modelo invente una hora no confirma nada: la solicitud queda `REQUESTED` y el asesor coordina el horario con el cliente.
+
 - CRM-004, que es ciego, queda para EVP-311: sacarle `tools_any` y esperar `solicitar_visita` en el primer turno con las 10:00 locales.
 
 Con el contrato definido, el PR pasa a revisión.

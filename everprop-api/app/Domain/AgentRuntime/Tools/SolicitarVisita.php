@@ -45,7 +45,7 @@ final class SolicitarVisita implements AgentTool
         $slot = [
             'type' => 'object', 'additionalProperties' => false, 'required' => ['start', 'timezone'],
             'properties' => [
-                'start' => ['type' => 'string', 'maxLength' => 40, 'description' => 'Inicio en hora local del tenant, YYYY-MM-DDTHH:MM. Sin Z ni conversión a UTC.'],
+                'start' => ['type' => 'string', 'maxLength' => 40, 'description' => 'Inicio en hora local del tenant, YYYY-MM-DDTHH:MM: la hora concreta que escribió el cliente, como «a las 10». «A la mañana», «a la tarde», «el finde» o un día sin hora no son una hora: no la completes ni invoques esta herramienta. Sin Z ni conversión a UTC.'],
                 'end' => ['type' => 'string', 'maxLength' => 40, 'description' => 'Fin en hora local del tenant, YYYY-MM-DDTHH:MM, solo si el cliente lo dijo. Si dio solo la hora, omitilo: el servidor toma una hora. Sin Z ni conversión a UTC.'],
                 'timezone' => ['type' => 'string', 'format' => 'timezone', 'maxLength' => 64, 'description' => 'Zona IANA del tenant indicada por el servidor.'],
             ],
