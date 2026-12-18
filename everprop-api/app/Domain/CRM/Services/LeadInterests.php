@@ -5,6 +5,7 @@ namespace App\Domain\CRM\Services;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * EVP-178: interest sheets of a lead (lead_interests) and their unit link in lead_properties, which visits,
@@ -12,6 +13,14 @@ use Illuminate\Support\Facades\DB;
  */
 final class LeadInterests
 {
+    /** @param array<string, mixed> $attributes Validated references and interest fields. */
+    public function create(int $tenantId, int $leadId, array $attributes): int
+    {
+        return (int) DB::table('lead_interests')->insertGetId([
+            'public_id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'lead_id' => $leadId,
+        ] + $attributes);
+    }
+
     /**
      * Batch-loads interest sheets for a page of leads in a single query (EVP-301), preserving tenant isolation.
      *

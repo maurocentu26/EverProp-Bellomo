@@ -44,8 +44,7 @@ final class LeadInterestController extends Controller
         $refs = $this->references($actor, $data, null);
 
         $id = DB::transaction(function () use ($tenantId, $actor, $lead, $data, $refs): int {
-            $id = (int) DB::table('lead_interests')->insertGetId(['public_id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'lead_id' => $lead->id]
-                + $refs + $this->columns($data));
+            $id = $this->interests->create($tenantId, (int) $lead->id, $refs + $this->columns($data));
             $this->interests->syncUnitLink($tenantId, (int) $lead->id, $refs['property_id'], (int) $actor->id);
 
             return $id;
