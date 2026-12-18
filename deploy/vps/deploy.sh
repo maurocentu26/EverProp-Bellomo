@@ -23,4 +23,6 @@ case "$ACTION" in
   status) ARGS=status ;;
   *) echo "acción inválida: $ACTION" >&2; exit 1 ;;
 esac
-ssh -o BatchMode=yes "$VPS" "cd $WORK && tar -xf kit.tar && sudo bash deploy/vps/remote-deploy.sh $ARGS < /dev/null"
+# Desacoplado de la sesión SSH (setsid): si se corta la conexión, el deploy termina igual. Se sigue el log.
+ssh -o BatchMode=yes "$VPS" "cd $WORK && tar -xf kit.tar && (sudo setsid bash -c 'bash deploy/vps/remote-deploy.sh $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
+ssh -o BatchMode=yes "$VPS" "cd $WORK && tail -n +1 -f --pid=\$(cat run.pid) run.log && grep -qx EXIT=0 run.log"

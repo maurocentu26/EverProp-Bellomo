@@ -10,7 +10,8 @@ param(
     [string]$VpsHost = 'everprop-vps'
 )
 $ErrorActionPreference = 'Stop'
-function Invoke-Native { & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "$($args[0]) salió con $LASTEXITCODE" } }
+# Continue: en PowerShell 5.1, con Stop, cualquier línea de stderr de un ejecutable corta el script.
+function Invoke-Native { $ErrorActionPreference = 'Continue'; & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { throw "$($args[0]) salio con $LASTEXITCODE" } }
 
 $root = (git rev-parse --show-toplevel).Trim()
 $work = "/tmp/everprop-deploy"
@@ -33,5 +34,8 @@ if ($Action -in 'plan', 'deploy') {
 Invoke-Native ssh -o BatchMode=yes $VpsHost "rm -rf $work && mkdir -p $work"
 Invoke-Native scp -q "$tmp\kit.tar" "${VpsHost}:$work/kit.tar"
 if ($sha) { Invoke-Native scp -q "$tmp\code.tar" "${VpsHost}:$work/code-$sha.tar" }
-Invoke-Native ssh -o BatchMode=yes $VpsHost "cd $work && tar -xf kit.tar && sudo bash deploy/vps/remote-deploy.sh $remoteArgs < /dev/null"
+# El script remoto corre desacoplado de la sesión SSH (setsid) y escribe su log: si se corta la conexión,
+# el deploy termina igual. Acá solo se sigue el log; el resultado sale de la línea EXIT= del final.
+Invoke-Native ssh -o BatchMode=yes $VpsHost "cd $work && tar -xf kit.tar && (sudo setsid bash -c 'bash deploy/vps/remote-deploy.sh $remoteArgs; echo EXIT=`$?' > run.log 2>&1 < /dev/null & echo `$! > run.pid)"
+Invoke-Native ssh -o BatchMode=yes $VpsHost "cd $work && tail -n +1 -f --pid=`$(cat run.pid) run.log && grep -qx EXIT=0 run.log"
 Remove-Item -Recurse -Force $tmp
