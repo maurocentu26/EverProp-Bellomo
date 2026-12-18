@@ -52,6 +52,60 @@ final class AgentTurnTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_a_registration_claim_without_a_mutation_is_not_delivered(): void
+    {
+        foreach (['Ya registré tu interés para que avancemos.', 'Esa solicitud queda registrada en el sistema.',
+            'Ya registré tu interés, querés algo más?', 'Ya guardé tu contacto, necesitás otra cosa?'] as $reply) {
+            $f = $this->fixture();
+            $this->llm([ScriptedLlm::text($reply)]);
+            $this->visitorSays($f, 'Quiero avanzar.');
+
+            $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $this->trace($f)['guard']);
+            $this->assertNotContains($reply, $this->visible($f));
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            foreach (['tool_executions', 'leads', 'lead_properties', 'visit_requests'] as $table) {
+                $this->assertSame(0, DB::table($table)->where('tenant_id', $f['tenant']->id)->count());
+            }
+        }
+    }
+
+    public function test_lookup_success_and_failed_mutations_do_not_authorize_registration_claims(): void
+    {
+        foreach (['buscar_propiedades', 'registrar_interes'] as $tool) {
+            $f = $this->fixture();
+            $args = $tool === 'buscar_propiedades' ? ['category' => 'LOT']
+                : ['unit_code' => 'Z-900', 'interest_level' => 'HIGH', 'contact_email' => 'qa@example.test'];
+            $this->llm([ScriptedLlm::tool($tool, $args), ScriptedLlm::text('Ya registré tu interés.')]);
+            $this->visitorSays($f, 'Quiero avanzar. Mi correo es qa@example.test.');
+
+            $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $this->trace($f)['guard']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        }
+    }
+
+    public function test_contact_confirmation_and_previous_turn_receipts_do_not_authorize_new_claims(): void
+    {
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::tool('registrar_contacto', ['contact_name' => 'Ana Prueba',
+            'contact_email' => 'ana@example.test', 'notes' => 'Quiere información.'])]);
+        $this->visitorSays($f, 'Soy Ana Prueba, mi correo es ana@example.test. Anotá mi contacto.');
+        $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertFalse($this->trace($f)['tools'][0]['persisted']);
+        $this->visitorSays($f, 'sí');
+        $this->assertSame([], $this->trace($f)['guard']);
+        $this->assertTrue($this->trace($f)['tools'][0]['persisted']);
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+
+        $claim = 'Ya guardé tu consulta.';
+        $this->llm([ScriptedLlm::text($claim)]);
+        $this->visitorSays($f, '¿Qué sigue?');
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $this->trace($f)['guard']);
+        $this->assertStringNotContainsString($claim, last($this->visible($f)));
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
     public function test_a_price_question_gets_the_advisor_answer_without_price_or_availability(): void
     {
         $f = $this->fixture();

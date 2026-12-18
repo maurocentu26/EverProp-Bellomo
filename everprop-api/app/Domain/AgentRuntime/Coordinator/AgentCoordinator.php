@@ -98,7 +98,7 @@ final class AgentCoordinator
                 // Consent selects the server snapshot, never a second interpretation by the model.
                 $result = $this->tools->execute($context, $confirmed['tool'], $confirmed['arguments']);
                 $trace['tools'][] = ['name' => $confirmed['tool'], 'ok' => $result['ok'], 'code' => $result['error']['code'] ?? null,
-                    'replayed' => $result['meta']['replayed'] ?? false];
+                    'replayed' => $result['meta']['replayed'] ?? false, 'persisted' => $result['meta']['persisted'] ?? false];
                 if (! $result['ok']) {
                     return $this->failToHuman($context, $result['error']['code'], $trace, $usage);
                 }
@@ -284,7 +284,7 @@ final class AgentCoordinator
                 default => ['ok' => false, 'error' => ['code' => 'VALIDATION_ERROR', 'message' => 'Límite de herramientas por turno.', 'retryable' => false]],
             };
             $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
-                'replayed' => $envelope['meta']['replayed'] ?? false] + $this->validationReason($envelope);
+                'replayed' => $envelope['meta']['replayed'] ?? false, 'persisted' => $envelope['meta']['persisted'] ?? false] + $this->validationReason($envelope);
             if (! $copilot && ($summary = $context->contactQuestion ?? app(ContactConfirmation::class)->summary($context)) !== null) {
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
@@ -568,7 +568,9 @@ final class AgentCoordinator
                 $trace['visit_requested'] ?? false, $draft, outOfHours: ! $draft && $this->back($context->tenantId) !== null,
                 visitorMessages: $visitor, requested: $requested, facts: $facts, inventoryChecked: $trace['inventory_checked'] ?? false,
                 locations: $locations, notFound: $trace['not_found'] ?? [], serverTexts: $allowed, factsText: $factsText, allowedHosts: $hosts,
-                financingAllowed: $financing !== [], financingKnowledge: $financing, closedProjects: $trace['closed_projects'] ?? []);
+                financingAllowed: $financing !== [], financingKnowledge: $financing, closedProjects: $trace['closed_projects'] ?? [],
+                persistedActions: array_column(array_filter($trace['tools'], fn (array $t): bool => $t['ok'] === true
+                    && ($t['persisted'] ?? false) === true && in_array($t['name'], ['registrar_interes', 'registrar_contacto', 'solicitar_visita'], true)), 'name'));
         };
 
         if (! $draft && $text === app(ContactConfirmation::class)->summary($context)) {
