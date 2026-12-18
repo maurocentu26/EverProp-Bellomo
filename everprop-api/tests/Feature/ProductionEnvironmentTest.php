@@ -122,6 +122,14 @@ final class ProductionEnvironmentTest extends TestCase
             ->assertSuccessful();
         DB::beginTransaction();
         try {
+            DB::table('schema_versions')->where('version', '2026-10-22.001')->delete();
+            $this->artisan('everprop:production-check --connections')
+                ->expectsOutputToContain('FAIL Schema: project landing')->assertFailed();
+        } finally {
+            DB::rollBack();
+        }
+        DB::beginTransaction();
+        try {
             DB::table('schema_versions')->where('version', '2026-12-09.001')->delete();
             $this->artisan('everprop:production-check --connections')
                 ->expectsOutputToContain('FAIL Schema: lead portfolios')->assertFailed();
