@@ -62,11 +62,11 @@ export function loadSampleCommercialStatistics(filters: {
     [2],
   ];
   const projectFilter = projectIds.size > 0 || filters.withoutProject;
-  function matchesProject(index: number) {
-    const projects = memberships[index % memberships.length];
-    return !projectFilter || projects.some(project => projectIds.has(projectOptions[project].id))
-      || (filters.withoutProject && projects.length === 0);
-  }
+  const membershipBuckets = memberships.map(projects => {
+    const visible = projectFilter ? projects.filter(project => projectIds.has(projectOptions[project].id)) : projects;
+    if (projectFilter && visible.length === 0 && !(filters.withoutProject && projects.length === 0)) return null;
+    return visible.length > 1 ? multipleProjectsBucket : (visible[0] ?? withoutProjectBucket);
+  });
 
   function metrics(indexes: number[], dayIndexes: number[], currentActiveForAdvisor = 0, bucket?: number): CommercialMetrics {
     let leads = 0, won = 0, lost = 0, attended = 0, conversations = 0, answered = 0, resolved = 0;
@@ -77,15 +77,10 @@ export function loadSampleCommercialStatistics(filters: {
       const baseLost = (day + index) % 3 === 0 ? 1 : 0;
       let dailyLeads = 0, dailyWon = 0, dailyLost = 0;
       for (let lead = 0; lead < baseLeads; lead++) {
-        const membership = day + index + lead;
-        if (!matchesProject(membership)) continue;
+        const leadBucket = membershipBuckets[(day + index + lead) % membershipBuckets.length];
+        if (leadBucket === null || (bucket !== undefined && leadBucket !== bucket)) continue;
         const stage = lead < baseWon ? "WON" : lead < baseWon + baseLost ? "LOST" : "OPEN";
         if (stageFilter && stage !== (stageFilter === "WON" || stageFilter === "LOST" ? stageFilter : "OPEN")) continue;
-        if (bucket !== undefined) {
-          const projects = memberships[membership % memberships.length];
-          const leadBucket = projects.length > 1 ? multipleProjectsBucket : (projects[0] ?? withoutProjectBucket);
-          if (leadBucket !== bucket) continue;
-        }
         dailyLeads++;
         if (stage === "WON") dailyWon++;
         if (stage === "LOST") dailyLost++;

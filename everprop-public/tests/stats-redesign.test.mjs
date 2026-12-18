@@ -76,16 +76,20 @@ test('EVP-76 page renders four period-aware KPIs and preserves loading, retry an
  assert.equal(nodes(tree).filter(n=>n.props?.className?.startsWith('stats-kpi ')).length,0);
 });
 
-function statisticsPage({mock,user}) {
+function statisticsPage({ mock, user, request = () => Promise.resolve({ data: null }) }) {
  const sample={exports:{}};vm.runInNewContext(compile('../src/data/statistics-sample.ts'),sample);
  const api={exports:{},URLSearchParams,require:()=>({})};vm.runInNewContext(compile('../src/lib/commercial-statistics-api.ts'),api);
  const window={
   location:{href:'https://example.invalid/admin/estadisticas'},
   history:{replaceState(_state,_title,url){window.location.href=String(url);}},
  };
- const state=[],effects=[],calls=[];let cursor=0;
+ const state=[],effects=[],calls=[];let cursor=0,cleanup;
  const context={exports:{},Intl,AbortController,URL,window,require(name){
-  if(name==='react')return {useEffect:fn=>effects.push(fn),useState(value){const i=cursor++;if(!(i in state))state[i]=typeof value==='function'?value():value;return [state[i],v=>state[i]=v];}};
+  if(name==='react')return {
+   useEffect:fn=>effects.push(fn),
+   useRef(value){const i=cursor++;if(!(i in state))state[i]={current:value};return state[i];},
+   useState(value){const i=cursor++;if(!(i in state))state[i]=typeof value==='function'?value():value;return [state[i],v=>state[i]=v];},
+  };
   if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};
   if(name==='@/lib/data-mode')return {isMockDataMode:mock};
   if(name==='@/hooks/use-current-session')return {useCurrentSession:()=>({isReady:true,isAdvisor:user.role==='ADVISOR',user})};
@@ -93,15 +97,102 @@ function statisticsPage({mock,user}) {
   if(name==='@/components/admin/statistics/StatisticsTable')return tableModules();
   if(name==='@/data/statistics-sample')return sample.exports;
   if(name==='next/navigation')return {useSearchParams:()=>new URL(window.location.href).searchParams};
-  if(name==='@/lib/commercial-statistics-api')return {...api.exports,loadCommercialStatistics(){calls.push('api');return Promise.resolve({data:null});}};
+  if(name==='@/lib/commercial-statistics-api')return {
+   ...api.exports, loadCommercialStatistics(filters, signal){calls.push('api');return request(filters,signal);},
+  };
   if(name==='@/components/admin/statistics/StatisticsProjectFilter')return {
    StatisticsProjectFilter:'ProjectFilter',StatisticsProjectChips:'ProjectChips',statisticsProjectLabel:()=>'Todos los proyectos',
   };
   return new Proxy({}, {get:(_,key)=>key});
  }};
  vm.runInNewContext(compile('../src/app/admin/estadisticas/page.tsx'),context);
- return {state,calls,render(){cursor=0;effects.length=0;return context.exports.default().props.children.type();},async load(){effects[0]();for(let i=0;i<10;i++)await Promise.resolve();}};
+ return {
+  state,calls,window,
+  render(){cursor=0;effects.length=0;return context.exports.default().props.children.type();},
+  async load(){cleanup?.();cleanup=effects[0]();await settleStatistics();},
+ };
 }
+
+async function settleStatistics() {
+ for (let i=0;i<10;i++) await Promise.resolve();
+}
+
+function deferredStatistics() {
+ const requests=[];
+ const page = statisticsPage({
+  mock:false, user:{source:'api',apiRole:'TENANT_ADMIN',role:'ADMIN'},
+  request(filters,signal) {
+   return new Promise(resolve => {
+    requests.push({ filters, signal, complete(leads) {
+     resolve({ data: {
+      from: filters.from, to: filters.to, series: [], advisors: [], advisor_options: [],
+      project_options:[{id:'a',name:'Proyecto A'},{id:'b',name:'Proyecto B'}],
+      total:{leads,active:leads,period_won:0,won:0,lost:0,in_portfolio:0,conversion:null,conversations:0,answered:0,response_minutes:null},
+     } });
+    } });
+   });
+  },
+ });
+ return {page,requests};
+}
+
+function visibleNodes(tree) {
+ if (!tree || typeof tree !== 'object' || tree.props?.hidden) return [];
+ return Array.isArray(tree) ? tree.flatMap(visibleNodes) : [tree, ...visibleNodes(tree.props?.children)];
+}
+
+test('EVP-303 keeps project options while loading and shows only the latest project response', async () => {
+ const {page,requests}=deferredStatistics();
+ const projectControl = tree => nodes(tree).find(node=>node.type==='ProjectFilter');
+ page.render();await page.load();
+ requests[0].complete(100);await settleStatistics();
+ let tree=page.render();
+ assert.equal(text(visibleNodes(tree).find(node=>node.props?.className==='stats-number' && text(node)==='100')),'100');
+ projectControl(tree).props.onChange({projectIds:['a'],withoutProject:false});
+ tree=page.render();
+ assert.equal(projectControl(tree).props.options.length,2);
+ assert.equal(projectControl(tree).props.selection.projectIds[0],'a');
+ assert.ok(!visibleNodes(tree).some(node=>node.props?.className==='stats-number'));
+ await page.load();
+ projectControl(page.render()).props.onChange({projectIds:['a','b'],withoutProject:false});
+ assert.equal(requests[1].signal.aborted,true);
+ page.render();await page.load();
+ requests[2].complete(42);await settleStatistics();
+ requests[1].complete(69);await settleStatistics();
+ tree=page.render();
+ const values=visibleNodes(tree).filter(node=>node.props?.className==='stats-number').map(text);
+ assert.ok(values.includes('42'));
+ assert.ok(!values.includes('69'));
+ assert.deepEqual(new URL(page.window.location.href).searchParams.getAll('project_ids[]'),['a','b']);
+});
+
+test('EVP-303 changing projects reapplies the committed custom dates without submitting the draft', async () => {
+ const {page,requests}=deferredStatistics();
+ const dateInputs = () => nodes(page.render()).filter(node=>node.type==='input'&&node.props.type==='date');
+ const submitRange = () => nodes(page.render()).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});
+ page.render();await page.load();
+ requests[0].complete(100);await settleStatistics();
+ nodes(page.render()).find(node=>node.type==='button'&&text(node)==='Personalizado').props.onClick();
+ dateInputs()[0].props.onChange({target:{value:'2026-07-01'}});
+ dateInputs()[1].props.onChange({target:{value:'2026-07-19'}});
+ submitRange();
+ page.render();await page.load();
+ requests[1].complete(50);await settleStatistics();
+ dateInputs()[0].props.onChange({target:{value:'2026-07-03'}});
+ const choose = nodes(page.render()).find(node=>node.type==='ProjectFilter');
+ choose.props.onChange({projectIds:['b'],withoutProject:true});
+ page.render();await page.load();
+ assert.equal(requests[2].filters.projectIds[0],'b');
+ assert.equal(requests[2].filters.withoutProject,true);
+ assert.equal(requests[2].filters.from,'2026-07-01');
+ assert.equal(requests[2].filters.to,'2026-07-19');
+ assert.equal(dateInputs()[0].props.value,'2026-07-03');
+ requests[2].complete(25);await settleStatistics();
+ submitRange();
+ page.render();await page.load();
+ assert.equal(requests[3].filters.from,'2026-07-03');
+ assert.equal(requests[3].filters.projectIds[0],'b');
+});
 test('EVP-76 real data still denies advisors and local users; only API admins/managers can load',async()=>{
  for(const [source,apiRole,allowed] of [['api','SALES_ADVISOR',false],['local','TENANT_ADMIN',false],['api','TENANT_ADMIN',true],['api','SALES_MANAGER',true]]){
   const page=statisticsPage({mock:false,user:{source,apiRole,role:allowed?'ADMIN':'ADVISOR'}});
@@ -219,7 +310,7 @@ test('EVP-208 Tabla retains the monthly planilla and renders every chart section
  assert.ok(nodes(tree).filter(node => node.props.role === 'region' && node.props.tabIndex === 0).length >= 14);
  assert.match(text(namedTable(tree, 'Cartera actual por asesor (hoy)')), /Sin asignar/);
  assert.match(text(namedTable(tree, 'Fichas cargadas por proyecto')), /Varios proyectos/);
- assert.match(text(tree), /«Varios proyectos» agrupa fichas con interés activo en más de un proyecto\. Cada ficha se cuenta una sola vez\./);
+ assert.match(text(tree), /«Varios proyectos» agrupa fichas con vínculos vigentes en más de un proyecto visible\. Cada ficha se cuenta una sola vez\./);
 });
 
 test('EVP-208 Tabla uses the same date bins and totals as the evolution chart for a day, week, and month', async () => {

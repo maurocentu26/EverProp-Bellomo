@@ -51,7 +51,7 @@ export function statisticsIndicators(total: CommercialMetrics, periodText: strin
     { label: "Leads ingresados", value: formatNumber(total.leads), detail: `${countLabel(total.leads, "lead nuevo", "leads nuevos")} ${periodText}` },
     {
       label: "Cierres del período", value: formatNumber(total.period_won),
-      detail: `${countLabel(total.period_won, "cierre ganado", "cierres ganados")} con fecha registrada · conversión ${formatPercent(total.conversion)}`,
+      detail: `${countLabel(total.period_won, "cierre ganado", "cierres ganados")} con fecha registrada · conversión de fichas ingresadas ${formatPercent(total.conversion)}`,
     },
     response,
   ];

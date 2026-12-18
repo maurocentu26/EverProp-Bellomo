@@ -3,6 +3,7 @@
 namespace App\Domain\CRM\Http\Controllers;
 
 use App\Domain\CRM\LeadAccessPolicy;
+use App\Domain\CRM\Services\CommercialStatisticsClosings;
 use App\Domain\CRM\Services\CommercialStatisticsTable;
 use App\Domain\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
@@ -97,13 +98,16 @@ final class CommercialStatisticsController
             });
         };
 
-        $attributedLeads = DB::table('leads as l')
+        $stageLeads = DB::table('leads as l')
             ->join('pipeline_stages as s', fn ($j) => $j->on('s.id', '=', 'l.stage_id')->on('s.tenant_id', '=', 'l.tenant_id'))
             ->where('l.tenant_id', $tenantId)
             ->whereNull('l.deleted_at')
-            ->when($stageId !== null, fn ($q) => $q->where('l.stage_id', $stageId))
-            ->when($projectFilter, fn ($q) => $filterProjects($q, 'l'));
+            ->when($stageId !== null, fn ($q) => $q->where('l.stage_id', $stageId));
 
+        $attributedLeads = (clone $stageLeads)->when($projectFilter, fn ($q) => $filterProjects($q, 'l'));
+        $selectedProjectIds = $projectFilter ? $projectIds : null;
+        $closings = (new CommercialStatisticsClosings($tenantId, $advisorId, $advisorOnlyUnassigned, $selectedProjectIds, $withoutProject))
+            ->query($stageLeads, $attributedLeads);
         $baseLeads = (clone $attributedLeads)
             ->when($advisorId !== null, fn ($q) => $q->where('l.assigned_user_id', $advisorId))
             ->when($advisorOnlyUnassigned, fn ($q) => $q->whereNull('l.assigned_user_id'));
@@ -119,11 +123,10 @@ final class CommercialStatisticsController
             $seriesStart = $fromDate;
         } else {
             $today = CarbonImmutable::now('America/Argentina/Buenos_Aires')->startOfDay();
-            $bounds = (clone $baseLeads)
-                ->selectRaw('MIN(l.created_at) as min_created, MIN(l.won_at) as min_won, MAX(l.created_at) as max_created, MAX(l.won_at) as max_won')
-                ->first();
-            $minCandidates = $bounds === null ? [] : array_filter([$bounds->min_created ?? null, $bounds->min_won ?? null], fn ($v): bool => $v !== null);
-            $maxCandidates = $bounds === null ? [] : array_filter([$bounds->max_created ?? null, $bounds->max_won ?? null], fn ($v): bool => $v !== null);
+            $bounds = (clone $baseLeads)->selectRaw('MIN(l.created_at) as min_created, MAX(l.created_at) as max_created')->first();
+            $closingBounds = (clone $closings)->select([])->selectRaw('MIN(l.won_at) as min_won, MAX(l.won_at) as max_won')->first();
+            $minCandidates = array_filter([$bounds->min_created ?? null, $closingBounds->min_won ?? null], fn ($v): bool => $v !== null);
+            $maxCandidates = array_filter([$bounds->max_created ?? null, $closingBounds->max_won ?? null], fn ($v): bool => $v !== null);
             $fromDate = null;
             foreach ($minCandidates as $raw) {
                 $day = CarbonImmutable::parse((string) $raw, 'UTC')->setTimezone('America/Argentina/Buenos_Aires')->startOfDay();
@@ -174,7 +177,6 @@ final class CommercialStatisticsController
         $followed = DB::table('lead_follow_ups')->where('tenant_id', $tenantId)->whereColumn('lead_id', 'l.id')->where('type', '<>', 'note');
         $leads = (clone $baseLeads)
             ->where(fn ($q) => $q->where(fn ($q) => $q->where('l.created_at', '>=', $from)->where('l.created_at', '<', $to))
-                ->orWhere(fn ($q) => $q->where('l.won_at', '>=', $from)->where('l.won_at', '<', $to))
                 ->orWhere(fn ($q) => $q->where('s.code', 'WON')->whereNull('l.won_at')))
             ->select(['l.assigned_user_id', 'l.created_at', 'l.won_at', 'l.source_kind', 's.code'])
             ->when($portfolioAvailable, fn ($q) => $q->addSelect('l.in_portfolio'))
@@ -196,16 +198,19 @@ final class CommercialStatisticsController
                 $rows[$key]['attended'] += (int) $lead->attended;
                 $rows[$key]['in_portfolio'] += $portfolioAvailable && (bool) $lead->in_portfolio ? 1 : 0;
             }
-            if ($lead->code === 'WON') {
-                $rows[$key]['undated_won'] += $lead->won_at === null ? 1 : 0;
-                if ($lead->won_at !== null && $lead->won_at >= $from && $lead->won_at < $to) {
-                    $date = CarbonImmutable::parse($lead->won_at, 'UTC')->setTimezone('America/Argentina/Buenos_Aires')->toDateString();
-                    if (isset($series[$date])) {
-                        $series[$date]['period_won']++;
-                    }
-                    $rows[$key]['period_won']++;
-                }
+            if ($lead->code === 'WON' && $lead->won_at === null) {
+                $rows[$key]['undated_won']++;
             }
+        }
+
+        $periodClosings = (clone $closings)->where('l.won_at', '>=', $from)->where('l.won_at', '<', $to);
+        foreach ($periodClosings->cursor() as $closing) {
+            $key = isset($rows[$closing->advisor_id ?? 0]) ? ($closing->advisor_id ?? 0) : 0;
+            $date = CarbonImmutable::parse($closing->won_at, 'UTC')->setTimezone('America/Argentina/Buenos_Aires')->toDateString();
+            if (isset($series[$date])) {
+                $series[$date]['period_won']++;
+            }
+            $rows[$key]['period_won']++;
         }
 
         // Conversations are not leads: project and stage apply through a lead of the same contact (same lead for both),
@@ -325,7 +330,7 @@ final class CommercialStatisticsController
         if ($request->boolean('include_table')) {
             $tableFrom = $allTime ? $toDate->subDay()->startOfMonth()->subMonths(11) : $fromDate;
             $data['table'] = (new CommercialStatisticsTable($tenantId, $tableFrom, $toDate, $advisorId, $advisorOnlyUnassigned))
-                ->build($attributedLeads, $baseLeads, $advisorLabels, $stageId !== null || $projectFilter);
+                ->build($attributedLeads, $baseLeads, $closings, $advisorLabels, $stageId !== null || $projectFilter, $selectedProjectIds);
         }
 
         return response()->json(['data' => $data]);
