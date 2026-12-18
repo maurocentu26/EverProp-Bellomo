@@ -308,7 +308,8 @@ final class AgentCoordinator
         $terminalTools = ! $copilot && $context->handoff === null && count($toolUses) < (int) config('agent.max_tool_calls')
             && array_diff(array_column($toolUses, 'name'), self::COPILOT_TOOLS) === []
             ? array_values(array_filter($definitions, fn (array $d): bool => $d['name'] === 'derivar_a_asesor')) : [];
-        $final = $this->call($context, $system, $messages, $terminalTools, $maxOut, $terminalTools !== [], $trace, $usage);
+        $finalSystem = $system."\n\n".$this->prompts->finalPhase($terminalTools !== []);
+        $final = $this->call($context, $finalSystem, $messages, $terminalTools, $maxOut, $terminalTools !== [], $trace, $usage);
         $terminalUses = $final->toolUses();
         // EVP-259: after a lookup (only lookups ran, so nothing was saved and nobody was called) the model may ask for the
         // lookup again, but this is the last call. Nothing runs: the visitor is asked to repeat it and the next turn
@@ -323,6 +324,12 @@ final class AgentCoordinator
         }
         if ($terminalUses !== []) {
             if ($terminalTools === [] || count($terminalUses) !== 1 || $terminalUses[0]['name'] !== 'derivar_a_asesor') {
+                // Only a known tool name and server-owned reason: a rejected proposal may contain private text.
+                $name = count($terminalUses) === 1 ? $terminalUses[0]['name'] : '';
+                $trace['tools'][] = ['name' => in_array($name, array_column($definitions, 'name'), true) ? $name : 'UNKNOWN_TOOL',
+                    'ok' => false, 'code' => 'INVALID_TERMINAL_TOOL', 'replayed' => false,
+                    'reason' => $terminalTools === [] ? 'No hay herramientas permitidas en la fase final.'
+                        : (count($terminalUses) !== 1 ? 'Se esperaba una sola herramienta terminal.' : 'Herramienta no permitida en la fase final.')];
                 throw new LlmFailure('INVALID_TERMINAL_TOOL', retryable: false, billable: false);
             }
             $use = $terminalUses[0];
