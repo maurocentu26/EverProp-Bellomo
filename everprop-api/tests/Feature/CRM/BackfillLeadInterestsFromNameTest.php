@@ -106,6 +106,23 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         ], (array) $longContact);
     }
 
+    public function test_apply_removes_outer_separators_before_storing_the_first_name(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $project = $this->project($tenant, 'Loteo Los Arenales');
+        $prefix = $this->lead($tenant, "- Ana María\tArenales");
+        $suffix = $this->lead($tenant, '(Loteo Arenales) Sofía del Valle |');
+
+        $rows = $this->runCommand($tenant, apply: true);
+
+        $this->assertSame(['Ana María', 'CREAR'], array_slice($rows[$prefix->public_id], 2));
+        $this->assertSame(['Sofía del Valle', 'CREAR'], array_slice($rows[$suffix->public_id], 2));
+        $this->assertDatabaseHas('contacts', ['id' => $prefix->contact_id, 'display_name' => 'Ana María', 'first_name' => 'Ana']);
+        $this->assertDatabaseHas('contacts', ['id' => $suffix->contact_id, 'display_name' => 'Sofía del Valle', 'first_name' => 'Sofía']);
+        $this->assertDatabaseHas('leads', ['id' => $prefix->id, 'title' => 'Interés: Ana María']);
+        $this->assertDatabaseHas('lead_interests', ['lead_id' => $prefix->id, 'project_id' => $project, 'property_id' => null]);
+    }
+
     public function test_dry_run_preserves_personal_particles_and_prefers_the_complete_project_name(): void
     {
         $tenant = Tenant::factory()->create();

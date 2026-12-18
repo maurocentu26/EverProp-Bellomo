@@ -113,8 +113,9 @@ final class LeadNameProjectMatcher
                 break;
             }
         }
-        $left = (string) preg_replace('~[\s,\-–—|/;_:]+$~u', '', $left);
-        $right = (string) preg_replace('~^[\s,\-–—|/;_:]+~u', '', $right);
+        $boundarySeparators = '~^[\s,\-–—|/;_:]+|[\s,\-–—|/;_:]+$~u';
+        $left = (string) preg_replace($boundarySeparators, '', $left);
+        $right = (string) preg_replace($boundarySeparators, '', $right);
 
         return trim((string) preg_replace('/\s+/u', ' ', "$left $right"));
     }

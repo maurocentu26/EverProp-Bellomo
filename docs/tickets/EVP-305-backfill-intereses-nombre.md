@@ -1,6 +1,6 @@
 # EVP-305 — Recuperar intereses inmobiliarios escritos en el nombre
 
-Rama `ticket/EVP-305-backfill-intereses-nombre` · 2026-12-17 · Codex para Álvaro Ruggeri
+Rama `ticket/EVP-305-backfill-intereses-nombre` · 2026-12-18 · Codex para Álvaro Ruggeri
 
 ## 1. Alcance
 
@@ -21,9 +21,21 @@ Se usa el nombre visible de la ficha y las referencias existentes del tenant. El
 
 ## 4. Verificación
 
-Se usó Docker con PHP 8.4 y MySQL 8.4. La simulación sintética de tres fichas reportó **2 `CREAR`**, **1 `SIN_COINCIDENCIA`** y cero escrituras. No se llevó a cabo una simulación con datos de Bellomo.
+La simulación sintética de tres fichas reportó **2 CREAR**, **1 SIN_COINCIDENCIA** y cero escrituras.
 
-- `php artisan test tests/Feature/CRM/BackfillLeadInterestsFromNameTest.php tests/Feature/CRM/LeadInterestsTest.php`. **21 aprobadas, 270 aserciones**. Las nuevas pruebas reprodujeron las dos fallas señaladas y verifican que `--apply` preserve nombre, interés y auditoría en coincidencias ambiguas. También comprueban creación con la mención completa, fases precisas, exclusión de proyectos dados de baja, idempotencia, rollback, CSV, aislamiento entre tenants y denegación de aplicación sin confirmación.
+**Repetición con datos de Bellomo del 18/12/2026 a las 13:05 ART.** Se exportaron en solo lectura los campos requeridos de los **1.269 leads no eliminados** y sus contactos, más el catálogo de **28 proyectos no eliminados**. El VPS no tenía la tabla de intereses y no se encontraron vínculos previos de unidad para estas fichas. La copia se probó en Docker aislado con PHP 8.4 y MySQL 8.4.10, tras aplicar localmente el forward de intereses.
+
+| Resultado | Fichas | Verificación en la copia |
+| --- | ---: | --- |
+| CREAR | 605 | Interés de venta sin unidad y nombre limpio guardado. |
+| NOMBRE_NO_LIMPIABLE | 290 | Interés de venta sin unidad y nombre original conservado. |
+| AMBIGUO | 200 | Ficha intacta, para revisión manual. |
+| SIN_COINCIDENCIA | 174 | Ficha intacta. |
+| YA_TENÍA | 0 | Sin intereses previos en la copia de origen. |
+
+El ensayo inicial encontró **11 guiones iniciales guardados como nombre de pila**. Se corrigió la limpieza de separadores exteriores y se repitió el ensayo desde la misma copia. Los **11 casos** quedaron corregidos y el total se mantuvo en **895 intereses**, cada uno con auditoría. En las 605 fichas limpiadas se verificaron el nombre visible, la primera palabra y el título derivado. La simulación y una segunda ejecución no cambiaron el estado de la base. Producción solo se consultó y se retiró la copia temporal al terminar.
+
+- `php artisan test tests/Feature/CRM/BackfillLeadInterestsFromNameTest.php tests/Feature/CRM/LeadInterestsTest.php`. **22 aprobadas, 278 aserciones**. La regresión de separadores falló antes de la corrección y pasó después. Las demás pruebas verifican que `--apply` preserve nombre, interés y auditoría en coincidencias ambiguas. También comprueban creación con la mención completa, fases precisas, exclusión de proyectos dados de baja, idempotencia, rollback, CSV, aislamiento entre tenants y denegación de aplicación sin confirmación.
 - Pint global aprobó 397 archivos en la entrega anterior. Pint y PHPStan dirigidos aprobaron el detector y sus pruebas modificadas. El PHPStan global anterior detectó un hallazgo preexistente en `tests/Feature/AgentRuntime/AgentTurnTest.php:1644` (`Queue::clear()` fuera de la interfaz de cola). Esa línea coincide con `develop`.
 - La revisión independiente confirmó que el comando termina el procesamiento de la ficha ambigua antes de escribir. Las lecturas, los bloqueos y la auditoría mantienen el mismo alcance por tenant. Las pruebas negativas verifican un proyecto y una ficha ajenos y protegen contactos compartidos.
 
@@ -36,7 +48,7 @@ umask 077
 php artisan leads:backfill-interests-from-name --tenant='<id>' > simulacion-evp305.csv
 ```
 
-Revisar el CSV, sobre todo las coincidencias ambiguas y los nombres que requieren decisión manual. Antes de ejecutar en producción, verificar que `2026-11-21.001_lead_interests.sql` esté aplicado y que EVP-301 forme parte de la versión desplegada. Obtener autorización expresa y verificar un backup de `leads`, `contacts` y `lead_interests`. Ejecutar en una ventana con el catálogo estable. El comando pide confirmar estos pasos en producción y rechaza por defecto la confirmación.
+Revisar el CSV, sobre todo las coincidencias ambiguas y los nombres que requieren decisión manual. Al 18/12/2026, la tabla de intereses todavía no existe en producción. Antes de ejecutar allí, verificar que `2026-11-21.001_lead_interests.sql` esté aplicado y que EVP-301 forme parte de la versión desplegada. Obtener autorización expresa y verificar un backup de `leads`, `contacts` y `lead_interests`. Ejecutar en una ventana con el catálogo estable. El comando pide confirmar estos pasos en producción y rechaza por defecto la confirmación.
 
 ```sh
 php artisan leads:backfill-interests-from-name --tenant='<id>' --apply > aplicada-evp305.csv
