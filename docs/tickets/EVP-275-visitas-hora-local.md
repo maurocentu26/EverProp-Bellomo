@@ -91,6 +91,6 @@ Al integrar, conservar ambos lados en `AgentCoordinator.php` (con EVP-268) y en 
 
 Ramiro definió que la visita se pide directo, sin buscar antes la unidad, que es lo que ya dice el prompt. CRM-004 no se cambia en este ticket porque es un caso ciego: queda para que el dueño del dataset le saque `tools_any` según esta decisión. En la corrida real de la noche siguió en 0 de 4 solo por esa exigencia; en todas, el modelo pidió la visita directo.
 
-Sigue abierto: qué hacer cuando el cliente da solo la hora de inicio («a las 10»). Hoy el modelo completa de 10 a 11 aunque el prompt le pide no inventar la duración. Falta decidir si se acepta esa hora por defecto o si se pregunta.
+Hora de fin, también definida por Ramiro: si el cliente da solo la hora de inicio («a las 10»), se le pregunta hasta qué hora antes de pedir la visita. No se toma una duración por defecto. El prompt ya lo indica («Si falta el fin de la franja, preguntalo antes de solicitar: no inventes su duración»), pero en todas las corridas reales el modelo completó de 10 a 11. Hacer cumplir esa regla queda para un ticket aparte, que tiene que cambiar la conducta y probarla con el modelo real. Con esta decisión, CRM-004 pasa a esperar una pregunta por la hora de fin y ninguna visita en el primer turno, en lugar de `solicitar_visita`.
 
 Con el contrato definido, el PR pasa a revisión.
