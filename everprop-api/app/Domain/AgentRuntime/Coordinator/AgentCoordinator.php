@@ -541,15 +541,18 @@ final class AgentCoordinator
             fn ($selector): bool => is_string($selector) && in_array($selector, $selectors, true)));
         // Match the resolver's lowercase lookup exactly: an uppercase duplicate must not authorize another tenant.
         $hosts = array_values(array_filter($hosts, fn ($host): bool => is_string($host) && $host === strtolower($host)));
-        $check = function (string $part, array $requested = [], ?string $factsText = null) use ($context, $trace, $draft, $visitor, $locations, $allowed, $hosts, &$facts): array {
+        $check = function (string $part, array $requested = [], ?string $factsText = null) use ($context, &$trace, $draft, $visitor, $locations, $allowed, $hosts, &$facts): array {
             // EVP-200: no tool price is ever evidence. EVP-261: financing is on only with sources of allowed projects.
             $financing = $draft ? [] : ($trace['financing'] ?? []);
 
-            return $this->guard->check($part, [], $trace['knowledge'] ?? [],
+            $violations = $this->guard->check($part, [], $trace['knowledge'] ?? [],
                 $trace['visit_requested'] ?? false, $draft, outOfHours: ! $draft && $this->back($context->tenantId) !== null,
                 visitorMessages: $visitor, requested: $requested, facts: $facts, inventoryChecked: $trace['inventory_checked'] ?? false,
                 locations: $locations, notFound: $trace['not_found'] ?? [], serverTexts: $allowed, factsText: $factsText, allowedHosts: $hosts,
                 financingAllowed: $financing !== [], financingKnowledge: $financing, closedProjects: $trace['closed_projects'] ?? []);
+            $trace['guard_details'] = [...($trace['guard_details'] ?? []), ...$this->guard->diagnostics()];
+
+            return $violations;
         };
 
         if (! $draft && $text === app(ContactConfirmation::class)->summary($context)) {
@@ -578,7 +581,11 @@ final class AgentCoordinator
             $nameViolations = $nameLine === '' ? [] : $this->guard->check($nameLine, [], $trace['knowledge'] ?? [],
                 visitorMessages: $visitor, facts: $facts, inventoryChecked: $trace['inventory_checked'] ?? false,
                 locations: [], notFound: $trace['not_found'] ?? [], serverTexts: $allowed, allowedHosts: $hosts);
-            $violations = [...$check($frame, factsText: $propertyFrame), ...$nameViolations,
+            if ($nameLine !== '') {
+                $trace['guard_details'] = [...($trace['guard_details'] ?? []), ...$this->guard->diagnostics()];
+            }
+            // Only this exact server snapshot has validated coordinates; the name and request are checked separately.
+            $violations = [...$check($propertyFrame), ...$nameViolations,
                 ...($this->guard->commits($request, $asked) ? ['COMMITMENT_CLAIM'] : []),
                 ...$check($request, $asked ? array_slice($visitor, -2) : [])];
         } else {
@@ -593,6 +600,13 @@ final class AgentCoordinator
         if ($this->guard->namesUnitCode($text, array_map('strval', $codes), (string) (last($visitor) ?: ''))) {
             $violations[] = 'UNIT_CODE';
         }
+
+        foreach (array_unique($unknown ? [...$violations, 'UNKNOWN_SOURCE'] : $violations) as $code) {
+            if (! in_array($code, array_column($trace['guard_details'] ?? [], 'code'), true)) {
+                $trace['guard_details'][] = ['code' => $code, 'rule' => $code];
+            }
+        }
+        $trace['guard_details'] = array_values(array_unique($trace['guard_details'] ?? [], SORT_REGULAR));
 
         return [$text, array_values(array_unique($unknown ? [...$violations, 'UNKNOWN_SOURCE'] : $violations))];
     }

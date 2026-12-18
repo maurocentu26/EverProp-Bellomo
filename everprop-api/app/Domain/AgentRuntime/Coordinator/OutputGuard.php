@@ -114,6 +114,15 @@ final class OutputGuard
     /** A regex failed (backtrack limit, invalid UTF-8): check() reports GUARD_ERROR instead of passing the text. */
     private bool $broken = false;
 
+    /** @var list<array{code: string, rule: string}> Closed detector names, never matching text or values. */
+    private array $diagnostics = [];
+
+    /** @return list<array{code: string, rule: string}> */
+    public function diagnostics(): array
+    {
+        return $this->diagnostics;
+    }
+
     /**
      * @param  list<array{amount: string, currency: string}>  $prices  prices returned by tools this turn
      * @param  list<string>  $knowledge  approved knowledge (heading and excerpt) shown to the model this turn
@@ -140,6 +149,7 @@ final class OutputGuard
      */
     public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = []): array
     {
+        $this->diagnostics = [];
         $text = $this->canonical($text, strict: true);
         $evidence = fn (string $item): string => mb_substr($this->canonical($item), 0, self::EVIDENCE_CHARS);
         $knowledge = array_map(fn (string $item): string => $evidence(KnowledgeSafety::evidence($item)), $knowledge);
@@ -174,6 +184,7 @@ final class OutputGuard
             }
             if (! $ok) {
                 $violations[] = 'UNSUPPORTED_AMOUNT';
+                $this->diagnostics[] = ['code' => 'UNSUPPORTED_AMOUNT', 'rule' => 'CURRENCY_AMOUNT'];
                 break;
             }
         }
@@ -188,6 +199,7 @@ final class OutputGuard
             if (! in_array('UNSUPPORTED_AMOUNT', $violations, true)
                 && array_filter($backed, fn (string $b): bool => in_array($digits, explode(' ', $b), true)) === []) {
                 $violations[] = 'UNSUPPORTED_AMOUNT';
+                $this->diagnostics[] = ['code' => 'UNSUPPORTED_AMOUNT', 'rule' => 'BARE_PRICE_CONTEXT'];
             }
         }
         // EVP-200: with quotes and installments not authorized, saying that there are installments, financing, a
@@ -250,6 +262,12 @@ final class OutputGuard
             $violations[] = 'GUARD_ERROR';
         }
         $this->broken = false;
+
+        foreach (array_unique($violations) as $code) {
+            if (! in_array($code, array_column($this->diagnostics, 'code'), true)) {
+                $this->diagnostics[] = ['code' => $code, 'rule' => $code];
+            }
+        }
 
         return array_values(array_unique($violations));
     }
@@ -418,10 +436,11 @@ final class OutputGuard
     {
         $found = [];
         foreach (preg_split('/(?<=[.!?;\n])\s++/u', $text) ?: [] as $sentence) {
-            if ($this->ok(preg_match('/\b(?:precios?|valor(?:es)?+|sale|salen|cuesta|cuestan|vale|valen|arranca|arrancan|desde|lista|contado|presupuesto|lucas|verdes|palos|euros?|cotizaci[oó]n|cotiza)\b|€|\bel\s++metro\b|\bpor\s++(?:m2|m²|metro)/iu', $sentence)) !== 1) {
+            // Lucas is a person's name; only a number followed by "lucas" is the monetary slang.
+            if ($this->ok(preg_match('/\b(?:precios?|valor(?:es)?+|sale|salen|cuesta|cuestan|vale|valen|arranca|arrancan|desde|lista|contado|presupuesto|verdes|palos|euros?|cotizaci[oó]n|cotiza)\b|\b\d[\d.,]*+\s*+(?:(?:mil|k|millones\s++de)\s++)?lucas\b|\ben\s++lucas\b(?=\s*+,?\s*+(?:son|sale|ser[ií]an?|unas|\d))|€|\bel\s++metro\b|\bpor\s++(?:m2|m²|metro)/iu', $sentence)) !== 1) {
                 continue;
             }
-            foreach ($this->matches('/(?<![\p{N}\-\/.,])(\d{1,3}(?:[.,]\d{3})++|\d{4,8}|\d++(?=\s*+(?:mil|lucas|palos|k)\b))(?![\p{N}\-\/]|[.,]\d)(?!\s*+(?:m2|m²|metros|mts|ha\b|hect|km|a[ñn]os?\b|cuot|%|hs\b|horas?\b|dorm|amb|ba[ñn]))/iu', $sentence) as $m) {
+            foreach ($this->matches('/(?<![\p{N}\-\/.,])(\d{1,3}(?:[.,]\d{3})++|\d{4,8}|\d++(?=\s*+(?:mil|lucas|palos|k|millones\s++de\s++lucas)\b))(?![\p{N}\-\/]|[.,]\d)(?!\s*+(?:m2|m²|metros|mts|ha\b|hect|km|a[ñn]os?\b|cuot|%|hs\b|horas?\b|dorm|amb|ba[ñn]))/iu', $sentence) as $m) {
                 $digits = preg_replace('/\D++/', '', (string) $m[1][0]) ?? '';
                 if (preg_match('/^(?:19|20)\d\d$/', $digits) !== 1) {
                     $found[] = $digits;
