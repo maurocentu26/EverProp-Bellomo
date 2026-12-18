@@ -63,6 +63,12 @@ final class ToolGateway
         }
         /** @var array<string, mixed> $arguments */
         try {
+            // Redact before the immutable proposal and idempotency hash: display, confirmation and storage agree.
+            foreach (['notes', 'summary'] as $field) {
+                if (isset($arguments[$field])) {
+                    $arguments[$field] = app(ContactDetails::class)->redactSummary($arguments[$field]);
+                }
+            }
             $arguments = $this->scopeNamedSearch($context, $name, $arguments);
             if (isset($arguments['unit_code'])) {
                 $arguments['unit_code'] = preg_replace('/(?<=\d)\s+(?=[A-Z]$)/u', '', trim($arguments['unit_code']));

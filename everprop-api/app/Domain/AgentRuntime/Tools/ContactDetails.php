@@ -98,6 +98,42 @@ final class ContactDetails
         return '+'.$digits;
     }
 
+    /** Free-text notes never carry contact coordinates; the visitor's own data has dedicated fields. */
+    public function redactSummary(string $text): string
+    {
+        $text = (string) \Normalizer::normalize($text, \Normalizer::FORM_KC);
+        $text = (string) preg_replace('/\p{Cf}/u', '', $text);
+        $text = (string) preg_replace('/(?<![\p{L}\p{N}._%+\-])[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/iu', '[contacto omitido]', $text);
+
+        return (string) preg_replace_callback('/(?<![\p{L}\p{N}])(?:\d{4}[-\/.]\d{2}[-\/.]\d{2}|\d{2}[-\/.]\d{2}[-\/.]\d{4}|(?:\+|\()?[\p{N}](?:[\s().\/-]*[\p{N}]){6,})(?![\p{L}\p{N}])/u', static function (array $match) use ($text): string {
+            [$number, $offset] = $match[0];
+            if (preg_match('/^(?:\d{4}[-\/.]\d{2}[-\/.]\d{2}|\d{2}[-\/.]\d{2}[-\/.]\d{4})$/', $number)) {
+                return $number;
+            }
+            $before = substr($text, 0, $offset);
+            // "Presupuesto de hasta 85.000.000": the nearest label names an amount, even after an earlier "contacto".
+            if (preg_match('/^(?:\d{1,3}(?:\.\d{3})+|\d{5,9})$/', $number) && preg_match('/(?:\b(?:ARS|USD|pesos|d[oó]lares|presupuesto|superficie)|\$)(?:\s*:|\s+(?:es|de|hasta|unos|entre|m[aá]ximo|total|aproximado))*\s*$/iu', $before)) {
+                return $number;
+            }
+            $phoneContext = preg_match('/\b(?:tel[eé]fono|cel(?:ular)?|contacto|whatsapp|dni|documento)\b[^.!?\n]{0,40}$/iu', $before) === 1;
+            if (str_starts_with($number, '+') || str_starts_with($number, '(') || $phoneContext) {
+                return '[contacto omitido]';
+            }
+            $after = substr($text, $offset + strlen($number));
+            // A long amount or measurement is not a phone merely because it has many digits.
+            // Whole thousands ("45.000.000 al contado") are an amount unless something nearby points to a person or a phone.
+            $personal = preg_match('/\b(?:d\.?\s?n\.?\s?i|doc|c[eé]dula|cui[tl]|tel|fijo|n[uú]mero|nro|llam|espos|marido|mujer|herman|hij|padre|madre|vecin|titular|firma)/iu', mb_substr($before, -60).' '.mb_substr($after, 0, 20)) === 1;
+            if (preg_match('/(?:\b(?:ARS|USD|pesos|d[oó]lares|presupuesto|superficie)|\$)\s*$/iu', $before)
+                || (! $personal && preg_match('/^[1-9]\d{0,2}(?:\.\d{3})+\.000$/', $number))
+                || preg_match('/^\s*(?:de\s+)?(?:ARS|USD|pesos|d[oó]lares|presupuesto|m2|metros|hect[aá]reas)\b/iu', $after)) {
+                return $number;
+            }
+
+            // shortcut: redact long unlabeled numbers; use typed fields if further numeric note kinds are needed.
+            return '[contacto omitido]';
+        }, $text, flags: PREG_OFFSET_CAPTURE);
+    }
+
     /**
      * Must run inside the tool transaction.
      *
