@@ -105,6 +105,7 @@ final class AgentTurnTest extends TestCase
         $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $this->trace($f)['guard']);
         $this->assertStringNotContainsString($claim, last($this->visible($f)));
         $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+    }
 
     public function test_lucas_callback_summaries_wait_for_consent_without_a_price_guard(): void
     {
@@ -2400,6 +2401,7 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
         $this->assertSame(0, DB::table('messages')->where('tenant_id', $f['tenant']->id)->where('sender_type', 'BOT')->count());
         $this->assertSame(0, DB::table('outbound_jobs')->where('tenant_id', $f['tenant']->id)->count());
+    }
 
     public function test_social_deictic_reference_without_mapping_never_reaches_model_or_inventory(): void
     {

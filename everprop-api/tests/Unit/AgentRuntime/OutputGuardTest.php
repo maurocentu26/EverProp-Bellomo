@@ -109,6 +109,7 @@ final class OutputGuardTest extends TestCase
             'Tomé nota de lo que dijiste sobre la zona.'] as $reply) {
             $this->assertNotContains('UNSUPPORTED_ACTION_CLAIM', $guard->check($reply, [], []), $reply);
         }
+    }
 
     /** @return array<string, array{string, string}> */
     public static function callbackContactNames(): array
