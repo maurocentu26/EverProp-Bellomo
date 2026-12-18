@@ -151,6 +151,7 @@ final class CommercialStatisticsTableTest extends TestCase
         $this->assertSame([0, 1], collect((array) $result->json('data.table.new_leads_by_project.rows'))->firstWhere('name', 'Sin proyecto')['values']);
 
         $this->getJson($url.'&advisor='.$owner->public_id)->assertOk()
+            ->assertJsonPath('data.total.period_won', 1)
             ->assertJsonPath('data.table.operations_by_advisor.total', 1)
             ->assertJsonPath('data.table.new_leads_by_advisor.total', 0)
             ->assertJsonPath('data.table.interviews', [1, 1]);
@@ -242,9 +243,12 @@ final class CommercialStatisticsTableTest extends TestCase
             ->assertJsonPath('data.table.new_leads_by_advisor.total', 4);
         $this->assertSame(['Varios proyectos' => 1, 'Alfa' => 1, 'Beta' => 2],
             array_column((array) $filtered->json('data.table.new_leads_by_project.rows'), 'total', 'name'));
-        $filtered->assertJsonPath('data.table.operations_by_project.total', 1)
+        $filtered->assertJsonPath('data.total.period_won', 1)
+            ->assertJsonPath('data.table.operations_by_project.total', 1)
             ->assertJsonPath('data.table.operations_by_advisor.total', 1)
             ->assertJsonPath('data.table.operations_by_project.rows.0.name', 'Beta');
+        $this->assertEquals(1, collect((array) $filtered->json('data.series'))->sum('period_won'));
+        $this->getJson(str_replace('&include_table=1', '', $url))->assertOk()->assertJsonPath('data.total.period_won', 1);
         $this->getJson($url.'&stage=TABLE_OPEN')->assertOk()
             ->assertJsonPath('data.table.new_leads_by_project.total', 2)
             ->assertJsonPath('data.table.operations_by_project.total', 0);
@@ -259,6 +263,58 @@ final class CommercialStatisticsTableTest extends TestCase
         $legacyOnly = $this->getJson($url)->assertOk()->assertJsonPath('data.table.new_leads_by_project.total', 3);
         $this->assertSame(['Alfa' => 2, 'Beta' => 1],
             array_column((array) $legacyOnly->json('data.table.new_leads_by_project.rows'), 'total', 'name'));
+    }
+
+    public function test_a_converted_unit_without_a_project_only_counts_as_a_closing_without_project(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $admin = User::factory()->for($tenant)->create(['role_code' => RoleCode::TENANT_ADMIN->value]);
+        $alpha = $this->project($tenant, 'Alfa');
+        $alfaUuid = DB::table('projects')->where('tenant_id', $tenant->id)->where('id', $alpha)->value('public_id');
+        $lead = $this->lead($tenant, 'WON', '2026-10-02 15:00:00', won: '2026-10-04 15:00:00');
+        $this->interest($tenant, $lead, $alpha);
+        $unit = DB::table('properties')->insertGetId([
+            'tenant_id' => $tenant->id, 'project_id' => null, 'public_id' => (string) Str::uuid(),
+            'operation' => 'SALE', 'category' => 'HOUSE', 'title' => 'Unidad sin proyecto', 'city' => 'Salta', 'province' => 'Salta',
+        ]);
+        DB::table('lead_properties')->insert([
+            'tenant_id' => $tenant->id, 'lead_id' => $lead, 'property_id' => $unit, 'status' => 'CONVERTED',
+        ]);
+
+        $this->actingAs($admin)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
+        $url = '/api/v1/admin/commercial-statistics?from=2026-10-01&to=2026-10-31&include_table=1';
+        $this->getJson($url.'&project_id='.$alfaUuid)->assertOk()
+            ->assertJsonPath('data.total.leads', 1)
+            ->assertJsonPath('data.total.period_won', 0)
+            ->assertJsonPath('data.table.operations_by_project.total', 0);
+
+        $this->getJson($url.'&without_project=1')->assertOk()
+            ->assertJsonPath('data.total.leads', 0)
+            ->assertJsonPath('data.total.period_won', 1)
+            ->assertJsonPath('data.table.operations_by_project.rows.0.name', 'Sin proyecto')
+            ->assertJsonPath('data.table.operations_by_project.total', 1);
+        $this->getJson($url.'&without_project=1&project_ids[]='.$alfaUuid)->assertOk()
+            ->assertJsonPath('data.total.leads', 1)
+            ->assertJsonPath('data.total.period_won', 1)
+            ->assertJsonPath('data.table.operations_by_project.rows.0.name', 'Sin proyecto');
+        $this->getJson('/api/v1/admin/commercial-statistics?all_time=1&include_table=1&without_project=1')->assertOk()
+            ->assertJsonPath('data.from', '2026-10-04')
+            ->assertJsonPath('data.total.period_won', 1);
+
+        $namedUnit = DB::table('properties')->insertGetId([
+            'tenant_id' => $tenant->id, 'project_id' => $alpha, 'public_id' => (string) Str::uuid(),
+            'operation' => 'SALE', 'category' => 'LOT', 'title' => 'Unidad de Alfa', 'city' => 'Salta', 'province' => 'Salta',
+        ]);
+        DB::table('lead_properties')->insert([
+            'tenant_id' => $tenant->id, 'lead_id' => $lead, 'property_id' => $namedUnit, 'status' => 'CONVERTED',
+        ]);
+        $this->getJson($url.'&without_project=1&project_ids[]='.$alfaUuid)->assertOk()
+            ->assertJsonPath('data.total.period_won', 1)
+            ->assertJsonPath('data.table.operations_by_project.total', 1)
+            ->assertJsonPath('data.table.operations_by_project.rows.0.name', 'Alfa');
+        $this->getJson($url.'&without_project=1')->assertOk()
+            ->assertJsonPath('data.total.period_won', 1)
+            ->assertJsonPath('data.table.operations_by_project.rows.0.name', 'Sin proyecto');
     }
 
     public function test_protected_portfolio_reconstructs_cycles_and_owners_without_double_counting_months(): void

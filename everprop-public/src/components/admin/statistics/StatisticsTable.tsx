@@ -96,7 +96,7 @@ function MonthlyPlanilla({ table, current, advisor, onAdvisor }: {
     <details className={panelClass}>
       <summary className="cursor-pointer font-semibold">Cómo se calculan estas métricas</summary>
       <div className="mt-4 space-y-3">
-        <p>Las operaciones son cierres ganados con fecha registrada. Se atribuyen al titular de cartera al cierre si hay registro y al asesor asignado en los demás casos. Con el filtro de proyectos, las operaciones vinculadas a una unidad convertida cuentan en el proyecto del cierre cuando está seleccionado.</p>
+        <p>Las operaciones son cierres ganados con fecha registrada. Se atribuyen al titular de cartera al cierre si hay registro y al asesor asignado en los demás casos. Cuando hay una unidad convertida, se usa su proyecto para el filtro. Si la unidad carece de proyecto, el cierre cuenta en «Sin proyecto».</p>
         <p>Las fichas se cuentan por fecha de alta. Las entrevistas son visitas agendadas según su fecha y asesor, excluidas las canceladas. WhatsApp cuenta altas de ese canal.</p>
         <p>La cartera mensual cuenta clientes con protección vigente durante parte del mes. Si cambia el titular, se atribuyen al último titular con protección en ese mes. Los períodos anteriores sin registros disponibles no se pueden reconstruir.</p>
         <p>«–» representa cero. «s/d» señala meses sin datos medibles.</p>

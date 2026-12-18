@@ -43,7 +43,7 @@ final class CommercialStatisticsTable
      * @param  list<int>|null  $projectIds  Null means unfiltered; an empty list means only «Sin proyecto».
      * @return array<string, mixed>
      */
-    public function build(Builder $attributedLeads, Builder $assignedLeads, array $advisors, bool $visitsRequireLead, ?array $projectIds): array
+    public function build(Builder $attributedLeads, Builder $assignedLeads, Builder $closings, array $advisors, bool $visitsRequireLead, ?array $projectIds): array
     {
         $interestsAvailable = Schema::hasTable('lead_interests');
         $portfolioAvailable = Schema::hasTable('lead_portfolios');
@@ -93,43 +93,18 @@ final class CommercialStatisticsTable
             }
         }
 
-        $won = (clone $attributedLeads)->where('s.category', 'WON')->where('l.won_at', '>=', $from)->where('l.won_at', '<', $to)
-            ->select(['l.assigned_user_id', 'l.won_at'])
-            ->selectSub($projectIds === null ? $linkedProjects : $visibleLinks, 'linked_project')
-            ->selectSub((clone $linkedProjects)->where('lp.status', 'CONVERTED'), 'sold_project');
-        if ($projectIds !== null) {
-            $won->selectSub((clone $visibleLinks)->where('lp.status', 'CONVERTED'), 'selected_sold_project');
-        }
+        $won = (clone $closings)->where('l.won_at', '>=', $from)->where('l.won_at', '<', $to)
+            ->selectSub($projectIds === null ? $linkedProjects : $visibleLinks, 'linked_project');
         if ($interestsAvailable) {
             $won->selectSub($projectIds === null ? $interests : $visibleInterests, 'interest_project');
-        }
-        if ($portfolioAvailable) {
-            $snapshot = DB::table('audit_logs as a')
-                ->join('lead_portfolios as wp', fn ($join) => $join->on('wp.tenant_id', '=', 'a.tenant_id')->on('wp.id', '=', 'a.entity_id'))
-                ->where('a.tenant_id', $this->tenantId)->where('a.entity_type', 'LEAD_PORTFOLIO')->where('a.action_code', 'PORTFOLIO_WON')
-                ->whereColumn('wp.lead_id', 'l.id')->whereColumn('a.occurred_at', '>=', 'l.won_at')
-                ->orderBy('a.occurred_at')->orderBy('a.id')
-                ->selectRaw("CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(a.after_json, '$.owner_user_id')), 'null') AS UNSIGNED)")
-                ->limit(1);
-            $won->selectSub($snapshot, 'holder_at_won');
         }
 
         $operationsByAdvisor = $operationsByProject = [];
         foreach ($won->cursor() as $operation) {
-            $owner = (int) ($operation->holder_at_won ?? 0);
-            if (! isset($advisors[$owner]) || $owner === 0) {
-                $owner = (int) ($operation->assigned_user_id ?? 0);
-            }
-            if (! $this->includesAdvisor($owner)) {
-                continue;
-            }
-            $soldProject = $projectIds === null ? $operation->sold_project : $operation->selected_sold_project;
-            // Keep the lead in its cohort, but never credit a converted unit to a different project.
-            if ($operation->sold_project !== null && $soldProject === null) {
-                continue;
-            }
+            $owner = (int) ($operation->advisor_id ?? 0);
+            $owner = isset($advisors[$owner]) ? $owner : 0;
             $month = $this->month($operation->won_at);
-            $project = $soldProject === null ? $this->projectBucket($operation) : (int) $soldProject;
+            $project = $operation->sold_project === null ? $this->projectBucket($operation) : (int) $operation->sold_project;
             $operationsByAdvisor[$owner][$month] = ($operationsByAdvisor[$owner][$month] ?? 0) + 1;
             $operationsByProject[$project][$month] = ($operationsByProject[$project][$month] ?? 0) + 1;
         }
