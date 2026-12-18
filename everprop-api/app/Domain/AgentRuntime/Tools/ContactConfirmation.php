@@ -15,6 +15,17 @@ final class ContactConfirmation
 
     public const PHRASE = 'Confirmo mis datos';
 
+    /** @param list<string> $messages Visitor messages, newest first. */
+    public static function requestsPhoneContact(array $messages): bool
+    {
+        return ContactDetails::requestsPhoneContact($messages);
+    }
+
+    public function phoneRequested(ToolContext $context): bool
+    {
+        return app(ContactDetails::class)->phoneRequested($context);
+    }
+
     /** At least one of these must appear: the word that actually says "yes". */
     private const AFFIRMATIVE = ['si', 'sip', 'dale', 'ok', 'okey', 'okay', 'oka', 'correcto', 'correctos', 'correcta',
         'correctas', 'exacto', 'exactos', 'exacta', 'perfecto', 'perfecta', 'confirmo', 'confirmado', 'confirmados',
@@ -74,6 +85,7 @@ final class ContactConfirmation
      */
     public function requireConfirmed(ToolContext $context, string $tool, array $arguments): void
     {
+        $this->requirePhoneDetails($context, $arguments);
         foreach (['notes', 'contact_name'] as $field) {
             if (isset($arguments[$field])) {
                 // EVP-113: citation marks and invisible characters are never shown in the summary nor stored in the
@@ -103,8 +115,8 @@ final class ContactConfirmation
                 // EVP-247: short and informal; the confirmation itself (a plain "yes" decided here) does not change.
                 $summary = match (true) {
                     // The "yes" confirms every line below (request and property too), so the question names the request.
-                    isset($visible['Teléfono'], $visible['Correo']) => '¿Anoto tu consulta así? Te escribimos a este número o mail.',
-                    isset($visible['Teléfono']) => '¿Anoto tu consulta así? Te escribimos a este número.',
+                    isset($visible['Teléfono'], $visible['Correo']) => '¿Anoto tu consulta así? Te contactamos a este número o mail.',
+                    isset($visible['Teléfono']) => '¿Anoto tu consulta así? Te contactamos a este número.',
                     isset($visible['Correo']) => '¿Anoto tu consulta así? Te escribimos a este mail.',
                     default => '¿Anoto tu consulta así?',
                 };
@@ -143,6 +155,24 @@ final class ContactConfirmation
         });
         if (! $allowed) {
             throw new ToolError('VALIDATION_ERROR', 'Los datos aún no tienen confirmación del cliente. Se mostrará el resumen para confirmar.');
+        }
+    }
+
+    /** @param array<string, mixed> $arguments */
+    public function requirePhoneDetails(ToolContext $context, array $arguments): void
+    {
+        if (! $this->phoneRequested($context)) {
+            return;
+        }
+        $nameMissing = trim((string) ($arguments['contact_name'] ?? '')) === '';
+        $phoneMissing = $context->channelType !== 'WHATSAPP' && trim((string) ($arguments['contact_phone'] ?? '')) === '';
+        if ($nameMissing || $phoneMissing) {
+            $context->contactQuestion = match (true) {
+                $nameMissing && $phoneMissing => '¿Me pasás tu nombre y el teléfono al que querés que te llame un asesor?',
+                $nameMissing => '¿Me pasás tu nombre para que te llame un asesor?',
+                default => '¿A qué teléfono querés que te llame un asesor?',
+            };
+            throw new ToolError('VALIDATION_ERROR', $context->contactQuestion);
         }
     }
 

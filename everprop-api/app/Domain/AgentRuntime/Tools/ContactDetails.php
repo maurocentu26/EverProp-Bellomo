@@ -2,7 +2,9 @@
 
 namespace App\Domain\AgentRuntime\Tools;
 
+use App\Domain\Conversations\Services\InboundMessageService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Contact data the visitor declares in chat. It only fills EMPTY fields of the conversation's own
@@ -16,6 +18,63 @@ final class ContactDetails
         'contact_phone' => ['type' => 'string', 'maxLength' => 32, 'format' => 'phone'],
         'contact_email' => ['type' => 'string', 'maxLength' => 254, 'format' => 'email'],
     ];
+
+    private const CAN = '(?:pueden?|podrian?|podes|podrias|puedes)';
+
+    private const PHONE = '(?:whatsapp|wh?atsap|g?wasapp?|guasap|wsp|wpp|telefono|celular)';
+
+    /**
+     * ponytail: bounded Spanish lexical requests; new phrasings need a regression before extending this detector.
+     *
+     * @param  list<string>  $messages  Visitor messages, newest first; never advisor/profile text.
+     */
+    public static function requestsPhoneContact(array $messages): bool
+    {
+        $refuses = '/\b(?:no|ni|tampoco|nunca)\s+(?:(?:quiero|necesito|quisiera|hace\s+falta|es\s+necesario|que|me|nadie|ningun|un|asesor|gusta|esten|'.self::CAN.')\s+){0,6}llam(?!aron\b|aste\b|o\b)'
+            .'|\bno\s+(?:quiero|necesito|quisiera|acepto)\s+(?:una?\s+|recibir\s+|mas\s+){0,2}llamad[ao]s?\b'
+            .'|(?<!no )\b(?:dejen?|deja|basta|paren|eviten?|evita|sin)\s+(?:de\s+|que\s+)?(?:me\s+)?llam'
+            .'|\bno\s+(?:quiero\s+que\s+)?(?:me\s+)?(?:escrib|contact|mand(?!aron))[^.!?]{0,50}\b'.self::PHONE.'\b'
+            .'|\bno\s+(?:tengo|uso|(?:te\s+|les\s+)?(?:quiero|voy\s+a|puedo)\s+(?:dar|pasar)(?:te|les)?)\s+(?:mi\s+|un\s+|el\s+)?(?:numero|'.self::PHONE.')\b'
+            .'|^(?!.*llam).*\b(?:persona|asesor|alguien)\b.{0,30}\bpor\s+(?:aca|aqui|este\s+chat)\b'
+            .'|\b(?:prefiero|mejor|sigamos|seguimos)\b[^.!?]{0,60}\b(?:(?:por|este)\s+chat|por\s+(?:aca|aqui))\b/';
+        $asks = '/\bllam(?:ame|arme|eme|enme)\b|\bme\s+(?:'.self::CAN.'\s+)?llam(?:e|en|ar|aran|arian|as|es)\b'
+            .'|\bme\s+llaman?\s+(?:una?|alguien|algun|ustedes|al|cuando|manana)\b|\bme\s+llaman\s*$|\bllamen\s+al?\s+(?:mi\s+|este\s+)?(?:\+?\s*\d|numero|'.self::PHONE.')'
+            .'|\b(?:quiero|quisiera|queremos|necesito|prefiero|espero|solicito|me\s+gustaria|me\s+(?:'.self::CAN.'\s+)?(?:peg|hac|hag|d)(?:a|as|an|es|e|en|ar|er)|(?:peg|hac|hag|d)(?:ame|eme|anme|enme))\s+(?:recibir\s+)?(?:una?|su|tu)\s+llamad(?:a|o|ita)\b|\bespero\s+(?:la|el)\s+llamad[ao]\b'
+            .'|\b(?:me\s+(?:'.self::CAN.'\s+)?(?:escrib(?:a|an|as|en|is|ir)|contact(?:e|en|es|ar|an|as))|escrib(?:ime|anme|ame|irme)|contact(?:ame|eme|enme|arme)|comuni(?:cate|quense|quese)\s+conmigo)\b(?:[^.!?]{0,50}\b(?:por|al?|via|mi|este)\s+(?:(?:mi|este|el|numero|de)\s+){0,3}'.self::PHONE.'\b|\s+al\s+\+?\s*\d)'
+            .'|\b(?:me\s+(?:'.self::CAN.'\s+)?mand(?:a|e|en|es|an|as|ar)|mand(?:ame|eme|enme|arme))\s+(?:un\s+)?(?:mensaje\s+(?:por|al?|de)\s+(?:mi\s+)?)?'.self::PHONE.'\b/';
+        foreach ($messages as $message) {
+            $message = strtolower(Str::ascii($message));
+            // "No me llama la atención" is about a property, and "¿no me pueden llamar?" is a polite request.
+            $message = (string) preg_replace('/\bme\s+llam\w+\s+(?:\w+\s+)?la\s+atencion\b/', ' ', $message);
+            $message = (string) preg_replace('/(^|[?.!,;])\s*no\s+(me\s+'.self::CAN.'\s+llamar\b[^.!?]*\?)/', '$1 $2', $message);
+            foreach (array_reverse(preg_split('/[.!?;,\n]+|\b(?:y|pero|sino)\b/', $message) ?: []) as $text) {
+                if (preg_match($refuses, $text)) {
+                    return false;
+                }
+                if (preg_match($asks, $text)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public function phoneRequested(ToolContext $context): bool
+    {
+        $registered = DB::table('tool_executions as e')->join('chatbot_runs as r', fn ($j) => $j->on('r.id', '=', 'e.run_id')->on('r.tenant_id', '=', 'e.tenant_id'))
+            ->where('e.tenant_id', $context->tenantId)->where('e.conversation_id', $context->conversationId)->where('e.status', 'SUCCEEDED')
+            ->where('r.conversation_id', $context->conversationId)->whereIn('e.tool_name', ['registrar_contacto', 'registrar_interes'])
+            ->where('r.id', '<', $context->runId)->max('r.input_sequence');
+        // A persisted, confirmed registration consumes the request; later ordinary handoffs stay unchanged.
+        // Include messages whose agent job was superseded: the request exists before any model run.
+        $first = (int) $registered + 1;
+
+        return self::requestsPhoneContact(DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->whereBetween('sequence', [$first, $context->inputSequence])
+            ->where('direction', 'INBOUND')->where('sender_type', 'CONTACT')->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)
+            ->orderByDesc('sequence')->pluck('text_body')->map(fn ($text): string => (string) $text)->all());
+    }
 
     /** @param array<string, mixed> $arguments */
     public function assertReachable(ToolContext $context, array $arguments): void
