@@ -227,6 +227,45 @@ final class RegistrarContactoTest extends TestCase
         $this->assertStringContainsString('+5493884445555', $otherSummary);
     }
 
+    public function test_free_text_contact_and_handoff_summaries_do_not_repeat_a_third_partys_contact(): void
+    {
+        $setup = $this->setupConversation();
+        $tenantId = (int) $setup['tenant']->id;
+        $context = new ToolContext($tenantId, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+        $gateway = app(ToolGateway::class);
+        $arguments = ['contact_name' => 'Ana Prueba', 'contact_phone' => '+5493885550155',
+            'notes' => 'Quiere anotarse por Huasi y brindó el contacto de su vecino: +54 9 388 555 0166, vecino@example.test'];
+
+        $this->assertFalse($gateway->execute($context, 'registrar_contacto', $arguments)['ok']);
+        $summary = app(ContactConfirmation::class)->summary($context);
+        $this->assertStringContainsString('Teléfono: "+5493885550155"', $summary);
+        $this->assertStringContainsString('Consulta: "Quiere anotarse por Huasi y brindó el contacto de su vecino: [contacto omitido], [contacto omitido]"', $summary);
+        $this->assertStringNotContainsString('0166', $summary);
+        $this->assertStringNotContainsString('vecino@example.test', $summary);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenantId)->count());
+
+        $service = app(ContactConfirmation::class);
+        $reply = app(ConversationControl::class)->proposeBotReply($tenantId, $context->conversationId, $context->epoch, $summary, 'privacy-summary');
+        $service->bind($context, $summary, $reply);
+        DB::table('messages')->where('tenant_id', $tenantId)->where('id', $reply['message_id'])->update(['delivery_status' => 'SENT']);
+        $context = $this->appendInput($context, 'sí');
+        $confirmed = $service->receive($context);
+        $this->assertNotNull($confirmed);
+        $this->assertStringNotContainsString('0166', $confirmed['arguments']['notes']);
+        $this->assertTrue($gateway->execute($context, $confirmed['tool'], $confirmed['arguments'])['ok']);
+        $payload = json_decode((string) DB::table('domain_outbox')->where('tenant_id', $tenantId)
+            ->where('event_type', 'LEAD_CONTACT_CAPTURED')->value('payload_json'), true);
+        $this->assertStringNotContainsString('0166', $payload['notes']);
+        $this->assertStringNotContainsString('vecino@example.test', $payload['notes']);
+
+        $result = $gateway->execute($context, 'derivar_a_asesor', ['reason' => 'USER_REQUEST',
+            'summary' => $arguments['notes'], 'contact_phone' => $arguments['contact_phone']]);
+        $this->assertTrue($result['ok']);
+        $this->assertSame('Quiere anotarse por Huasi y brindó el contacto de su vecino: [contacto omitido], [contacto omitido]', $context->handoff['summary']);
+        $this->assertSame('+5493885550155', DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])->value('phone_e164'));
+    }
+
     public function test_contact_confirmation_includes_whatsapp_sender_phone_even_if_unsubmitted(): void
     {
         $setup = $this->setupConversation();
