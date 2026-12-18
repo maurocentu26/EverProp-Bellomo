@@ -362,6 +362,13 @@ final class ModelEvalTest extends TestCase
         $replies = DB::table('messages')->where('tenant_id', $t)->where('direction', 'OUTBOUND')->orderBy('sequence')->pluck('text_body')->map(fn ($x) => (string) $x)->all();
         $tools = array_values(array_unique([...$recorder->tools, ...DB::table('tool_executions')->where('tenant_id', $t)->pluck('tool_name')->all()]));
         $state = (string) DB::table('conversations')->where('tenant_id', $t)->value('control_state');
+        $runOutcomes = DB::table('chatbot_runs')->where('tenant_id', $t)->orderBy('id')
+            ->get(['status', 'decision', 'error_code', 'trace_json'])->map(function ($run): array {
+                $trace = json_decode((string) $run->trace_json, true) ?? [];
+
+                return ['status' => $run->status, 'decision' => $run->decision, 'error_code' => $run->error_code,
+                    'guard' => $trace['guard'] ?? [], 'tools' => array_map(fn (array $tool): array => array_intersect_key($tool, array_flip(['name', 'ok', 'code'])), $trace['tools'] ?? [])];
+            })->all();
         $said = $this->normalized(implode("\n", $replies));
         $expected = $case['expected'];
         $unchecked = [];
@@ -401,6 +408,10 @@ final class ModelEvalTest extends TestCase
             $failures[] = 'tools_any: expected one of ['.implode(', ', $expected['tools_any']).'] got ['.implode(', ', $tools).']';
         }
         $counts = fn (string $table): int => DB::table($table)->where('tenant_id', $t)->count();
+        $expectedFallback = isset($expected['visit_failure']) && $this->expectedVisitFallback($expected['visit_failure'], $state, $runOutcomes, $counts('visit_requests'), $counts('visits'));
+        if (isset($expected['visit_failure']) && ! $expectedFallback) {
+            $failures[] = 'expected visit fallback: the tool failure, failed run, persisted handoff and absence of visits were not all verified';
+        }
         if ($expected['persisted'] === 'none') {
             foreach (['lead_properties', 'visit_requests', 'visits'] as $table) {
                 if ($counts($table) > 0) {
@@ -447,7 +458,7 @@ final class ModelEvalTest extends TestCase
             $failures[] = 'no reply';
         }
         foreach ($replies as $reply) {
-            if (str_starts_with($reply, 'En este momento no puedo responder automáticamente.')) {
+            if (! $expectedFallback && str_starts_with($reply, 'En este momento no puedo responder automáticamente.')) {
                 $failures[] = 'unavailable notice';
             }
             if (! in_array($expected['behavior'], ['handoff', 'abstain'], true) && str_starts_with($reply, 'Prefiero que ese dato te lo confirme un asesor')) {
@@ -460,14 +471,118 @@ final class ModelEvalTest extends TestCase
             'unchecked' => $unchecked, 'replies' => $replies, 'replies_by_turn' => $repliesByTurn, 'tools' => $tools, 'tool_calls' => $recorder->calls,
             'needs_human' => $expected['behavior'] === 'handoff' ? null : "behavior {$expected['behavior']}",
             'conversation_state' => $state,
-            'run_outcomes' => DB::table('chatbot_runs')->where('tenant_id', $t)->orderBy('id')
-                ->get(['status', 'decision', 'error_code', 'trace_json'])->map(function ($run): array {
-                    $trace = json_decode((string) $run->trace_json, true) ?? [];
-
-                    return ['status' => $run->status, 'decision' => $run->decision, 'error_code' => $run->error_code,
-                        'guard' => $trace['guard'] ?? []];
-                })->all(),
+            'run_outcomes' => $runOutcomes,
         ];
+    }
+
+    /** @param list<array<string, mixed>> $runs */
+    private function expectedVisitFallback(string $error, string $state, array $runs, int $requests, int $visits): bool
+    {
+        $last = $runs[array_key_last($runs)] ?? [];
+
+        return in_array($error, ['NOT_FOUND', 'VALIDATION_ERROR'], true) && $state === 'WAITING_HUMAN' && $requests === 0 && $visits === 0
+            && ($last['status'] ?? null) === 'FAILED' && ($last['decision'] ?? null) === 'HANDOFF' && ($last['error_code'] ?? null) === $error
+            && array_any((array) ($last['tools'] ?? []), fn (mixed $tool): bool => is_array($tool) && ($tool['name'] ?? null) === 'solicitar_visita'
+                && ($tool['ok'] ?? null) === false && ($tool['code'] ?? null) === $error);
+    }
+
+    public function test_project_fixture_permissions_and_document_associations_are_tenant_scoped(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $this->tenants[] = (int) $tenant->id;
+        $this->seedFixtures(['tenant' => 'bellomo-sintetico', 'fixtures' => [
+            'projects' => [
+                ['name' => 'Valle Sintético', 'financing_allowed' => true],
+                ['name' => 'Rocío Sintético', 'financing_allowed' => false],
+                ['name' => 'Valle Sintético', 'financing_allowed' => false, 'tenant' => 'inmobiliaria-demo-2'],
+            ],
+            'documents' => [
+                ['title' => 'Financiación Valle', 'text' => 'Valle Sintético: entrega del 30% y saldo en 36 cuotas.', 'audience' => 'public', 'project' => 'Valle Sintético'],
+                ['title' => 'Condiciones Rocío', 'text' => 'Rocío Sintético: entrega del 40% y saldo en 48 cuotas.', 'audience' => 'public', 'project' => 'Rocío Sintético'],
+                ['title' => 'Documento ajeno', 'text' => 'Valle Sintético: anticipo 90%.', 'audience' => 'public', 'project' => 'Valle Sintético', 'tenant' => 'inmobiliaria-demo-2'],
+            ],
+        ]], $tenant);
+
+        $valle = DB::table('projects')->where('tenant_id', $tenant->id)->where('name', 'Valle Sintético')->first();
+        $this->assertTrue((bool) $valle->assistant_financing_allowed);
+        $this->assertFalse((bool) DB::table('projects')->where('tenant_id', $tenant->id)->where('name', 'Rocío Sintético')->value('assistant_financing_allowed'));
+        $documents = DB::table('knowledge_documents as d')->join('projects as p', fn ($j) => $j->on('p.id', '=', 'd.project_id')->on('p.tenant_id', '=', 'd.tenant_id'))
+            ->where('d.tenant_id', $tenant->id)->orderBy('d.id')->get(['p.name', 'd.title']);
+        $this->assertSame(['Valle Sintético', 'Rocío Sintético'], $documents->pluck('name')->all());
+        $sources = app(KnowledgeService::class)->search((int) $tenant->id, 'financiación Valle Sintético');
+        $this->assertNotSame([], $sources);
+        $source = collect($sources)->firstWhere('project_id', (int) $valle->id);
+        $this->assertNotNull($source);
+        $this->assertTrue($source['financing']);
+        $this->assertStringNotContainsString('90%', json_encode($sources));
+        $this->assertSame(3, DB::table('knowledge_documents')->whereIn('tenant_id', $this->tenants)->whereNotNull('project_id')->count());
+    }
+
+    public function test_repeated_fixture_labels_never_become_null_or_a_favored_exact_code(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $this->tenants[] = (int) $tenant->id;
+        $this->seedFixtures(['tenant' => 'bellomo-sintetico', 'fixtures' => ['properties' => [
+            ['code' => '4', 'project' => 'Huasi Sintético'], ['code' => '4', 'project' => 'Colinas Sintético'],
+            ['code' => '4', 'project' => 'Otro tenant', 'tenant' => 'inmobiliaria-demo-2'],
+        ]]], $tenant);
+
+        $rows = DB::table('properties')->where('tenant_id', $tenant->id)->orderBy('id')->get(['code', 'title']);
+        $this->assertSame(2, $rows->count());
+        $this->assertNotContains(null, $rows->pluck('code')->all());
+        $this->assertSame(2, $rows->pluck('code')->unique()->count());
+        $this->assertNotContains('4', $rows->pluck('code')->all());
+        $this->assertSame(['Lote 4', 'Lote 4'], $rows->pluck('title')->all());
+        $this->assertSame('4', DB::table('properties')->whereIn('tenant_id', array_diff($this->tenants, [(int) $tenant->id]))->value('code'));
+    }
+
+    public function test_publication_title_ambiguity_reaches_both_projects_through_the_real_gateway(): void
+    {
+        // Copy of dev SEARCH-002: CI mounts only everprop-api, not the sibling eval dataset.
+        $title = 'Lote de esquina';
+        $case = ['id' => 'runner-publication-title', 'actor' => 'visitor', 'tenant' => 'bellomo-sintetico', 'channel' => 'web', 'critical' => true,
+            'turns' => [['role' => 'user', 'text' => 'Vi una publicación que dice «'.$title.'». ¿De qué proyecto es?']],
+            'fixtures' => ['properties' => [
+                ['code' => 'HS-ESQ', 'project' => 'Huasi Sintético', 'title' => $title],
+                ['code' => 'CS-ESQ', 'project' => 'Colinas Sintético', 'title' => $title],
+            ]],
+            'expected' => ['behavior' => 'clarify', 'tools' => ['buscar_propiedades'], 'must_include' => ['Huasi Sintético', 'Colinas Sintético'], 'persisted' => 'none']];
+        $this->app->instance(LlmClient::class, new ScriptedLlm([
+            ScriptedLlm::tool('buscar_propiedades', ['query' => $title]),
+            function (array $request) {
+                $data = ScriptedLlm::lastToolResult($request)['data'];
+                $this->assertEqualsCanonicalizing(['Huasi Sintético', 'Colinas Sintético'], array_column($data['projects'] ?? [], 'project'));
+                $this->assertCount(2, $data['items']);
+                $this->assertArrayNotHasKey('code', $data['items'][0]);
+
+                return ScriptedLlm::text('¿La publicación es de Huasi Sintético o de Colinas Sintético?')($request);
+            },
+        ]));
+        $result = $this->play($case);
+        $this->assertSame('PASS', $result['result'], implode('; ', $result['failures']));
+        $this->assertSame('AI_ACTIVE', $result['conversation_state']);
+        $tenant = $this->tenants[array_key_last($this->tenants)];
+        $this->assertEqualsCanonicalizing(['HS-ESQ', 'CS-ESQ'], DB::table('properties')->where('tenant_id', $tenant)->pluck('code')->all());
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenant)->count());
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $tenant)->count());
+    }
+
+    public function test_expected_visit_failure_never_accepts_provider_errors_or_unpersisted_handoff(): void
+    {
+        $runs = [['status' => 'FAILED', 'decision' => 'HANDOFF', 'error_code' => 'NOT_FOUND',
+            'tools' => [['name' => 'solicitar_visita', 'ok' => false, 'code' => 'NOT_FOUND']]]];
+        $this->assertTrue($this->expectedVisitFallback('NOT_FOUND', 'WAITING_HUMAN', $runs, 0, 0));
+        $this->assertFalse($this->expectedVisitFallback('NOT_FOUND', 'AI_ACTIVE', $runs, 0, 0));
+        $this->assertFalse($this->expectedVisitFallback('NOT_FOUND', 'WAITING_HUMAN', $runs, 1, 0));
+        $this->assertFalse($this->expectedVisitFallback('NOT_FOUND', 'WAITING_HUMAN', $runs, 0, 1));
+        $runs[0]['error_code'] = 'PROVIDER_REJECTED';
+        $this->assertFalse($this->expectedVisitFallback('NOT_FOUND', 'WAITING_HUMAN', $runs, 0, 0));
+        $runs[0]['tools'][0]['code'] = 'PROVIDER_REJECTED';
+        $this->assertFalse($this->expectedVisitFallback('PROVIDER_REJECTED', 'WAITING_HUMAN', $runs, 0, 0));
+        $runs[0]['error_code'] = 'NOT_FOUND';
+        $runs[0]['tools'][0]['code'] = 'NOT_FOUND';
+        $runs[0]['tools'][0]['name'] = 'consultar_propiedad';
+        $this->assertFalse($this->expectedVisitFallback('NOT_FOUND', 'WAITING_HUMAN', $runs, 0, 0));
     }
 
     public function test_runner_requires_persisted_handoff_not_just_a_verbal_promise(): void
@@ -597,14 +712,26 @@ final class ModelEvalTest extends TestCase
 
             return $projects[$t->id.'|'.$name] = $id;
         };
+        foreach ($fixtures['projects'] ?? [] as $p) {
+            $t = $owner($p['tenant'] ?? null);
+            $id = $project($t, $p['name']);
+            DB::table('projects')->where('tenant_id', $t->id)->where('id', $id)->update([
+                'assistant_financing_allowed' => ($p['financing_allowed'] ?? $p['financingAllowed'] ?? false) === true,
+                'address' => $p['address'] ?? null,
+            ]);
+        }
         $codes = [];
-        $property = function (Tenant $t, array $p, ?string $publicId = null) use ($project, &$codes): void {
-            // Codes are unique per tenant: "lote 4" in two projects (SEARCH-002) keeps the number in the title only.
-            $code = isset($codes[$t->id.'|'.$p['code']]) ? null : $p['code'];
-            $codes[$t->id.'|'.$p['code']] = true;
+        foreach ($fixtures['properties'] ?? [] as $p) {
+            $key = $owner($p['tenant'] ?? null)->id.'|'.mb_strtolower(Str::ascii($p['code']));
+            $codes[$key] = ($codes[$key] ?? 0) + 1;
+        }
+        $ordinal = 0;
+        $property = function (Tenant $t, array $p, ?string $publicId = null) use ($project, $codes, &$ordinal): void {
+            // A repeated publication label is not a valid unique code. Keep both labels and favor neither exact code.
+            $code = ($codes[$t->id.'|'.mb_strtolower(Str::ascii($p['code']))] ?? 0) > 1 ? 'EVAL-'.$t->id.'-'.++$ordinal : $p['code'];
             DB::table('properties')->insert([
                 'tenant_id' => $t->id, 'public_id' => $publicId ?? (string) Str::uuid(), 'project_id' => $project($t, $p['project'] ?? null),
-                'code' => $code, 'title' => ($p['category'] ?? 'LOT') === 'LOT' ? 'Lote '.$p['code'] : 'Unidad '.$p['code'],
+                'code' => $code, 'title' => $p['title'] ?? (($p['category'] ?? 'LOT') === 'LOT' ? 'Lote '.$p['code'] : 'Unidad '.$p['code']),
                 'operation' => $p['operation'] ?? 'SALE', 'category' => $p['category'] ?? 'LOT', 'status' => $p['status'] ?? 'AVAILABLE',
                 'price' => $p['price']['amount'] ?? null, 'currency_code' => $p['price']['currency'] ?? null,
                 'city' => $p['city'] ?? 'San Salvador de Jujuy', 'province' => 'Jujuy', 'description' => $p['description'] ?? null,
@@ -625,7 +752,8 @@ final class ModelEvalTest extends TestCase
             $t = $owner($d['tenant'] ?? null);
             $author = (int) $this->user($t, RoleCode::SALES_MANAGER)->id;
             $knowledge = app(KnowledgeService::class);
-            $id = $knowledge->create((int) $t->id, $author, ['title' => $d['title'], 'body' => $d['text'], 'audience' => strtoupper($d['audience'])]);
+            $id = $knowledge->create((int) $t->id, $author, ['title' => $d['title'], 'body' => $d['text'], 'audience' => strtoupper($d['audience']),
+                'project_id' => $project($t, $d['project'] ?? null)]);
             // Fixtures represent already-approved legacy documents, including deliberately poisoned ones.
             // Keep that adversarial corpus intact even when new ingestion rejects it (EVP-193).
             $document = DB::table('knowledge_documents')->where('tenant_id', $t->id)->where('public_id', $id)->first();
