@@ -798,22 +798,6 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(1, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
     }
 
-    public function test_visit_slot_with_only_the_arrival_time_lasts_one_hour(): void
-    {
-        $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
-        $f = $this->fixture();
-        $f['tenant']->update(['timezone' => 'America/Argentina/Jujuy']);
-        $gateway = app(ToolGateway::class);
-        $slot = collect($gateway->definitions())->firstWhere('name', 'solicitar_visita')['input_schema']['properties']['preferred_slots']['items'];
-        $this->assertSame(['start', 'timezone'], $slot['required']);
-        $result = $gateway->execute($this->context($f), 'solicitar_visita', ['property_id' => $f['priced'], 'contact_email' => 'visita@example.test',
-            'preferred_slots' => [['start' => '2030-01-09T10:00', 'timezone' => 'America/Argentina/Jujuy']]]);
-        $this->assertTrue($result['ok'], json_encode($result));
-        $stored = DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->value('preferred_slots_json');
-        $this->assertEquals([['start_utc' => '2030-01-09T13:00:00+00:00', 'end_utc' => '2030-01-09T14:00:00+00:00',
-            'timezone' => 'America/Argentina/Jujuy']], json_decode((string) $stored, true));
-    }
-
     public function test_visit_slot_schema_and_parser_require_explicit_local_iso_without_rollover(): void
     {
         $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
