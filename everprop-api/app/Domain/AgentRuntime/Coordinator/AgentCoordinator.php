@@ -7,6 +7,8 @@ use App\Domain\AgentRuntime\Llm\LlmClient;
 use App\Domain\AgentRuntime\Llm\LlmFailure;
 use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\AgentRuntime\Tools\ContactConfirmation;
+use App\Domain\AgentRuntime\Tools\ContactDetails;
+use App\Domain\AgentRuntime\Tools\PublicInventory;
 use App\Domain\AgentRuntime\Tools\ToolContext;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
 use App\Domain\Conversations\Exceptions\ConversationConflict;
@@ -228,6 +230,11 @@ final class AgentCoordinator
      */
     private function converse(ToolContext $context, string $channelType, array &$trace, array &$usage, bool $copilot = false): string
     {
+        if (! $copilot && $this->socialReferenceMissing($context)) {
+            $trace['clarification'] = 'SOCIAL_PUBLICATION';
+
+            return '¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste.';
+        }
         $maxIn = (int) config('agent.max_input_tokens');
         $maxOut = (int) config('agent.max_output_tokens');
         $history = $this->history($context);
@@ -336,7 +343,42 @@ final class AgentCoordinator
             return $this->prompts->handoffNotice($this->back($context->tenantId));
         }
 
-        return $this->finalText($final);
+        $text = $this->finalText($final);
+
+        return ! $copilot && $context->handoff === null
+            && array_all($trace['tools'], fn (array $tool): bool => $tool['ok'] && in_array($tool['name'], self::COPILOT_TOOLS, true))
+            ? $this->catalogReply($text, $trace['facts']) : $text;
+    }
+
+    /**
+     * A model cannot negate a positive lookup. Only this turn's public places back the replacement, still screened below.
+     *
+     * @param  list<array<string, mixed>>  $facts
+     */
+    private function catalogReply(string $text, array $facts): string
+    {
+        $denial = false;
+        foreach (preg_split('/[.!?\n]+/u', $text) ?: [] as $sentence) {
+            if (preg_match('/\bno\s+(?:figuran?|aparecen?|hay|encuentro|encontr[eé]|encontramos|tengo|tenemos|cuento|contamos|dispongo|disponemos)\s+(?:con\s+)?(?:informaci[oó]n\s+(?:sobre|de)\s+)?(?:(?:un|ning[uú]n|ninguna|ese|esa|el|la|los|las)\s+)?(?:cat[aá]logos?|publicaci(?:[oó]n|ones)|registros?|propiedad(?:es)?|lotes?|proyectos?|informaci[oó]n(?=\s*$))\b/iu', $sentence)
+                && ! preg_match('/\b(?:precios?|moneda|disponibilidad|cotizaci[oó]n|cuotas?|descuentos?|financiaci[oó]n|condiciones|pagos?)\b/iu', $sentence)) {
+                $denial = true;
+                break;
+            }
+        }
+        if (! $denial) {
+            return $text;
+        }
+        $places = [];
+        foreach ($facts as $fact) {
+            foreach (['project', 'city', 'neighborhood'] as $field) {
+                if (is_string($fact[$field] ?? null) && trim($fact[$field]) !== '') {
+                    $places[] = trim($fact[$field]);
+                }
+            }
+        }
+        $places = array_values(array_unique($places));
+
+        return $places === [] ? $text : 'En el catálogo figuran publicaciones en '.implode(', ', $places).'.';
     }
 
     /**
@@ -788,6 +830,50 @@ final class AgentCoordinator
     private function visitorMessages(ToolContext $context): array
     {
         return array_column(array_filter($this->history($context), static fn (array $turn): bool => $turn['role'] === 'user'), 'content');
+    }
+
+    /** A social event/referral is not an inventory mapping; never pick its referent from a broad lookup. */
+    private function socialReferenceMissing(ToolContext $context): bool
+    {
+        if (! in_array($context->channelType, ['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'], true)) {
+            return false;
+        }
+        $messages = DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', '<=', $context->inputSequence)->where('direction', 'INBOUND')->where('sender_type', 'CONTACT')
+            ->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)->whereNotNull('text_body')
+            ->orderByDesc('sequence')->limit((int) config('agent.history_messages'))->pluck('text_body');
+        $latest = (string) ($messages->first() ?? '');
+        $projectQuestion = preg_match('/\b(?:este|ese|estos|esos)\s+(?:proyecto|loteo)\b/iu', $latest) === 1;
+        $unitQuestion = preg_match('/\b(?:este|ese|esta|esa|estos|esos|estas|esas)\s+(?:lote|unidad|departamento|depto|terreno|casa|local|inmueble|propiedad|publicaci[oó]n|anuncio|historia)\b|\b(?:este|ese|esta|esa)(?=\s*(?:[?!.;,:]|$)|\s+(?:todav[ií]a|sigue|a[uú]n|tiene|se|de|del)\b)/iu', $latest) === 1;
+        if (! $projectQuestion && ! $unitQuestion) {
+            return false;
+        }
+        if (preg_match('/\b(?:hablar|comunicarme|necesito)\b[^.!?\n]{0,60}\b(?:asesor|persona|alguien)\b|\b(?:pasame|derivame)\b[^.!?\n]{0,40}\b(?:asesor|persona|alguien)\b/iu', $latest)
+            || preg_match('/\b(?:anot[aá](?:me)?|registr[aá](?:me)?|guard[aá])\s+(?:mi(?:s)?\s+)?(?:contacto|datos|consulta)\b/iu', $latest)) {
+            return false; // These actions do not choose a unit; existing tools still require their own consent/policy.
+        }
+        if (app(ContactDetails::class)->phoneRequested($context)) {
+            return false; // A callback needs consent/contact details, not a selected unit (EVP-268).
+        }
+        $inventory = app(PublicInventory::class);
+        $unitCode = '(?=[\p{L}\p{N}\-\/]*\p{N})[\p{L}\p{N}]++(?:[\-\/][\p{L}\p{N}]++)*+';
+        foreach ($messages as $message) {
+            preg_match_all('/\b(?:el|la|lote|unidad|departamento|depto|terreno|casa|local|c[oó]digo)\s+('.$unitCode.')(?![\p{L}\p{N}\-\/])/iu', (string) $message, $named);
+            if (preg_match('/^\s*('.$unitCode.')\s*[?!.]?\s*$/u', (string) $message, $bare)) {
+                $named[1][] = $bare[1];
+            }
+            if ($named[1] !== []) {
+                return $inventory->query($context->tenantId)->whereIn('p.code', $named[1])->count('p.id') !== 1;
+            }
+            if ($projectQuestion && preg_match('/\b(?:proyecto|loteo)\s+([\p{L}][\p{L}\p{N} -]{1,159})/iu', (string) $message, $project)) {
+                $name = '%'.addcslashes(trim($project[1]), '%_\\').'%';
+                if ($inventory->query($context->tenantId)->where('pr.name', 'like', $name)->distinct()->count('pr.id') === 1) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

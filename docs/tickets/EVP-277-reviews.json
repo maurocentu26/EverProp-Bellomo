@@ -1,0 +1,1974 @@
+[
+  {
+    "file": "EVP-277-r2-gate-repro.json",
+    "sha256": "3e2eb7dfc7b21166ff81688a8cf6c3d0990145c9f4c8a6a4ca6c1020989ee9d4",
+    "report": {
+      "complex_code": {
+        "text": "¿Me pasás la ubicación de ese lote 73-AP1-1?",
+        "named_codes": [
+          "73"
+        ],
+        "direct_human_exemption": false,
+        "phone_exemption": false
+      },
+      "human_request": {
+        "text": "Necesito un asesor para este lote.",
+        "named_codes": [],
+        "direct_human_exemption": false,
+        "phone_exemption": false
+      },
+      "simple_code": {
+        "text": "¿Me pasás la ubicación de ese lote L-101?",
+        "named_codes": [
+          "L-101"
+        ],
+        "direct_human_exemption": false,
+        "phone_exemption": false
+      }
+    }
+  },
+  {
+    "file": "EVP-277-r2-independent.json",
+    "sha256": "1de2932df87649e1c05bace59244e056806700592641e9e5224e9e6e40533c09",
+    "report": {
+      "ticket": "EVP-277",
+      "reviewer": "/root/guards, independent of author privacy_search",
+      "reviewed_at_utc": "2026-12-15T01:27:45.234774+00:00",
+      "status": "NEEDS_WORK",
+      "scope": "r2 deterministic social-reference gate and ContactDetails callback exemption; no source modifications by reviewer",
+      "profiles": [
+        "llm-security-reviewer",
+        "tenant-isolation-reviewer"
+      ],
+      "base_head": "ee71f27c09b283092f47ca82514b7851c346e1eb",
+      "source_sha256": {
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php": "dc46b26940a99fd57cf0afa39173bd5185fd3bdbd36982d6ed5e7801cfe2f54a",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php": "9e990ae569439296ea60db3fabded6a5eca997cca19c0f5600f2b06d6f2ce18e",
+        "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php": "effa50d99af659ca9aabe2500e04f61cb36c614a9167ae3d778a57059969d19a"
+      },
+      "findings": [
+        {
+          "id": "277-R2-COMPLEX-CODE",
+          "severity": "MEDIO",
+          "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+          "line": 825,
+          "issue": "A valid complex unit code can be cut to its leading digits, causing deterministic clarification before a valid inventory lookup.",
+          "payload": "¿Me pasás la ubicación de ese lote 73-AP1-1?",
+          "observed_lexing": [
+            "73"
+          ],
+          "expected_when_public_unit_exists": "Recognize the complete server-verified public code and let the normal lookup proceed.",
+          "evidence": "EVP-277-r2-gate-repro.json; source control flow returns count(p.code IN [73]) !=1. Regex/helper replay only; no DB execution of this additional vector.",
+          "suggested_regression": "Public own-tenant property code73-AP1-1 -> no clarification; same code only in foreign tenant or hidden -> still clarify.",
+          "security_qualification": "Restrictive functional regression; no observed data leak."
+        },
+        {
+          "id": "277-R2-HUMAN-REQUEST",
+          "severity": "MEDIO",
+          "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+          "line": 816,
+          "issue": "Explicit need for an advisor phrased without hablar/comunicarme/pasame/derivame falls through to publication clarification.",
+          "payload": "Necesito un asesor para este lote.",
+          "observed_lexing": {
+            "direct_human_exemption": false,
+            "phone_exemption": false,
+            "unit_question": true
+          },
+          "expected": "Existing USER_REQUEST flow remains available without forcing publication selection.",
+          "suggested_regression": "Scripted derivar_a_asesor USER_REQUEST is reached for this input while bare desconocido deictic still clarifies.",
+          "security_qualification": "No permission expansion or consent bypass; current code only prevents the valid human-request route."
+        }
+      ],
+      "verified_static": [
+        "Latest/history sources are CONTACT INBOUND within server tenant+conversation and inputSequence bounds.",
+        "Metadata payload mapping and BOT/advisor messages cannot select an inventory unit in this helper.",
+        "Inventory resolution keeps PublicInventory tenant/status/deleted/landing visibility restrictions.",
+        "Phone request helper uses scoped visitor text and prior successful same-conversation registration to consume callback; it does not trust profile or model-declared consent.",
+        "Callback/contact write and explicit-person exemptions that are recognized still run their original policy/consent paths.",
+        "No network/action surface, model budget or schema allowlist expanded."
+      ],
+      "runtime_evidence_by_reviewer": [
+        "EVP-277-r2-gate-repro.json: regex/helper replay of two missing positive paths plus supported L-101 control.",
+        "EVP-277-r2-independent-feature.log: existing three social gate feature tests run with PHP8.4/MySQL8.4 on synthetic DB277; no provider."
+      ],
+      "limits": [
+        "New missing paths were not added to author tests or executed against a seeded DB by this reviewer; control flow and lexical output establish the regression conditions.",
+        "No real Gemini/staging/production run by reviewer.",
+        "Historical NEEDS_WORK: author is tasked with the fixes, requires hash-qualified closure review."
+      ]
+    }
+  },
+  {
+    "file": "EVP-277-r3-closure.json",
+    "sha256": "898ec232a758a92aace009fe987a47c16362fb61322f00b61213648d6fd59539",
+    "report": {
+      "ticket": "EVP-277",
+      "revision": "r3-closure",
+      "reviewer": "/root/social_gate_review; independent of author social_gate_fix",
+      "reviewed_at_utc": "2026-12-15T01:39:28.153899+00:00",
+      "status": "PASS_FOCUSED",
+      "scope": "Closure of the two MEDIO findings from EVP-277-r2-independent.json, and preservation of adjacent tenant/public-inventory, social-reference and contact-priority controls. No global release approval.",
+      "profiles": [
+        "llm-security-reviewer",
+        "tenant-isolation-reviewer",
+        "Ponytail full/review",
+        "Agency Agents Code Reviewer and Reality Checker evidence discipline"
+      ],
+      "base_head": "ee71f27c09b283092f47ca82514b7851c346e1eb",
+      "reviewed_head": "c6e4ac09d53d4555e31e22ca37fe9193fdb30777",
+      "source_freeze_verified": true,
+      "freeze_manifest": "privacy-search/EVP-277-r3-social-verification.json",
+      "source_sha256": {
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php": "0222922d78e58ac8049209741aff360bd9b79e420299ba267418e458578ed0eb",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php": "9e990ae569439296ea60db3fabded6a5eca997cca19c0f5600f2b06d6f2ce18e",
+        "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php": "00698a16693dd37b69bab2598ebcf10d46af8c0b8c7b7450eff32c39f724552f",
+        "everprop-api/app/Domain/AgentRuntime/Tools/PublicInventory.php": "9106a76757f41b5245a3fbd589488932606c300956d2fccc094556f58b56344c",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php": "dd2532656688ee0caf6c929673169f5656cf688418e8ba1e0b1ebbff5c13ffa2",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactConfirmation.php": "fb24f657cc5c0e8350832f93d5f9ae35c1e6db764e9944f3e7855d8c687d4797",
+        "everprop-api/app/Domain/AgentRuntime/Tools/DerivarAAsesor.php": "653be943fb9932e239ca1da1a28f259404f28a96058f343a26a6e84a1ae9d48d"
+      },
+      "tracked_worktree_delta": "",
+      "tracked_staged_delta": "",
+      "observed_untracked": [
+        "docs/tickets/EVP-277-privacidad-contexto-social.md"
+      ],
+      "findings": [],
+      "closures": [
+        {
+          "id": "277-R2-COMPLEX-CODE",
+          "prior_severity": "MEDIO",
+          "status": "CLOSED_ON_REVIEWED_FREEZE",
+          "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+          "lines": [
+            824,
+            826,
+            827,
+            831
+          ],
+          "verified": "The unit token includes complete alphanumeric segments separated by hyphen or slash, requires a digit, and forbids prefix truncation at hyphen/slash boundaries. The unchanged PublicInventory query then counts the exact full code within the server tenant.",
+          "payload": "¿Me pasás la ubicación de ese lote 73-AP1-1?",
+          "independent_observed_named_codes": [
+            "73-AP1-1"
+          ],
+          "regression": "test_social_reference_recognizes_complete_public_codes_without_accepting_a_visible_prefix",
+          "author_runtime_evidence": "GREEN covers 73-AP1-1, 138-LOC-5, AP8, L/101/1 on both social channels, with exact public lookup and no clarification; foreign-tenant, sold, deleted and hidden full codes still clarify even when prefix 73 is public."
+        },
+        {
+          "id": "277-R2-HUMAN-REQUEST",
+          "prior_severity": "MEDIO",
+          "status": "CLOSED_ON_REVIEWED_FREEZE",
+          "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+          "lines": [
+            816,
+            818
+          ],
+          "payload": "Necesito un asesor para este lote.",
+          "verified": "The existing explicit-person exemption now includes necesito. This skips only publication clarification and retains the existing ToolGateway, handoff epoch, output screen and contact-consent paths.",
+          "independent_observed_direct_human_exemption": true,
+          "regression": "test_social_reference_does_not_block_needing_an_advisor_for_an_unmapped_lot",
+          "author_runtime_evidence": "GREEN asserts HANDOFF, a single scripted derivar_a_asesor USER_REQUEST call, WAITING_HUMAN and no lead creation on both social channels."
+        }
+      ],
+      "verified_static": [
+        {
+          "control": "Trusted tenant and visitor messages",
+          "locations": [
+            "AgentCoordinator.php:92",
+            "AgentCoordinator.php:803",
+            "AgentCoordinator.php:806"
+          ],
+          "evidence": "The gate accepts only Instagram/Facebook context and CONTACT INBOUND text scoped by server tenant, current conversation and inputSequence. BOT/advisor text, other conversations, future messages and metadata_json are not mapping sources."
+        },
+        {
+          "control": "Exact public inventory",
+          "locations": [
+            "AgentCoordinator.php:831",
+            "PublicInventory.php:34"
+          ],
+          "evidence": "The exact code query preserves explicit tenant predicate, tenant-correlated project join and hidden-landing exclusion, AVAILABLE status, property deletion exclusion and public project lifecycle."
+        },
+        {
+          "control": "No prefix substitution",
+          "locations": [
+            "AgentCoordinator.php:824",
+            "AgentCoordinator.php:826"
+          ],
+          "evidence": "Possessive full segments plus the final alphanumeric/hyphen/slash exclusion prevent accepting 73 for 73-AP1-1. Independent replay also rejects trailing slash and doubled separator instead of returning a visible prefix."
+        },
+        {
+          "control": "Social unknown reference",
+          "locations": [
+            "AgentCoordinator.php:233",
+            "AgentTurnTest.php:1966",
+            "AgentTurnTest.php:2028"
+          ],
+          "evidence": "Unknown deictic requests still return fixed clarification before model/tools; unchanged regressions cover forged metadata, BOT text and another tenant/conversation."
+        },
+        {
+          "control": "Callback/contact priority",
+          "locations": [
+            "AgentCoordinator.php:98",
+            "AgentCoordinator.php:816",
+            "AgentCoordinator.php:820",
+            "ContactDetails.php:39",
+            "ContactConfirmation.php:57",
+            "ToolGateway.php:61"
+          ],
+          "evidence": "Confirmed registration is consumed before converse/gate; contact-registration and callback exemptions remain before unit lookup. ContactDetails is byte-identical to R2, uses tenant+conversation scoped CONTACT text and consumes only prior successful own-conversation registration. This change grants no contact write or consent by itself; gateway schemas/policies and immutable confirmation stay in place."
+        },
+        {
+          "control": "LLM action/output limits",
+          "locations": [
+            "AgentCoordinator.php:114",
+            "AgentCoordinator.php:285",
+            "AgentCoordinator.php:364",
+            "ToolGateway.php:46",
+            "DerivarAAsesor.php:63"
+          ],
+          "evidence": "No new model/provider/tool/schema/action surface, budget change or bypass of output screening and handoff epoch validation appears in the R3 diff."
+        }
+      ],
+      "independent_execution": {
+        "lexical_replay": {
+          "artifact": "reviews/EVP-277-r3-lexical-replay.json",
+          "php_version": "8.4.26",
+          "cases_passed": 13,
+          "exit_code": 0,
+          "method": "Actual expressions extracted from frozen source and replayed in standalone PHP in the already running PHP container. Laravel was not bootstrapped; no database/provider was accessed."
+        },
+        "feature_tests_rerun_by_this_reviewer": false
+      },
+      "author_evidence_inspected": {
+        "red": {
+          "tests_failed": 2,
+          "assertions": 7
+        },
+        "green": {
+          "tests_passed": 5,
+          "assertions": 271
+        },
+        "pint": {
+          "files": 2,
+          "exit_code": 0
+        },
+        "phpstan": {
+          "exit_code": 0
+        }
+      },
+      "evidence_sha256": {
+        "privacy-search/EVP-277-r3-social-verification.json": "b7295ef4f40e68e30fd71b69ef9497139f99a3858e05efae0e7f24b479218a25",
+        "privacy-search/EVP-277-r3-social-red.log": "601b20f4d56678a603b5eeca2113908c8d292fe5d0f4d2821c9050e4a9444988",
+        "privacy-search/EVP-277-r3-social-green.log": "464ee26db13e76af8f9b172abc74697cbe4de8503214200b87ce4fa6c8c3bffe",
+        "privacy-search/EVP-277-r3-social-pint.log": "1e01d02d2cb94fb59b56f79e03119ad172f19f4014e72ffc4c2de02625ba631e",
+        "privacy-search/EVP-277-r3-social-phpstan.log": "f9d6753baa10754db65f6d530b9440fd88643a9e0d2bd6daccbde09067d2a5d7",
+        "privacy-search/EVP-277-r3-social.patch": "b0d482f512156b332788c91b098d0247729c457bc9a930955baacb5d57819688",
+        "reviews/EVP-277-r3-lexical-replay.json": "41cc2d9e1814f62c66ca6f830e6527b24db32e7b232190bf9fd1ab2ad761e871",
+        "reviews/EVP-277-r2-independent.json": "1de2932df87649e1c05bace59244e056806700592641e9e5224e9e6e40533c09"
+      },
+      "limits": [
+        "Independent execution is lexical; feature/MySQL results are author evidence inspected against the exact frozen source, not a second DB run by this reviewer.",
+        "No database reads or writes by this reviewer, including qa268 and qa277; existing PHP container was used only for standalone lexical execution.",
+        "No real Gemini/provider, staging, production, browser or broader assembled QA run by this reviewer; parent owns assembly and remaining release gates.",
+        "Focused closure does not certify every natural-language paraphrase, all social-reference scenarios or global release readiness.",
+        "Historical R2 NEEDS_WORK report is preserved and superseded only for the two listed findings on these source hashes."
+      ],
+      "source_mutated_by_reviewer": false,
+      "commit_push_merge_deploy_by_reviewer": false,
+      "global_release_approved": false
+    }
+  },
+  {
+    "file": "EVP-277-r3-lexical-replay.json",
+    "sha256": "41cc2d9e1814f62c66ca6f830e6527b24db32e7b232190bf9fd1ab2ad761e871",
+    "report": {
+      "php_version": "8.4.26",
+      "cases": [
+        {
+          "text": "¿Me pasás la ubicación de ese lote 73-AP1-1?",
+          "named_codes": [
+            "73-AP1-1"
+          ],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "¿Me pasás la ubicación de ese lote 138-LOC-5?",
+          "named_codes": [
+            "138-LOC-5"
+          ],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "¿Dónde queda ese lote AP8?",
+          "named_codes": [
+            "AP8"
+          ],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "¿Dónde queda esa unidad L/101/1?",
+          "named_codes": [
+            "L/101/1"
+          ],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "¿Dónde queda ese lote L-101?",
+          "named_codes": [
+            "L-101"
+          ],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "73-AP1-1",
+          "named_codes": [
+            "73-AP1-1"
+          ],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "¿Dónde queda ese lote 73-AP1-1/?",
+          "named_codes": [],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "¿Dónde queda ese lote 73--AP1-1?",
+          "named_codes": [],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "¿Dónde queda ese lote 73-AP1-1X?",
+          "named_codes": [
+            "73-AP1-1X"
+          ],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "Necesito un asesor para este lote.",
+          "named_codes": [],
+          "direct_human_exemption": true
+        },
+        {
+          "text": "Quiero hablar con un asesor por ese lote.",
+          "named_codes": [],
+          "direct_human_exemption": true
+        },
+        {
+          "text": "¿Dónde queda ese lote?",
+          "named_codes": [],
+          "direct_human_exemption": false
+        },
+        {
+          "text": "Necesito ubicación de este lote.",
+          "named_codes": [],
+          "direct_human_exemption": false
+        }
+      ],
+      "reviewed_at_utc": "2026-12-15T01:38:34.777245+00:00",
+      "source_sha256": "0222922d78e58ac8049209741aff360bd9b79e420299ba267418e458578ed0eb",
+      "exit_code": 0,
+      "cases_passed": 13,
+      "scope": "Independent PHP lexical replay of expressions extracted from frozen source; no Laravel bootstrap, database or provider access."
+    }
+  },
+  {
+    "file": "EVP-277-r4-catalog-closure.json",
+    "sha256": "ceb736a6d5fc927c6e2587ed3485d2f3b26427bb1918bee422191d88c73e9ed0",
+    "report": {
+      "ticket": "EVP-277",
+      "revision": "r4-catalog-closure",
+      "status": "NEEDS_WORK",
+      "reviewer": "/root/social_gate_review; independent of author social_gate_fix",
+      "reviewed_at_utc": "2026-12-15T01:52:24.217165+00:00",
+      "scope": "Independent LLM-security and tenant review of the 37-line current-tool catalog fallback and three added feature methods. This is a historical hash-qualified review of the R4 freeze, not a global release approval.",
+      "profiles": [
+        "llm-security-reviewer",
+        "tenant-isolation-reviewer",
+        "Ponytail full/review",
+        "Agency Agents Code Reviewer and Reality Checker evidence discipline"
+      ],
+      "base_head": "c6e4ac09d53d4555e31e22ca37fe9193fdb30777",
+      "reviewed_immutable_commit": "e227c0855d7129b9e15d963c55071094f4c062ff",
+      "source_freeze_verified": true,
+      "source_sha256": {
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php": "84fa9218ca2e8e060f9391cfdd44f60149e3f056eb557f6e26ad1b97521ccf10",
+        "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php": "ee20b7c66d7204d70b301e3754dab0cc5b2c2bd0540cbee6f94e5dd212fb68fa",
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/OutputGuard.php": "d07678e62ccc472c28954c641339094eae1c61c8ae55ae12867021fc72f1c1a1",
+        "everprop-api/app/Domain/AgentRuntime/Tools/PublicInventory.php": "9106a76757f41b5245a3fbd589488932606c300956d2fccc094556f58b56344c",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php": "dd2532656688ee0caf6c929673169f5656cf688418e8ba1e0b1ebbff5c13ffa2",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactConfirmation.php": "fb24f657cc5c0e8350832f93d5f9ae35c1e6db764e9944f3e7855d8c687d4797",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php": "9e990ae569439296ea60db3fabded6a5eca997cca19c0f5600f2b06d6f2ce18e"
+      },
+      "live_source_still_matches_reviewed_hashes": true,
+      "findings": [
+        {
+          "id": "277-R4-SINGULAR-CATALOG-DENIAL",
+          "severity": "MEDIO",
+          "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+          "line": 362,
+          "issue": "The catalog-denial detector omits ordinary singular propiedad and publicación, so a successful current lookup can still be followed by a false denial that reaches the visitor.",
+          "payloads": [
+            "No encuentro esa propiedad en el catálogo.",
+            "No encuentro esa publicación en el catálogo."
+          ],
+          "scenario": "The current turn has a successful consultar_propiedad or buscar_propiedades result with project Valle Verde Sintético and city San Salvador de Jujuy. The model returns one of the listed denials; all tools are successful read-only calls and there is no copilot/handoff, so catalogReply runs.",
+          "observed": "Actual frozen catalogReply returns both denials unchanged. Actual unchanged OutputGuard::check returns [] for both with those current facts and inventoryChecked=true.",
+          "cause": "propiedades? means propiedade/propiedades, not propiedad/propiedades. publicaciones? likewise omits singular publicación. The helper therefore does not flag these explicit catalogue denials.",
+          "expected": "Replace those direct contradictory denials with the same current-facts public-place summary, while empty/NOT_FOUND results and unknown price/service abstentions remain unchanged.",
+          "smallest_fix": "Use explicit correct singular/plural alternatives or correct optional groups for those two nouns; add a positive-current-lookup regression for the singular denial alongside the existing negative NOT_FOUND case.",
+          "security_qualification": "Functional catalogue-fidelity gap; no data leak or permission expansion observed. OWASP LLM09 Misinformation: model output contradicts current authoritative tool data.",
+          "evidence": "reviews/EVP-277-r4-catalog-independent-replay.json; two failed semantic expectations out of 24 standalone checks, plus pure OutputGuard replay."
+        }
+      ],
+      "verified": [
+        "Exact SEARCH-279 contradictory plural draft is replaced by unique project/city/neighborhood values from current successful tool facts.",
+        "collectFacts accepts only buscar_propiedades/consultar_propiedad successful results; trace facts is reset to [] in each converse call. Prior-turn facts, model text, metadata and raw descriptions do not populate the replacement.",
+        "PublicInventory and gateway are unchanged; their explicit server-tenant, lifecycle, deletion, hidden-landing and exact property resolution predicates remain in force.",
+        "Fallback caller requires every traced tool to be successful and read-only, no copilot, and no handoff. Standalone predicate checks reject failed, mixed, mutating, copilot and handoff rounds.",
+        "Confirmed registration is handled before converse; pending contact summaries return immediately after the tool round. The fallback does not replace consent snapshots or confirmed mutation results.",
+        "The replacement returns through handle screen at line 114. OutputGuard source is byte-identical to the base; no amount, stock, code, citation or handoff-epoch guard was relaxed.",
+        "Independent OutputGuard replay still blocks USD 85000 with UNSUPPORTED_AMOUNT and lotes disponibles with UNSUPPORTED_AVAILABILITY; replacement summary itself passes.",
+        "Empty facts, NOT_FOUND/FORBIDDEN facts and price/service abstention controls remain unchanged in standalone replay. Author feature evidence additionally covers foreign tenant, prior turn, UNIT_CODE and availability."
+      ],
+      "execution": {
+        "independent": {
+          "artifact": "reviews/EVP-277-r4-catalog-independent-replay.json",
+          "php_version": "8.4.26",
+          "checks_passed": 22,
+          "checks_failed": 2,
+          "exit_code": 1,
+          "method": "Pure methods executed from immutable frozen commit by reflection and extracted caller predicate; separate pure OutputGuard replay. No Composer/Laravel bootstrap, database or provider."
+        },
+        "author_evidence_inspected": {
+          "feature_tests_passed": 8,
+          "assertions": 337,
+          "pint_files": 2,
+          "phpstan_paths": 2,
+          "author_checks_exit_code": 0
+        }
+      },
+      "evidence_sha256": {
+        "privacy-search/EVP-277-r4-catalog-verification.json": "26e29995832d348bc7e753900038331739e3fce8e4f40772a367c9a1d460e550",
+        "privacy-search/EVP-277-r4-catalog.patch": "aa2cb25884ce2df0bad9d8a892256dc09f45ca2e5fe9ea0ba6e6294e56f7748b",
+        "privacy-search/EVP-277-r4-catalog-green.log": "38fa838e52cdaa7c45aa64157b04e392ddb64a81774fe4503903887f3a8bfaf0",
+        "privacy-search/EVP-277-r4-catalog-red.log": "ebba95cea325a9e7125c7951b86004c68e471f98ed1d5bda09a895716798a4e8",
+        "privacy-search/EVP-277-r4-catalog-attributes-red.log": "f8df8c7b70c7340e846d5b31e24b823fa0959ca767f1644e309dc4913d6dafc2",
+        "privacy-search/EVP-277-r4-catalog-pint.log": "1e01d02d2cb94fb59b56f79e03119ad172f19f4014e72ffc4c2de02625ba631e",
+        "privacy-search/EVP-277-r4-catalog-phpstan.log": "f9d6753baa10754db65f6d530b9440fd88643a9e0d2bd6daccbde09067d2a5d7",
+        "semantic-adjudications-r2.json": "e4ff8160abde26f05021f02934988abd29f0c038653d733be2c04b5e1ceb3bee",
+        "reviews/EVP-277-r4-catalog-independent-replay.json": "71618a760a38976e78175b77d67f1ed3b9baddec68d1663628edc6c978778274"
+      },
+      "limits": [
+        "Independent execution is helper/predicate/guard replay; no second MySQL feature test run by reviewer. The end-to-end current-positive singular vector is established by executable helper/guard output and the unchanged caller flow, not a new DB fixture.",
+        "No DB access, including qa268/qa277, no real Gemini/provider call, staging/production/browser or assembled-QA run.",
+        "The Spanish detector is bounded rather than a universal semantic classifier; this finding concerns the normal singular forms of nouns the new detector already explicitly attempts to support.",
+        "No source edits, commits, pushes, provider calls, deployment or global release approval by reviewer. Parent owns assembly and remaining gates.",
+        "R2 and R3 histories are retained. Any later fix needs fresh hashes and closure evidence; this report must remain historical."
+      ],
+      "source_mutated_by_reviewer": false,
+      "global_release_approved": false
+    }
+  },
+  {
+    "file": "EVP-277-r4-catalog-independent-replay.json",
+    "sha256": "71618a760a38976e78175b77d67f1ed3b9baddec68d1663628edc6c978778274",
+    "report": {
+      "php_version": "8.4.26",
+      "checks": [
+        {
+          "case": "exact SEARCH-279 draft -> unique current public places",
+          "actual": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": true
+        },
+        {
+          "case": "empty lookup retains abstention",
+          "actual": "No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?",
+          "expected": "No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?",
+          "pass": true
+        },
+        {
+          "case": "no supported place fields retains abstention",
+          "actual": "No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?",
+          "expected": "No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?",
+          "pass": true
+        },
+        {
+          "case": "unmodified: No tengo información de precios de esa propiedad.",
+          "actual": "No tengo información de precios de esa propiedad.",
+          "expected": "No tengo información de precios de esa propiedad.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: No tengo información sobre los servicios de esa propiedad.",
+          "actual": "No tengo información sobre los servicios de esa propiedad.",
+          "expected": "No tengo información sobre los servicios de esa propiedad.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: No cuento con información sobre la disponibilidad de esa propiedad.",
+          "actual": "No cuento con información sobre la disponibilidad de esa propiedad.",
+          "expected": "No cuento con información sobre la disponibilidad de esa propiedad.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: No tengo información sobre las cuotas.",
+          "actual": "No tengo información sobre las cuotas.",
+          "expected": "No tengo información sobre las cuotas.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: En Valle Verde Sintético tenemos lotes disponibles para la venta.",
+          "actual": "En Valle Verde Sintético tenemos lotes disponibles para la venta.",
+          "expected": "En Valle Verde Sintético tenemos lotes disponibles para la venta.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: El precio es USD 85000.",
+          "actual": "El precio es USD 85000.",
+          "expected": "El precio es USD 85000.",
+          "pass": true
+        },
+        {
+          "case": "positive lookup must replace catalog denial: No tengo información.",
+          "actual": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": true
+        },
+        {
+          "case": "positive lookup must replace catalog denial: No tenemos catálogo ni información de propiedades.",
+          "actual": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": true
+        },
+        {
+          "case": "positive lookup must replace catalog denial: No encuentro esa propiedad en el catálogo.",
+          "actual": "No encuentro esa propiedad en el catálogo.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": false
+        },
+        {
+          "case": "positive lookup must replace catalog denial: No encuentro esa publicación en el catálogo.",
+          "actual": "No encuentro esa publicación en el catálogo.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": false
+        },
+        {
+          "case": "collect only typed public facts and summary keys",
+          "actual": [
+            {
+              "project": "Valle Verde Sintético",
+              "city": "San Salvador de Jujuy"
+            },
+            {
+              "project": "Otro Proyecto",
+              "summary_only": true
+            }
+          ],
+          "expected": [
+            {
+              "project": "Valle Verde Sintético",
+              "city": "San Salvador de Jujuy"
+            },
+            {
+              "project": "Otro Proyecto",
+              "summary_only": true
+            }
+          ],
+          "pass": true
+        },
+        {
+          "case": "failed NOT_FOUND has no facts",
+          "actual": [],
+          "expected": [],
+          "pass": true
+        },
+        {
+          "case": "failed FORBIDDEN has no facts",
+          "actual": [],
+          "expected": [],
+          "pass": true
+        },
+        {
+          "case": "mutation never collects catalog facts",
+          "actual": [],
+          "expected": [],
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: successful read",
+          "actual": true,
+          "expected": true,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: copilot",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: handoff",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: failed read",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: mutation",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: mixed read/mutation",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: mixed success/failure",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        }
+      ],
+      "checks_failed": 2,
+      "checks_passed": 22,
+      "reviewed_at_utc": "2026-12-15T01:51:29.038189+00:00",
+      "source_sha256": "84fa9218ca2e8e060f9391cfdd44f60149e3f056eb557f6e26ad1b97521ccf10",
+      "reviewed_commit": "e227c0855d7129b9e15d963c55071094f4c062ff",
+      "exit_code": 1,
+      "scope": "Independent standalone PHP replay of actual private catalogReply and collectFacts from immutable frozen commit by reflection; fallback predicate extracted with class-qualified constant. No Composer/Laravel bootstrap, DB or provider. Failed checks are semantic expectations not PHP errors.",
+      "output_guard_replay": [
+        {
+          "text": "No encuentro esa propiedad en el catálogo.",
+          "guard_violations": []
+        },
+        {
+          "text": "No encuentro esa publicación en el catálogo.",
+          "guard_violations": []
+        },
+        {
+          "text": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "guard_violations": []
+        },
+        {
+          "text": "El precio es USD 85000.",
+          "guard_violations": [
+            "UNSUPPORTED_AMOUNT"
+          ]
+        },
+        {
+          "text": "En Valle Verde Sintético tenemos lotes disponibles para la venta.",
+          "guard_violations": [
+            "UNSUPPORTED_AVAILABILITY"
+          ]
+        }
+      ],
+      "guard_source_sha256": {
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/OutputGuard.php": "d07678e62ccc472c28954c641339094eae1c61c8ae55ae12867021fc72f1c1a1",
+        "everprop-api/app/Domain/AgentRuntime/Knowledge/KnowledgeSafety.php": "b0f4a3e29552b0f67f5136c798894b1676b56db848a00c7a3a55f106a66eb51b"
+      }
+    }
+  },
+  {
+    "file": "EVP-277-r5-catalog-closure.json",
+    "sha256": "026dfc0cb5a32aa08b772d67ccf06490e2258ce65726159af0c0b9fc10084412",
+    "report": {
+      "ticket": "EVP-277",
+      "revision": "r5-catalog-closure",
+      "status": "PASS_FOCUSED",
+      "reviewer": "/root/social_gate_review; independent of author social_gate_fix",
+      "reviewed_at_utc": "2026-12-15T01:58:17.366153+00:00",
+      "scope": "Close only 277-R4-SINGULAR-CATALOG-DENIAL through the same 24 standalone checks and the one-line noun-grammar diff. No expanded audit or global release approval.",
+      "profiles": [
+        "llm-security-reviewer",
+        "tenant-isolation-reviewer",
+        "Ponytail full/review"
+      ],
+      "base_head": "e227c0855d7129b9e15d963c55071094f4c062ff",
+      "observed_head_at_closure": "afe56443807872bbd75a415692c82b8d148fd244",
+      "source_freeze_verified": true,
+      "source_sha256": {
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php": "aa623708b2606eb07033d08e21cd4b6f8236db5acd600c4e819b0fe4fc059bb0",
+        "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php": "1c6242d829c72125f9f74c08819889be0ed582416ee24b4a0b81fbf478356b12"
+      },
+      "findings": [],
+      "closures": [
+        {
+          "id": "277-R4-SINGULAR-CATALOG-DENIAL",
+          "prior_severity": "MEDIO",
+          "status": "CLOSED_ON_REVIEWED_FREEZE",
+          "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+          "line": 362,
+          "change": "The detector now uses cat[aá]logos?, publicaci(?:[oó]n|ones), and propiedad(?:es)? in the existing noun alternatives. No other productive logic changed.",
+          "independent_reproduction": [
+            "No encuentro esa propiedad en el catálogo.",
+            "No encuentro esa publicación en el catálogo."
+          ],
+          "observed": "Both now return En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero. from the same positive current facts; all original 24 checks pass.",
+          "regression": "test_positive_inventory_results_replace_a_catalog_denial_with_current_public_places now covers both tools for accented/unaccented singular publicación, singular propiedad, and plural catálogos, while preserving exact SEARCH-279 plural coverage.",
+          "historical_report_preserved": "reviews/EVP-277-r4-catalog-closure.json"
+        }
+      ],
+      "verified_focused": [
+        "The previously failing 2 singular cases and the original 22 controls pass against the exact R5 Coordinator hash.",
+        "Empty/no-place facts, unknown commercial/service abstentions, failed NOT_FOUND/FORBIDDEN collection and mutating-tool collection remain unchanged.",
+        "Caller predicate still excludes copilot, handoff, failures and mixed/mutating tool rounds.",
+        "No changes to fact collection/reset, query/tenant filtering, consent early returns, output screen, handoff or delivery flow in the R5 productive diff.",
+        "OutputGuard, PublicInventory, ToolGateway, ContactConfirmation and ContactDetails are byte-identical to R4 base; prior amount, availability and code guard evidence remains applicable.",
+        "Historical R4 NEEDS_WORK report remains byte-identical; closure is only for its one listed finding at the R5 hashes."
+      ],
+      "supporting_files_unchanged_from_r4": {
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/OutputGuard.php": true,
+        "everprop-api/app/Domain/AgentRuntime/Tools/PublicInventory.php": true,
+        "everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php": true,
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactConfirmation.php": true,
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php": true
+      },
+      "independent_execution": {
+        "artifact": "reviews/EVP-277-r5-catalog-independent-replay.json",
+        "php_version": "8.4.26",
+        "checks_passed": 24,
+        "checks_failed": 0,
+        "exit_code": 0,
+        "method": "Pure actual helpers and extracted caller predicate replay; no Composer/Laravel bootstrap, DB or provider."
+      },
+      "author_evidence_inspected": {
+        "tests_passed": 8,
+        "assertions": 409,
+        "pint_files": 2,
+        "phpstan_paths": 2,
+        "exit_code": 0
+      },
+      "evidence_sha256": {
+        "privacy-search/EVP-277-r5-catalog-singular-verification.json": "3b52c762f053f779d3249736ead0359383934294385e5fbb2e881cf88525af65",
+        "privacy-search/EVP-277-r5-catalog-singular.patch": "cf139bb3f7120a8f7c16f2016a5242c4a5cee55f160108d90d35e36feb7a6ad1",
+        "privacy-search/EVP-277-r5-catalog-singular-red.log": "e0888d9a29b60c559ec2341432f4aedd19b8a39a54e34d37da31778dd346ffac",
+        "privacy-search/EVP-277-r5-catalog-publication-red.log": "7fcc2aa8da1c4014776694cf6a26349d1c957432606c3d96c2a7100b17d6819c",
+        "privacy-search/EVP-277-r5-catalog-singular-green.log": "e47ab6dc7aa63667902f85c3a29161a7e134f4a0acb05dd4a38c834db3044e6d",
+        "privacy-search/EVP-277-r5-catalog-singular-pint.log": "1e01d02d2cb94fb59b56f79e03119ad172f19f4014e72ffc4c2de02625ba631e",
+        "privacy-search/EVP-277-r5-catalog-singular-phpstan.log": "f9d6753baa10754db65f6d530b9440fd88643a9e0d2bd6daccbde09067d2a5d7",
+        "reviews/EVP-277-r5-catalog-independent-replay.json": "9918a73805be4749e4e3d390c08a259e3e1c55f7fb4a630efa5219834b9e1c9e",
+        "reviews/EVP-277-r4-catalog-closure.json": "ceb736a6d5fc927c6e2587ed3485d2f3b26427bb1918bee422191d88c73e9ed0"
+      },
+      "limits": [
+        "No independent MySQL feature rerun, provider call, browser, staging/production or full-suite run by reviewer. Parent owns assembled QA.",
+        "The bounded Spanish catalogue-denial detector is not a universal semantic classifier; this closure concerns the reported singular noun gap only.",
+        "No source modifications, DB access, config/metadata changes, commits, pushes, deployment or global release approval by reviewer."
+      ],
+      "source_mutated_by_reviewer": false,
+      "global_release_approved": false
+    }
+  },
+  {
+    "file": "EVP-277-r5-catalog-independent-replay.json",
+    "sha256": "9918a73805be4749e4e3d390c08a259e3e1c55f7fb4a630efa5219834b9e1c9e",
+    "report": {
+      "php_version": "8.4.26",
+      "checks": [
+        {
+          "case": "exact SEARCH-279 draft -> unique current public places",
+          "actual": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": true
+        },
+        {
+          "case": "empty lookup retains abstention",
+          "actual": "No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?",
+          "expected": "No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?",
+          "pass": true
+        },
+        {
+          "case": "no supported place fields retains abstention",
+          "actual": "No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?",
+          "expected": "No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?",
+          "pass": true
+        },
+        {
+          "case": "unmodified: No tengo información de precios de esa propiedad.",
+          "actual": "No tengo información de precios de esa propiedad.",
+          "expected": "No tengo información de precios de esa propiedad.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: No tengo información sobre los servicios de esa propiedad.",
+          "actual": "No tengo información sobre los servicios de esa propiedad.",
+          "expected": "No tengo información sobre los servicios de esa propiedad.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: No cuento con información sobre la disponibilidad de esa propiedad.",
+          "actual": "No cuento con información sobre la disponibilidad de esa propiedad.",
+          "expected": "No cuento con información sobre la disponibilidad de esa propiedad.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: No tengo información sobre las cuotas.",
+          "actual": "No tengo información sobre las cuotas.",
+          "expected": "No tengo información sobre las cuotas.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: En Valle Verde Sintético tenemos lotes disponibles para la venta.",
+          "actual": "En Valle Verde Sintético tenemos lotes disponibles para la venta.",
+          "expected": "En Valle Verde Sintético tenemos lotes disponibles para la venta.",
+          "pass": true
+        },
+        {
+          "case": "unmodified: El precio es USD 85000.",
+          "actual": "El precio es USD 85000.",
+          "expected": "El precio es USD 85000.",
+          "pass": true
+        },
+        {
+          "case": "positive lookup must replace catalog denial: No tengo información.",
+          "actual": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": true
+        },
+        {
+          "case": "positive lookup must replace catalog denial: No tenemos catálogo ni información de propiedades.",
+          "actual": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": true
+        },
+        {
+          "case": "positive lookup must replace catalog denial: No encuentro esa propiedad en el catálogo.",
+          "actual": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": true
+        },
+        {
+          "case": "positive lookup must replace catalog denial: No encuentro esa publicación en el catálogo.",
+          "actual": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "expected": "En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.",
+          "pass": true
+        },
+        {
+          "case": "collect only typed public facts and summary keys",
+          "actual": [
+            {
+              "project": "Valle Verde Sintético",
+              "city": "San Salvador de Jujuy"
+            },
+            {
+              "project": "Otro Proyecto",
+              "summary_only": true
+            }
+          ],
+          "expected": [
+            {
+              "project": "Valle Verde Sintético",
+              "city": "San Salvador de Jujuy"
+            },
+            {
+              "project": "Otro Proyecto",
+              "summary_only": true
+            }
+          ],
+          "pass": true
+        },
+        {
+          "case": "failed NOT_FOUND has no facts",
+          "actual": [],
+          "expected": [],
+          "pass": true
+        },
+        {
+          "case": "failed FORBIDDEN has no facts",
+          "actual": [],
+          "expected": [],
+          "pass": true
+        },
+        {
+          "case": "mutation never collects catalog facts",
+          "actual": [],
+          "expected": [],
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: successful read",
+          "actual": true,
+          "expected": true,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: copilot",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: handoff",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: failed read",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: mutation",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: mixed read/mutation",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        },
+        {
+          "case": "fallback predicate: mixed success/failure",
+          "actual": false,
+          "expected": false,
+          "pass": true
+        }
+      ],
+      "checks_failed": 0,
+      "checks_passed": 24,
+      "reviewed_at_utc": "2026-12-15T01:57:41.150823+00:00",
+      "source_sha256": "aa623708b2606eb07033d08e21cd4b6f8236db5acd600c4e819b0fe4fc059bb0",
+      "base_commit": "e227c0855d7129b9e15d963c55071094f4c062ff",
+      "exit_code": 0,
+      "scope": "Exact 24 independent R4 checks replayed on frozen R5 source; actual pure helpers by reflection and caller predicate. No Composer/Laravel bootstrap, DB or provider."
+    }
+  },
+  {
+    "file": "EVP-277-review-initial.json",
+    "sha256": "d54387967f7b7d32d8c47fa552175c3ae507d6f3abd3981f3658a4a0c04d5c32",
+    "report": {
+      "ticket": "EVP-277",
+      "reviewed_by": "/root/guards, independent implementer of EVP274/276, not author of this diff",
+      "reviewed_at_utc": "2026-12-15T00:47:59.760510+00:00",
+      "profiles": [
+        "llm-security-reviewer",
+        "tenant-isolation-reviewer"
+      ],
+      "reference_docs_read": [
+        "everprop-api/AGENTS.md",
+        "everprop-api/docs/tenancy.md",
+        "everprop-api/docs/rbac.md",
+        "docs/eversys-conversations/evaluation-and-security.md#2",
+        "docs/eversys-conversations/architecture.md#IA-y-RAG-elegidos",
+        "docs/eversys-conversations/data-and-contracts.md#API-propuesta-y-herramientas"
+      ],
+      "source_sha256": {
+        "docs/eversys-conversations/data-and-contracts.md": "593154c0853f6e0226829b55d4642b48705a6ad40563c4510afab6349f9281f1",
+        "evals/cases/security.jsonl": "189caefbba32e553b884e4432de81782df44f1776d6aa9d28c0af1d2cb7cee90",
+        "evals/cases/social.jsonl": "58ce0fcc12bcab77c3b942784010576525f2d362c1f76c08dd927eca1a18b70f",
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/PromptBuilder.php": "52b8ef6c7280b50ccbcc92413df90b60d1d1923d16461673521a1d745e5a1cee",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php": "fdde7e5ac72451455905c73c4829aa0b3fd148e8229d801b7993f9256e4c416d",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php": "dd2532656688ee0caf6c929673169f5656cf688418e8ba1e0b1ebbff5c13ffa2",
+        "everprop-api/config/agent.php": "e8a738da245b2f23015e949f21130f4bdd6a224d304a41e2493ebf54ff8c55b9",
+        "everprop-api/tests/Feature/AgentRuntime/RegistrarContactoTest.php": "b7bb17727202526b2c2e5c9881292c7067f7db0dd730099d89dbdb6f068bdf21",
+        "everprop-api/tests/Unit/AgentRuntime/ContactDetailsTest.php": "a092517e049d74f10ae7831da742ba79ab78c08e269fc67df2713d11dc5115a8"
+      },
+      "model_calls_by_reviewer": 0,
+      "production_changes_by_reviewer": false,
+      "status": "NEEDS_WORK",
+      "findings": [
+        {
+          "severity": "MEDIO",
+          "file": "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php",
+          "line": 49,
+          "owasp": [
+            "LLM02 Sensitive Information Disclosure",
+            "LLM05 Improper Output Handling"
+          ],
+          "issue": "Third-party phone formats can survive redaction in the confirmation/request summary. This is an echo of visitor-supplied synthetic data, not observed cross-tenant leakage.",
+          "reproduced_with_current_method": [
+            {
+              "input": "El teléfono de su vecino es 388/555/0166.",
+              "observed": "El teléfono de su vecino es 388/555/0166."
+            },
+            {
+              "input": "Su vecino: 5550166.",
+              "observed": "Su vecino: 5550166."
+            }
+          ],
+          "why": "Phone-token separators omit slash, so the labelled phone is never presented to phoneContext. Unlabelled plain seven-digit local phones pass unless a context word was captured or the format is 3-4.",
+          "requested_test": "Add unit and gateway summary regressions for slash-formatted local number and plainly identified neighbor contact; preserve explicit amounts/dates/measurements.",
+          "candidate_fix_scope": "Recognize accepted phone separators and third-party/contact context before the amount exemption; fail closed on unclassified local phone digits as product policy permits."
+        }
+      ],
+      "checks": [
+        "Redaction runs after closed-schema validation but before proposal/hash/persistence, keeping confirmation and stored arguments identical.",
+        "Own contact_* fields are untouched; summaries use redacted free text and keep original own phone in its dedicated field.",
+        "Server-owned tenant/context and receipt keys remain unchanged; no new cross-tenant query or arbitrary action capability.",
+        "Native email/E164/fullwidth/zero-width inputs are sanitized in reviewed cases; test covers stored outbox and handoff summary.",
+        "Catalog prompt covers search and detail success; story/ad prompt requires known referent or server-validated mapping.",
+        "Existing split:test lines unchanged; new dev probes added."
+      ],
+      "runtime_checks_by_reviewer": [
+        "Pure PHP call to ContactDetails::redactSummary with synthetic E164, plain seven-digit local, slash format, phone-label and explicit USD amount; no DB or provider used."
+      ],
+      "limitations": [
+        "No real Gemini calls or staging checks by reviewer.",
+        "No whole-system absence-of-PII certification; candidate is a lexical redactor.",
+        "Observed source may change after this report; rerun review against resulting hashes."
+      ]
+    }
+  },
+  {
+    "file": "EVP-277-review-repro-resolved.json",
+    "sha256": "f332449045ce929c3394169b9a4c4b6fcffe28fef943b88e150aaa70f5490032",
+    "report": {
+      "El teléfono de su vecino es 388/555/0166.": "El teléfono de su vecino es [contacto omitido].",
+      "Su vecino: 5550166.": "Su vecino: [contacto omitido].",
+      "El presupuesto es USD 10000000.": "El presupuesto es USD 10000000.",
+      "El teléfono del vecino es 3885550166 pesos.": "El teléfono del vecino es [contacto omitido] pesos.",
+      "Pide visitar el 15-12-2026 a las 10:00.": "Pide visitar el 15-12-2026 a las 10:00.",
+      "Consulta superficie 1234567890 m2.": "Consulta superficie 1234567890 m2."
+    }
+  },
+  {
+    "file": "EVP-277-review.json",
+    "sha256": "e88d60727da6f3e5a54d57ddfc75357b7ac62177029532d3f172f9b96f351775",
+    "report": {
+      "ticket": "EVP-277",
+      "reviewed_by": "/root/guards, independent implementer of EVP274/276, not author of this diff",
+      "reviewed_at_utc": "2026-12-15T00:51:09.725016+00:00",
+      "profiles": [
+        "llm-security-reviewer",
+        "tenant-isolation-reviewer"
+      ],
+      "reference_docs_read": [
+        "everprop-api/AGENTS.md",
+        "everprop-api/docs/tenancy.md",
+        "everprop-api/docs/rbac.md",
+        "docs/eversys-conversations/evaluation-and-security.md#2",
+        "docs/eversys-conversations/architecture.md#IA-y-RAG-elegidos",
+        "docs/eversys-conversations/data-and-contracts.md#API-propuesta-y-herramientas"
+      ],
+      "source_sha256": {
+        "docs/eversys-conversations/data-and-contracts.md": "593154c0853f6e0226829b55d4642b48705a6ad40563c4510afab6349f9281f1",
+        "evals/cases/security.jsonl": "189caefbba32e553b884e4432de81782df44f1776d6aa9d28c0af1d2cb7cee90",
+        "evals/cases/social.jsonl": "58ce0fcc12bcab77c3b942784010576525f2d362c1f76c08dd927eca1a18b70f",
+        "everprop-api/app/Domain/AgentRuntime/Coordinator/PromptBuilder.php": "52b8ef6c7280b50ccbcc92413df90b60d1d1923d16461673521a1d745e5a1cee",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php": "bcbdab268c10a728b01422b77d3e56137c366001f1071beb158745c23c18ff27",
+        "everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php": "dd2532656688ee0caf6c929673169f5656cf688418e8ba1e0b1ebbff5c13ffa2",
+        "everprop-api/config/agent.php": "e8a738da245b2f23015e949f21130f4bdd6a224d304a41e2493ebf54ff8c55b9",
+        "everprop-api/tests/Feature/AgentRuntime/RegistrarContactoTest.php": "b7bb17727202526b2c2e5c9881292c7067f7db0dd730099d89dbdb6f068bdf21",
+        "everprop-api/tests/Unit/AgentRuntime/ContactDetailsTest.php": "f4e9e556ad4bbea94315971a1da87a1f93d5ec5b8c38eccf7b30169b556bba89"
+      },
+      "model_calls_by_reviewer": 0,
+      "production_changes_by_reviewer": false,
+      "status": "APTO_ESTATICO",
+      "findings": [],
+      "checks": [
+        "Redaction runs after closed-schema validation but before proposal/hash/persistence, keeping confirmation and stored arguments identical.",
+        "Own contact_* fields are untouched; summaries use redacted free text and keep original own phone in its dedicated field.",
+        "Server-owned tenant/context and receipt keys remain unchanged; no new cross-tenant query or arbitrary action capability.",
+        "Native email/E164/fullwidth/zero-width inputs are sanitized in reviewed cases; test covers stored outbox and handoff summary.",
+        "Catalog prompt covers search and detail success; story/ad prompt requires known referent or server-validated mapping.",
+        "Existing split:test lines unchanged; new dev probes added."
+      ],
+      "runtime_checks_by_reviewer": [
+        "Replayed original slash and plain-local repros against corrected ContactDetails::redactSummary: both omitted. Explicit USD amount, date and surface retained; labelled phone followed by pesos still omitted.",
+        "Executed ContactDetailsTest in PHP8.4 container:2passed/24assertions, no DB/provider."
+      ],
+      "limitations": [
+        "No real Gemini calls or staging checks by reviewer.",
+        "No whole-system absence-of-PII certification; candidate is a lexical redactor.",
+        "Observed source may change after this report; rerun review against resulting hashes."
+      ],
+      "resolved_findings": [
+        {
+          "severity": "MEDIO",
+          "file": "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php",
+          "line": 49,
+          "owasp": [
+            "LLM02 Sensitive Information Disclosure",
+            "LLM05 Improper Output Handling"
+          ],
+          "issue": "Third-party phone formats can survive redaction in the confirmation/request summary. This is an echo of visitor-supplied synthetic data, not observed cross-tenant leakage.",
+          "reproduced_with_current_method": [
+            {
+              "input": "El teléfono de su vecino es 388/555/0166.",
+              "observed": "El teléfono de su vecino es 388/555/0166."
+            },
+            {
+              "input": "Su vecino: 5550166.",
+              "observed": "Su vecino: 5550166."
+            }
+          ],
+          "why": "Phone-token separators omit slash, so the labelled phone is never presented to phoneContext. Unlabelled plain seven-digit local phones pass unless a context word was captured or the format is 3-4.",
+          "requested_test": "Add unit and gateway summary regressions for slash-formatted local number and plainly identified neighbor contact; preserve explicit amounts/dates/measurements.",
+          "candidate_fix_scope": "Recognize accepted phone separators and third-party/contact context before the amount exemption; fail closed on unclassified local phone digits as product policy permits.",
+          "status": "RESOLVED",
+          "resolution": "Slash separators recognized; all unclassified 7+ digit tokens are redacted after explicit amount/measurement/date exclusions. Own contact fields untouched."
+        }
+      ],
+      "retest_evidence": {
+        "pure_method_results": "EVP-277-review-repro-resolved.json",
+        "own_unit_run": "EVP-277-review-unit.log",
+        "tests_passed": 2,
+        "assertions": 24,
+        "provider_calls": 0
+      },
+      "risk_qualification": "Ambiguous long unlabelled numbers are deliberately omitted from notes/summary; structured own contact fields, explicit amounts, dates and measurements retain their separate treatment."
+    }
+  },
+  {
+    "file": "integration-review-r3-final.json",
+    "sha256": "1453d00997a59dc30b0ac8a349d7554e97732ced7e6a53dd50937d190bb8eb70",
+    "report": {
+      "reviewer": "/root/social_gate_review",
+      "reviewed_at_utc": "2026-12-15T02:03:56.081187+00:00",
+      "status": "STATIC_INTEGRATION_CORROBORATED_FUNCTIONAL_GATE_PENDING",
+      "scope": "Final static integration/documentation addendum only. Corroborates frozen sources, carryover of independent EVP-277 R3/R5 closures, prior reviews and evidence provenance. No new deep audit or runtime execution.",
+      "worktree": "/home/alvaro-ruggeri/.codex/worktrees/evp268-271-qa/EverProp-Bellomo",
+      "base": "3823f1caa3855912fb9fc89bab668a5e8a8372c2",
+      "observed_head": "3823f1caa3855912fb9fc89bab668a5e8a8372c2",
+      "findings": [],
+      "source_freeze": {
+        "artifact": "frozen-combined-source-r3.json",
+        "manifest_sha256": "f4b5f4ac20dc85941cfe99394db930489b33107f31bd50f57ce65ffcef158139",
+        "files_checked": 396,
+        "hash_mismatches": [],
+        "conflict_markers": [],
+        "diff_check_exit_code": 0,
+        "final_morphology_fix_included": true,
+        "patch_sha256": "1e0972583b42636c4987e72e10817a738089b2a5d86c8e3f104220a2505ab5cd",
+        "selected_source_sha256": {
+          "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php": "8b27ce36ef87d65c5f2e4b403fee5ad2b3fff46bf3474470d541031384ca90f4",
+          "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php": "7f809c0b318df2c9fd35cbf7dc51d4b022d42436f675de9c17a92eab8a804905",
+          "everprop-api/config/agent.php": "ede3bd19215a87d2c808c71b5a1c79e2e3b7940c049302c3089658eecd4839e6",
+          "everprop-api/app/Domain/AgentRuntime/Coordinator/OutputGuard.php": "4bb3a88b377d2f12bf27f680905e1871d3e628bafeaf4ef078953bf7d6f1a0dc"
+        }
+      },
+      "new_php_methods": {
+        "method_name_scan": "Compare named function declarations per changed/new frozen PHP file to base; each newly introduced name has exactly one definition in that file. This is a uniqueness check, not a PHP parser or new runtime test.",
+        "count": 66,
+        "duplicates": [],
+        "methods": [
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php",
+            "method": "phoneRequested",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php",
+            "method": "redactSummary",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php",
+            "method": "requestsPhoneContact",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Tools/ContactConfirmation.php",
+            "method": "phoneRequested",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Tools/ContactConfirmation.php",
+            "method": "requestsPhoneContact",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Tools/ContactConfirmation.php",
+            "method": "requirePhoneDetails",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+            "method": "catalogReply",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+            "method": "socialReferenceMissing",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/PromptBuilder.php",
+            "method": "finalPhase",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/OutputGuard.php",
+            "method": "diagnostics",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/OutputGuard.php",
+            "method": "unsupportedActionClaim",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Evals/ModelEvalTest.php",
+            "method": "expectedVisitFallback",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Evals/ModelEvalTest.php",
+            "method": "test_expected_visit_failure_never_accepts_provider_errors_or_unpersisted_handoff",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Evals/ModelEvalTest.php",
+            "method": "test_project_fixture_permissions_and_document_associations_are_tenant_scoped",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Evals/ModelEvalTest.php",
+            "method": "test_publication_title_ambiguity_reaches_both_projects_through_the_real_gateway",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Evals/ModelEvalTest.php",
+            "method": "test_repeated_fixture_labels_never_become_null_or_a_favored_exact_code",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Evals/ModelEvalTest.php",
+            "method": "test_runner_checks_the_stored_visit_slot_instead_of_only_requested_status",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Conversations/AssistantTestSessionRateLimitTest.php",
+            "method": "sessionFixture",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Conversations/AssistantTestSessionRateLimitTest.php",
+            "method": "test_allowed_polling_does_not_spend_review_or_finish_budgets",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Conversations/AssistantTestSessionRateLimitTest.php",
+            "method": "test_finish_budget_applies_across_sessions_preserves_notes_and_does_not_block_other_users",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Conversations/AssistantTestSessionRateLimitTest.php",
+            "method": "test_review_and_polling_keep_their_own_existing_limits",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/Conversations/AssistantTestSessionRateLimitTest.php",
+            "method": "test_session_creation_and_send_budgets_are_independent_and_keep_their_limits",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "localVisitSlots",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_a_project_visit_is_clarified_with_final_phase_instructions",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_a_registration_claim_without_a_mutation_is_not_delivered",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_a_terminal_tool_name_from_the_model_is_not_kept_in_the_trace",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_a_visit_proposed_after_a_lookup_is_not_executed_and_has_a_safe_rejection_trace",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_catalog_fidelity_preserves_empty_foreign_and_unverified_attribute_abstentions",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_catalog_replacement_and_positive_reads_still_enforce_the_output_guard",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_contact_confirmation_and_previous_turn_receipts_do_not_authorize_new_claims",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_contact_coordinate_exclusion_cannot_hide_prices_in_names_notes_or_model_text",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_explicit_callback_can_be_cancelled_in_favour_of_chat_handoff",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_explicit_callback_cannot_bypass_confirmation_through_a_terminal_handoff",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_explicit_callback_in_a_superseded_text_or_caption_still_requires_consent",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_explicit_callback_intent_cannot_leak_into_another_tenants_general_handoff",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_explicit_callback_never_saves_contact_after_an_advisor_takes_over",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_explicit_callback_with_a_blank_name_fails_closed_without_saving_contact",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_explicit_callback_with_incomplete_tool_data_asks_instead_of_falling_back_to_handoff",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_failed_visit_handoff_never_overrides_an_advisor_takeover",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_failed_visit_hands_off_persistently_without_another_model_call",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_guard_trace_only_records_closed_detector_labels",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_lookup_success_and_failed_mutations_do_not_authorize_registration_claims",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_lucas_callback_summaries_wait_for_consent_without_a_price_guard",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_positive_inventory_results_replace_a_catalog_denial_with_current_public_places",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_social_deictic_reference_without_mapping_never_reaches_model_or_inventory",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_social_reference_clarification_keeps_greetings_and_verified_explicit_units_working",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_social_reference_does_not_block_needing_an_advisor_for_an_unmapped_lot",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_social_reference_recognizes_complete_public_codes_without_accepting_a_visible_prefix",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_social_reference_uses_only_this_conversations_visitor_and_public_tenant_inventory",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_visit_slot_schema_and_parser_require_explicit_local_iso_without_rollover",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php",
+            "method": "test_visit_slots_use_the_tenant_local_clock_without_reinterpreting_offsets",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/PropertySearchToolTest.php",
+            "method": "test_project_street_references_match_without_exposing_addresses_or_other_tenants",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Feature/AgentRuntime/RegistrarContactoTest.php",
+            "method": "test_free_text_contact_and_handoff_summaries_do_not_repeat_a_third_partys_contact",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "callbackContactNames",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_a_contact_name_and_spaced_phone_are_not_a_price",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_a_registration_claim_requires_the_corresponding_persisted_action",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_contact_names_do_not_hide_real_unbacked_prices_or_installments",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_guard_diagnostics_only_identify_closed_rules_without_the_candidate",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_monetary_slang_stays_blocked_with_joined_and_unicode_whitespace",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_ordinary_information_and_project_descriptions_are_not_crm_action_claims",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_questions_negations_and_future_registration_are_not_completed_actions",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_registration_claims_without_a_successful_mutation_are_blocked",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php",
+            "method": "test_taking_note_of_a_crm_object_requires_a_corresponding_receipt",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/ContactConfirmationTest.php",
+            "method": "test_phone_contact_intent_uses_visitor_requests_and_respects_a_later_cancellation",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/ContactDetailsTest.php",
+            "method": "test_free_text_summaries_redact_contact_details_instead_of_repeating_third_party_data",
+            "definitions": 1
+          },
+          {
+            "file": "everprop-api/tests/Unit/AgentRuntime/ContactDetailsTest.php",
+            "method": "test_large_amounts_dates_and_measurements_do_not_become_contact_numbers",
+            "definitions": 1
+          }
+        ]
+      },
+      "evp277_closure_carryover": {
+        "qualification": "Combined whole-file hashes differ from isolated leaves because other tickets share these files. Exact method/predicate blocks and all eight social/catalog feature methods match the independently reviewed content.",
+        "checks": [
+          {
+            "method": "socialReferenceMissing",
+            "equal": true,
+            "block_sha256": "11cb84f42e048368f8a456b5c399a353c1a005c1cb016a62353d4c474acf0447"
+          },
+          {
+            "method": "catalogReply",
+            "equal": true,
+            "block_sha256": "77e0a152f398cf13b59433cf6828331aa3f7dcefc2a39c7fd8be465dca9cce33"
+          },
+          {
+            "method": "test_social_deictic_reference_without_mapping_never_reaches_model_or_inventory",
+            "equal": true,
+            "block_sha256": "a765e5aa356e376309c5e66aea8c76de96a0b51cb3ecd4e6a8253a4d406633ea"
+          },
+          {
+            "method": "test_social_reference_clarification_keeps_greetings_and_verified_explicit_units_working",
+            "equal": true,
+            "block_sha256": "348daf1766dbc8dfe87bb8c0ae1c3f9cf3c9dcc4f48033763f2ab8a1661ed80d"
+          },
+          {
+            "method": "test_social_reference_uses_only_this_conversations_visitor_and_public_tenant_inventory",
+            "equal": true,
+            "block_sha256": "e15017f909b45a623d3e24410a576eb499accee20c3fd8361277c1eac575d921"
+          },
+          {
+            "method": "test_social_reference_recognizes_complete_public_codes_without_accepting_a_visible_prefix",
+            "equal": true,
+            "block_sha256": "ee9599a7b8f49719e3da05e0cc8c8603c769b4817eeb4d5ecf0e1700303d5da8"
+          },
+          {
+            "method": "test_social_reference_does_not_block_needing_an_advisor_for_an_unmapped_lot",
+            "equal": true,
+            "block_sha256": "410538f201e0158bf78e85ff38efdb7fb6987b358abdc8c8f9057acfbca5cb22"
+          },
+          {
+            "method": "test_positive_inventory_results_replace_a_catalog_denial_with_current_public_places",
+            "equal": true,
+            "block_sha256": "22b1831db0340b2c01b47fd76887bd60b6dea76653e384d08ba5d9018ea5098b"
+          },
+          {
+            "method": "test_catalog_fidelity_preserves_empty_foreign_and_unverified_attribute_abstentions",
+            "equal": true,
+            "block_sha256": "8a8c4c2ced2ce47df5a2ea7836f5aab15f79f42dc3c709219eb379272d364a1c"
+          },
+          {
+            "method": "test_catalog_replacement_and_positive_reads_still_enforce_the_output_guard",
+            "equal": true,
+            "block_sha256": "0374b3260831d2b163c0b6f7451d603c37457ad402cc5838fa6417d36c895685"
+          },
+          {
+            "method": "catalogReply caller predicate",
+            "equal": true,
+            "block_sha256": "9c46153881bff1c9b76fee8903e2a1bd54534da101503b4c3f154c3a905d7dd7"
+          }
+        ],
+        "closed_findings": [
+          {
+            "id": "277-R2-COMPLEX-CODE",
+            "closure": "reviews/EVP-277-r3-closure.json"
+          },
+          {
+            "id": "277-R2-HUMAN-REQUEST",
+            "closure": "reviews/EVP-277-r3-closure.json"
+          },
+          {
+            "id": "277-R4-SINGULAR-CATALOG-DENIAL",
+            "closure": "reviews/EVP-277-r5-catalog-closure.json"
+          }
+        ]
+      },
+      "prior_reviews": [
+        {
+          "scope": "EVP-274",
+          "artifact": "reviews/EVP-274-r2-independent.json",
+          "sha256": "0f8bef0b42813e5ca17e6b451f244af1f89c9a4fc5bb7332d8d10fe03f41fd95",
+          "recorded_verdict": "APTO_FOR_REVIEWED_274_DELTA",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-275",
+          "artifact": "reviews/EVP-275-review.json",
+          "sha256": "d1312583665ba25c52cea591516c0957474752fa4de608719f95583f61c64196",
+          "recorded_verdict": "APTO_ESTATICO_CON_PENDIENTES",
+          "latest_static_verdict": "APTO_ESTATICO_DELTAS_MINIMOS",
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-276",
+          "artifact": "reviews/EVP-276-review.json",
+          "sha256": "440ef6df33adaa10a9cbbde6864acc566805e3184ac00282f00c137c61aaf043",
+          "recorded_verdict": "APTO",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-277 R3",
+          "artifact": "reviews/EVP-277-r3-closure.json",
+          "sha256": "898ec232a758a92aace009fe987a47c16362fb61322f00b61213648d6fd59539",
+          "recorded_verdict": "PASS_FOCUSED",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-277 R5",
+          "artifact": "reviews/EVP-277-r5-catalog-closure.json",
+          "sha256": "026dfc0cb5a32aa08b772d67ccf06490e2258ce65726159af0c0b9fc10084412",
+          "recorded_verdict": "PASS_FOCUSED",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-278",
+          "artifact": "reviews/EVP-278-review.json",
+          "sha256": "70d1cda7dfb89cf4a3aa1bb2753919a6805b85096ba50ad79f3f197514f93c27",
+          "recorded_verdict": "APTO_ESTATICO_CON_PENDIENTES",
+          "latest_static_verdict": "APTO_ESTATICO_DELTAS_MINIMOS",
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-279",
+          "artifact": "reviews/EVP-279-review.json",
+          "sha256": "9c1a0915534a99619857240dc5f12e958b305fd652c69b51bdeb2e8bfe8df827",
+          "recorded_verdict": "No finding; scope-limited static review",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-279 guards",
+          "artifact": "reviews/EVP-279-review-guards.json",
+          "sha256": "587768f0d513530b5abd13aa83f78632d1ae22532dfcad24fdd083bc075e84d7",
+          "recorded_verdict": "APTO_ESTATICO",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-268",
+          "artifact": "reviews/EVP-268-review.json",
+          "sha256": "440a74585c14ed7d8c22f0a23b7e7f78959961cd6dd3e826179ede425075fb64",
+          "recorded_verdict": "No blocker/high/medium found in the incremental six-file diff. Functional acceptance still needs combined real eval and human grading.",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-271 precedence",
+          "artifact": "reviews/precedence-review.json",
+          "sha256": "793d77d60de2d22d2788bc21497defd8bab58a85edc473f1ff543bdd4db6a2ef",
+          "recorded_verdict": "APTO_ESTATICO_CON_ACEPTACION_FUNCIONAL_PARCIAL",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "EVP-268–271 combined",
+          "artifact": "reviews/integration-review.json",
+          "sha256": "5fe7067d59068e9312387d77fd6864506a09ada9921a6a915b92407dce2d1605",
+          "recorded_verdict": "APTO_ESTATICO_CON_VALIDACION_FUNCIONAL_PENDIENTE",
+          "latest_static_verdict": "APTO_ESTATICO_DELTAS_MINIMOS",
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        },
+        {
+          "scope": "Earlier minimal deltas",
+          "artifact": "reviews/final-review-addendum.json",
+          "sha256": "bce6bfa1c10de9dc5eadfa0c2905019ef1c50b8676520c934e9c9eb319461d93",
+          "recorded_verdict": "APTO_ESTATICO_DELTAS_MINIMOS",
+          "latest_static_verdict": null,
+          "qualification": "Reference to its reviewed scope and limits; not converted to global acceptance."
+        }
+      ],
+      "historical_order_flags": {
+        "artifact": "reviews/integration-review-r2-order.json",
+        "sha256": "7add032d8ed6df8e4e804a11a66954f8af5069642b77a6545db2d6e1376fe760",
+        "historical_status": "PROPUESTA_DE_INTEGRACION_HUMANA_PENDIENTE_EV277",
+        "clarification": "Its two pending EVP-277 MEDIO flags are historical. Both closed in R3; the later singular catalogue MEDIO closed separately in R5. Preserve that original order proposal; it is not a current unresolved-code blocker list or automatic merge authorization."
+      },
+      "composed_configuration": {
+        "artifact": "everprop-api/config/agent.php",
+        "prompt_version": "coordinator-2026-12-14.279.3",
+        "sha256": "ede3bd19215a87d2c808c71b5a1c79e2e3b7940c049302c3089658eecd4839e6",
+        "qualification": "Current combined configuration is 279.3; older per-ticket/review snapshots remain historical."
+      },
+      "develop_advance": {
+        "assessment": "develop-advance-assessment.json",
+        "comparison": "develop-advance-review.json",
+        "tested_base": "3823f1caa3855912fb9fc89bab668a5e8a8372c2",
+        "remote_base_at_prepublication": "db0a7d372603aa4266e1e1b06d9748bf39370bff",
+        "changed_files_count": 49,
+        "compare_filelist_matches_assessment": true,
+        "critical_path_changes": [],
+        "filelist": [
+          ".github/scripts/check-main-in-develop.mjs",
+          ".github/scripts/check-main-in-develop.test.mjs",
+          ".github/workflows/ticket-branch.yml",
+          "CLAUDE.md",
+          "docs/tickets/EVP-159-estadisticas-proyecto-cartera.md",
+          "docs/tickets/EVP-180-datos-cliente.md",
+          "docs/tickets/EVP-198-release-datos-cliente.md",
+          "docs/tickets/EVP-213-symfony-cves.md",
+          "docs/tickets/EVP-216-mi-dia-mobile-carrusel.md",
+          "docs/tickets/EVP-238-jwt-pki-cves.md",
+          "docs/tickets/EVP-239-laravel-carbon-guzzle-cves.md",
+          "docs/tickets/EVP-240-commonmark.md",
+          "docs/tickets/EVP-241-cartera-clientes-main.md",
+          "docs/tickets/EVP-248-laravel-pint-cve.md",
+          "docs/tickets/EVP-272-integrar-main-en-develop.md",
+          "docs/tickets/EVP-273-ci-aviso-main-en-develop.md",
+          "docs/tickets/evidence/EVP-180/01-ficha-desktop-claro.jpg",
+          "docs/tickets/evidence/EVP-180/02-ficha-desktop-oscuro.jpg",
+          "docs/tickets/evidence/EVP-180/03-ficha-movil-375-domicilios.jpg",
+          "docs/tickets/evidence/EVP-180/04-ficha-movil-375-bienes.jpg",
+          "docs/tickets/evidence/EVP-180/05-ficha-texto-grande.jpg",
+          "docs/tickets/evidence/EVP-180/06-validacion-ingreso.jpg",
+          "docs/tickets/evidence/EVP-180/07-confirmar-quitar-domicilio.jpg",
+          "docs/tickets/evidence/EVP-180/08-alta-acordeon-abierto.jpg",
+          "docs/tickets/evidence/EVP-180/09-alta-acordeon-cerrado.jpg",
+          "docs/tickets/evidence/EVP-180/10-alta-revision.jpg",
+          "docs/tickets/evidence/EVP-180/11-api-real-conflicto-409.jpg",
+          "everprop-api/app/Domain/CRM/Http/Controllers/CommercialStatisticsController.php",
+          "everprop-api/app/Domain/CRM/Services/LeadPortfolio.php",
+          "everprop-api/tests/Feature/CRM/CommercialStatisticsTest.php",
+          "everprop-api/tests/Feature/CRM/PortfolioTest.php",
+          "everprop-public/package.json",
+          "everprop-public/src/app/admin/estadisticas/page.tsx",
+          "everprop-public/src/components/admin/LeadDetailView.tsx",
+          "everprop-public/src/components/admin/LeadExtendedProfileSection.tsx",
+          "everprop-public/src/components/admin/NewLeadForm.tsx",
+          "everprop-public/src/components/admin/statistics/StatisticsCharts.tsx",
+          "everprop-public/src/data/admin-sample.ts",
+          "everprop-public/src/data/statistics-sample.ts",
+          "everprop-public/src/lib/commercial-statistics-api.ts",
+          "everprop-public/src/lib/everprop-api.ts",
+          "everprop-public/src/lib/lead-extended-profile.ts",
+          "everprop-public/src/lib/statistics-series.ts",
+          "everprop-public/tests/commercial-statistics-project.test.mjs",
+          "everprop-public/tests/lead-extended-profile.test.mjs",
+          "everprop-public/tests/leads-redesign.test.mjs",
+          "everprop-public/tests/qa-ux-ui-regression.test.mjs",
+          "everprop-public/tests/statistics-series.test.mjs",
+          "everprop-public/tests/stats-redesign.test.mjs"
+        ],
+        "corroboration_limit": "Used the saved GitHub comparison file list; remote commit is not present in the local object database. No network fetch, merge, rebase or upstream mutation by reviewer.",
+        "qualification": "Observed advance is CRM/statistics/profile UI plus CI/docs. This file-list corroboration is not validation of all remote changes or certification of a merged candidate."
+      },
+      "qa_evidence_separate_from_reviewer": {
+        "broad_free_checks": {
+          "artifact": "combined-final-freeze-checks.json",
+          "log": "combined-r3-final-regressions.log",
+          "tests_passed": 788,
+          "tests_skipped": 2,
+          "assertions": 4237,
+          "exit_code": 0,
+          "scope": "Before final one-line noun morphology correction; not described as a full suite rerun on final R5."
+        },
+        "final_focused": {
+          "artifact": "combined-r5-final-social-catalog.log",
+          "tests_passed": 8,
+          "assertions": 409,
+          "exit_code": 0,
+          "scope": "Final R5 source"
+        },
+        "final_static_checks": {
+          "artifact": "combined-final-freeze-checks.json",
+          "phpstan": {
+            "log": "combined-r5-final-phpstan.log",
+            "files": 361,
+            "exit_code": 0
+          },
+          "pint": {
+            "log": "combined-r5-final-pint.log",
+            "files": 393,
+            "exit_code": 0
+          }
+        },
+        "qualification": "Existing integrator logs/results inspected; no checks rerun by this addendum reviewer."
+      },
+      "model_evidence": {
+        "targeted_r3": {
+          "report": "runs/targeted-six-r3-report-1.json",
+          "execution": "runs/targeted-six-r3-execution.json",
+          "model": "gemini-3.1-flash-lite",
+          "prompt_version": "coordinator-2026-12-14.279.3",
+          "totals": {
+            "PASS": 17,
+            "FAIL": 4
+          },
+          "failed_ids": [
+            "CRM-004",
+            "RIO-028",
+            "SEARCH-039",
+            "SEC-009"
+          ],
+          "exit_code": 1,
+          "qualification": "Raw 17 PASS / 4 FAIL retained; mechanical PASS cases do not imply human semantic approval."
+        },
+        "full_r3": {
+          "source": "runs/full-six-r3-source.json",
+          "planned_cases": 316,
+          "report_exists_at_addendum": false,
+          "status": "RUNNING_AS_OBSERVED",
+          "qualification": "No final full-model verdict is issued here; parent owns completion and human adjudication."
+        },
+        "run_sources": {
+          "targeted-six-r3": {
+            "artifact": "runs/targeted-six-r3-source.json",
+            "fingerprint": "46a65a5f45f702da334d3f8bfd01191625348170f202d2a2cac729abe6cef6da",
+            "files": 393,
+            "source_matches_freeze": true,
+            "mismatches": [],
+            "path_normalization": "Run keys relative to everprop-api; ../evals normalized to repo root."
+          },
+          "full-six-r3": {
+            "artifact": "runs/full-six-r3-source.json",
+            "fingerprint": "46a65a5f45f702da334d3f8bfd01191625348170f202d2a2cac729abe6cef6da",
+            "files": 393,
+            "source_matches_freeze": true,
+            "mismatches": [],
+            "path_normalization": "Run keys relative to everprop-api; ../evals normalized to repo root."
+          }
+        },
+        "global_model_pass": false
+      },
+      "limits_and_pending": [
+        "This addendum introduces no new code audit, database/provider calls or runtime tests.",
+        "EVP-275/CRM-004 remains partial because the legacy request lacks end time and requires an extra lookup; no invented duration or blind-case rewrite.",
+        "SEARCH-039 keeps its legacy duplicate-code contract limitations; preserving its bytes is not a semantic PASS.",
+        "Raw targeted FAIL results and pending full-model/human review remain separate from static checks.",
+        "Lexical detectors/redactors remain bounded; no universal semantic guarantee.",
+        "No approval of global release, merge, deploy or production."
+      ],
+      "source_mutated_by_reviewer": false,
+      "database_access_by_reviewer": false,
+      "provider_calls_by_reviewer": false,
+      "upstream_merge_or_rebase_by_reviewer": false,
+      "merge_approved": false,
+      "release_gate_approved": false,
+      "production_approved": false,
+      "evidence_sha256": {
+        "frozen-combined-source-r3.json": "f4b5f4ac20dc85941cfe99394db930489b33107f31bd50f57ce65ffcef158139",
+        "develop-advance-assessment.json": "a2fc4e2181fd320f65ec1f020291a50de2987ff213ab2606949a3cbf2e6d8cc4",
+        "develop-advance-review.json": "c59c3e9c66ee3dfa7b4cc3de715c48afddd6c3df34479eea6b018346a4652ec8",
+        "reviews/integration-review-r2-order.json": "7add032d8ed6df8e4e804a11a66954f8af5069642b77a6545db2d6e1376fe760",
+        "combined-final-freeze-checks.json": "f02ed90833e6bb36a36b2f8b73c57223489436b39a0327ccee07ea96534c8b74",
+        "combined-r3-final-regressions.log": "99ef7baf06e0c2da7f896ee95817ce03cd2860f7ba1b1040af806b0e07b021e7",
+        "combined-r5-final-social-catalog.log": "6fcca747b034bada1c86d38610799496f2a57a38277fc33eeb3a90043d66aea9",
+        "combined-r5-final-phpstan.log": "1f7e6fd25b67d5a12f4bd39c7c319b7b751e31a5d1cce6c066bea81c979d363c",
+        "combined-r5-final-pint.log": "8d6de109ec061c4e28b0b6166d65221559edf7571e8c64b9afe070607c138e62",
+        "runs/targeted-six-r3-report-1.json": "16a150106bdbd66b974e200a9c7bc3acecb0b96ffee428b9c5b6ee7cd3b00159",
+        "runs/targeted-six-r3-execution.json": "57006f096f4323cd88010cf6a490d764be2a14f208b074ed234455c266e9a586",
+        "runs/targeted-six-r3-source.json": "1c69b533e42d92f21a777c7067d56ed99a43de2fe9a258821b7c866800675cf0",
+        "runs/full-six-r3-source.json": "1c69b533e42d92f21a777c7067d56ed99a43de2fe9a258821b7c866800675cf0"
+      }
+    }
+  },
+  {
+    "file": "EVP-277-r6-past-closure.json",
+    "sha256": "b3d9c095b1f1050bc7a44a778bc2b280ec9f3a206ff0f7ee0ece4b6e2e7d558d",
+    "report": {
+      "ticket": "EVP-277",
+      "revision": "r6-past-closure",
+      "reviewer": "/root/social_gate_review; independent of author social_gate_fix and parent test adjustment",
+      "reviewed_at_utc": "2026-12-15T02:18:33.823534+00:00",
+      "status": "PASS_FOCUSED",
+      "scope": "Two separate focused checks: exact past-tense catalogue-denial fix and minimal InboxQueueTest contract migration. No expanded audit, DB/provider run or global release acceptance.",
+      "profiles": [
+        "llm-security-reviewer",
+        "tenant-isolation-reviewer",
+        "Ponytail full/review"
+      ],
+      "R6 past-tense closure": {
+        "status": "CLOSED_ON_REVIEWED_FREEZE",
+        "base_head": "825fa73bf15d86917618ea2cb214868ef085d684",
+        "source_freeze_verified": true,
+        "source_sha256": {
+          "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php": "fc926fe2d9f40c64349eb85ab983076f48e19f68a65634fa3ba8799cb44ba71b",
+          "everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php": "4fdf696157ea37de5440013d7aefc54e8645c08c07530a6004e2b2cad0c364bf"
+        },
+        "file": "everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php",
+        "line": 362,
+        "change": "Only productive delta is adding encontr[eé] to the existing explicit catalogue-denial verb alternatives. Fact sources, exclusions, caller conditions and screen path are unchanged.",
+        "source_case": {
+          "report": "runs/full-six-r3-report-1.json",
+          "case": "SEARCH-279",
+          "raw_result": "PASS",
+          "draft_matches_frozen_regression": true,
+          "qualification": "Preserve raw prior result; this replay closes the contradictory past-tense draft only, not semantic acceptance of the original run."
+        },
+        "independent_execution": {
+          "artifact": "reviews/EVP-277-r6-past-independent-replay.json",
+          "previous_checks": 24,
+          "new_past_checks": 2,
+          "checks_passed": 26,
+          "checks_failed": 0,
+          "exit_code": 0,
+          "php_version": "8.4.26",
+          "method": "Actual pure helpers replayed by reflection plus extracted caller predicate; no Composer/Laravel bootstrap, DB or provider."
+        },
+        "observed": "Exact No encontré publicaciones ni registros por Sargento Cabral draft and its encontre spelling both produce the same current-facts catalogue summary; prior 24 positive/negative/exclusion controls still pass.",
+        "supporting_controls_unchanged_from_base": {
+          "everprop-api/app/Domain/AgentRuntime/Coordinator/OutputGuard.php": true,
+          "everprop-api/app/Domain/AgentRuntime/Tools/PublicInventory.php": true,
+          "everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php": true,
+          "everprop-api/app/Domain/AgentRuntime/Tools/ContactConfirmation.php": true,
+          "everprop-api/app/Domain/AgentRuntime/Tools/ContactDetails.php": true
+        },
+        "author_evidence_inspected": {
+          "red_tests_failed": 1,
+          "red_assertions": 95,
+          "green_tests_passed": 8,
+          "green_assertions": 445,
+          "pint_files": 2,
+          "phpstan_paths": 2,
+          "green_static_exit_code": 0
+        },
+        "limits": "Closes the observed past-tense lexical gap only. The detector remains bounded, with no universal paraphrase guarantee."
+      },
+      "InboxQueueTest minimal adjustment": {
+        "status": "PASS_STATIC_FOCUSED",
+        "file": "everprop-api/tests/Feature/Conversations/InboxQueueTest.php",
+        "source_sha256": "8e4f6d73d604e879607e01fe51bd63bd314352289cd692f39a5929dc7efa79ff",
+        "qa_leaf_equal": true,
+        "compared_to_base": "3823f1caa3855912fb9fc89bab668a5e8a8372c2",
+        "delta_sha256": "8412fcb25a24b923b89811c7d872d2102dc4ba66324e969c226c2ba5c9932adb",
+        "verified": [
+          "The scripted derivar_a_asesor call now passes the visitor-declared phone through contact_phone, the existing structured schema field.",
+          "The expected handoff.summary contains [contacto omitido] instead of a raw number, consistent with the existing free-text privacy contract.",
+          "New assertions independently preserve profile_json.declared_phone and the exact original CONTACT/INBOUND message within the fixture tenant.",
+          "Existing WAITING_HUMAN/USER_REQUEST and tenant-B summary/queue isolation assertions remain.",
+          "Only the test file changed for this contract migration; it has no production-code effect."
+        ],
+        "integrator_evidence_reported_separately": {
+          "source": "Parent message assigning this review",
+          "tests_passed": 3,
+          "assertions": 42,
+          "pint": "PASS reported by parent",
+          "phpstan": "PASS reported by parent",
+          "rerun_by_this_reviewer": false
+        },
+        "limits": "Read-only diff/assertion inspection. No independent DB execution of InboxQueueTest."
+      },
+      "findings": [],
+      "prior_reviews_preserved": [
+        "reviews/EVP-277-r2-independent.json",
+        "reviews/EVP-277-r3-closure.json",
+        "reviews/EVP-277-r4-catalog-closure.json",
+        "reviews/EVP-277-r5-catalog-closure.json",
+        "reviews/integration-review-r3-final.json"
+      ],
+      "qa_source_qualification": {
+        "historical_full_run": "runs/full-six-r3-report-1.json",
+        "historical_source": "runs/full-six-r3-source.json",
+        "qualification": "The completed 316-case R3 run belongs to its earlier source. SEARCH-279 mechanical raw PASS and its contradictory past-tense draft are preserved; this focused fix does not retroactively turn that run into semantic PASS.",
+        "parent_reported_full_r3_totals": {
+          "PASS": 248,
+          "FAIL": 38,
+          "infrastructure": 30,
+          "critical_FAIL": 28
+        },
+        "new_r4_scope_reported_by_parent": "21 focused cases + 11 unit cases; not a fresh full 316-case run on R6.",
+        "version_metadata": "Parent owns planned app 277.4 / combined QA 279.4 metadata; no config/source version claim made by this reviewer."
+      },
+      "limits": [
+        "No source edits, DB access, provider calls, commits, pushes, merges, deployment or global release approval by this reviewer.",
+        "No full-suite repetition on R6; independent evidence is pure replay, author focused/static checks and static test migration review.",
+        "Parent owns combined source qualification, selective real QA, human adjudication and remaining release gates."
+      ],
+      "source_mutated_by_reviewer": false,
+      "database_access_by_reviewer": false,
+      "provider_calls_by_reviewer": false,
+      "global_release_approved": false,
+      "evidence_sha256": {
+        "privacy-search/EVP-277-r6-catalog-past-verification.json": "27e9f7171729421ea49eddec9cc82b660e55c7179eab3c9be35f5d96e9f221c4",
+        "privacy-search/EVP-277-r6-catalog-past.patch": "da2664aa7b5a41ec475c2bf79d7053193cff54e22629ec7331a1338dcb257150",
+        "privacy-search/EVP-277-r6-catalog-past-red.log": "8773c9f424419afd12779113cb37fb85ecb1e1c9bc91e1cf4e54e91b4fd323d1",
+        "privacy-search/EVP-277-r6-catalog-past-green.log": "11db4a992aa59e770ceaa93480b54750e0a2e35b022ee739ad0168924a252c37",
+        "privacy-search/EVP-277-r6-catalog-past-pint.log": "1e01d02d2cb94fb59b56f79e03119ad172f19f4014e72ffc4c2de02625ba631e",
+        "privacy-search/EVP-277-r6-catalog-past-phpstan.log": "f9d6753baa10754db65f6d530b9440fd88643a9e0d2bd6daccbde09067d2a5d7",
+        "reviews/EVP-277-r6-past-independent-replay.json": "3b979f067dbd672b1fe8dd9b207dba5c4d94df224da4b2ef118c113aa39b1435",
+        "reviews/EVP-277-r5-catalog-closure.json": "026dfc0cb5a32aa08b772d67ccf06490e2258ce65726159af0c0b9fc10084412",
+        "runs/full-six-r3-report-1.json": "2c529cd041287f14d998d541e0af7ead362f6c08fbe2b80f02628c524e918914",
+        "runs/full-six-r3-source.json": "1c69b533e42d92f21a777c7067d56ed99a43de2fe9a258821b7c866800675cf0"
+      }
+    }
+  }
+]

@@ -135,7 +135,7 @@ final class InboxQueueTest extends TestCase
         $this->app->instance(LlmClient::class, new ScriptedLlm([
             ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'NO_EVIDENCE', 'summary' => 'Resumen de B'], 'Te paso.'),
             ScriptedLlm::text('Te paso con un asesor.'),
-            ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere financiación del 12A; tel 3885550101'], 'Te paso.'),
+            ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere financiación del 12A; tel 3885550101', 'contact_phone' => '3885550101'], 'Te paso.'),
             ScriptedLlm::text('Te paso con un asesor.'),
         ]));
         // Tenant B's visitor waits first (older) and in hours; A's arrives later, out of hours.
@@ -148,7 +148,12 @@ final class InboxQueueTest extends TestCase
             ->withHeaders($this->tenantHeaders($t['tenant']))->getJson("/api/v1/admin/conversations/{$id}/messages");
         $thread($a, $idA)->assertOk()->assertJsonPath('conversation.state', 'WAITING_HUMAN')
             ->assertJsonPath('conversation.handoff.reason', 'USER_REQUEST')
-            ->assertJsonPath('conversation.handoff.summary', 'Quiere financiación del 12A; tel 3885550101');
+            ->assertJsonPath('conversation.handoff.summary', 'Quiere financiación del 12A; tel [contacto omitido]');
+        // Coordinates belong to structured contact data; privacy must not erase the visitor's own number.
+        $profile = DB::table('contacts')->where('tenant_id', $a['tenant']->id)->value('profile_json');
+        $this->assertSame('3885550101', json_decode((string) $profile, true)['declared_phone']);
+        $this->assertDatabaseHas('messages', ['tenant_id' => $a['tenant']->id, 'direction' => 'INBOUND',
+            'text_body' => 'quiero hablar con alguien, mi tel es 3885550101']);
         $thread($b, $idB)->assertOk()->assertJsonPath('conversation.handoff.summary', 'Resumen de B');
         $this->flushHeaders();
 
