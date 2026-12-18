@@ -290,7 +290,7 @@ export default function ProjectWebEditor({
           </div>
           <div className="flex items-center gap-3">
             <a
-              href="http://localhost:3001/desarrollos"
+              href="https://bellomojujuy.com.ar/desarrollos"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition shadow-sm"

@@ -115,7 +115,8 @@ final class ProductionCheck extends Command
                 $checks['Schema: follow-up alerts and activity'] = Schema::hasColumns('users', ['last_active_at', 'last_nudged_at'])
                     && Schema::hasTable('lead_follow_up_alerts');
                 $checks['Schema: project landing'] = Schema::hasTable('project_landing')
-                    && Schema::hasTable('project_landing_assets');
+                    && Schema::hasTable('project_landing_assets')
+                    && DB::table('schema_versions')->where('version', '2026-10-22.001')->exists();
                 $checks['Schema: project intakes'] = Schema::hasTable('project_intakes')
                     && Schema::hasTable('project_intake_units');
                 // EVP-124 (forward 2026-11-14.001) is data-only: its schema_versions row is the only trace that it ran.
