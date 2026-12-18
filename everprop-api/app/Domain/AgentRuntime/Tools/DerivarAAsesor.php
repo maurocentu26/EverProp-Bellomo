@@ -38,6 +38,7 @@ final class DerivarAAsesor implements AgentTool
             .'con precio, disponibilidad, cotización, descuentos o condiciones de pago después de que le dijiste que eso lo ve un asesor (una primera '
             .'pregunta no se deriva). summary: lo que el asesor necesita saber, con las palabras '
             .'del visitante. Incluí contact_name, contact_phone y/o contact_email solo si el visitante los dio: no hacen falta para derivar. '
+            .'Si pide una llamada o contacto por WhatsApp, primero usá registrar_contacto con los datos del visitante en contact_name/contact_phone para la confirmación del servidor; no los pongas solamente en summary. '
             .'No garantiza un asesor en línea.';
     }
 
@@ -61,6 +62,14 @@ final class DerivarAAsesor implements AgentTool
     {
         if (! InboundMessageService::aiEnabled($context->tenantId, $context->channelType)) {
             throw new ToolError('STALE_CONTROL', 'El asistente fue desactivado para esta organización.');
+        }
+
+        if (app(ContactConfirmation::class)->phoneRequested($context)) {
+            // A callback registers the server-confirmed snapshot; a handoff must not bypass that consent.
+            app(ContactConfirmation::class)->requirePhoneDetails($context, $arguments);
+
+            return app(RegistrarContacto::class)->execute($context,
+                array_intersect_key($arguments, ContactDetails::SCHEMA) + ['notes' => mb_substr($arguments['summary'], 0, 1000)], $executions);
         }
 
         $now = CarbonImmutable::now('UTC');

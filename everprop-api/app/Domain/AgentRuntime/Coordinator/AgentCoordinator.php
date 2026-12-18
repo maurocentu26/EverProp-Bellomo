@@ -257,6 +257,11 @@ final class AgentCoordinator
         $timezone = rescue(fn () => app(BusinessHours::class)->settings($context->tenantId)['timezone'], 'America/Argentina/Buenos_Aires');
         $system = $this->prompts->system($tenantName, $channelType, CarbonImmutable::now($timezone)->toDateString(), $sources, $copilot,
             $copilot ? null : $this->hours($context->tenantId), $financingProjects);
+        if (! $copilot && app(ContactConfirmation::class)->phoneRequested($context)) {
+            $system .= "\nPEDIDO TELEFÓNICO PENDIENTE: el servidor detectó que el visitante quiere una llamada. "
+                .'Antes de buscar o derivar, revisá los datos que escribió: si falta el nombre o el teléfono, pedí solo lo faltante (no ofrezcas email como reemplazo del teléfono; WhatsApp aporta el número). '
+                .'Si ya están, no repitas la pregunta: invocá registrar_contacto con contact_name y contact_phone como campos separados, no solamente en notes o summary. El servidor pide el sí; nunca lo supongas.';
+        }
         $definitions = $this->tools->definitions();
         if ($copilot) {
             $definitions = array_values(array_filter($definitions, fn (array $d): bool => in_array($d['name'], self::COPILOT_TOOLS, true)));
@@ -280,7 +285,7 @@ final class AgentCoordinator
             };
             $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
                 'replayed' => $envelope['meta']['replayed'] ?? false] + $this->validationReason($envelope);
-            if (! $copilot && ($summary = app(ContactConfirmation::class)->summary($context)) !== null) {
+            if (! $copilot && ($summary = $context->contactQuestion ?? app(ContactConfirmation::class)->summary($context)) !== null) {
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
             }
@@ -329,6 +334,9 @@ final class AgentCoordinator
             $envelope = $this->tools->execute($context, $use['name'], $use['input']);
             $trace['tools'][] = ['name' => $use['name'], 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
                 'replayed' => $envelope['meta']['replayed'] ?? false];
+            if (($summary = $context->contactQuestion ?? app(ContactConfirmation::class)->summary($context)) !== null) {
+                return $summary;
+            }
             if (! $envelope['ok'] || $context->handoff === null) {
                 throw new LlmFailure('TERMINAL_HANDOFF_FAILED', retryable: false, billable: false);
             }
