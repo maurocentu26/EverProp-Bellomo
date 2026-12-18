@@ -60,6 +60,107 @@ final class PortfolioTest extends TestCase
         }
     }
 
+    public function test_no_follow_up_stage_change_assignment_or_scheduled_job_adds_an_eligible_lead(): void
+    {
+        $this->travelTo(now('UTC')->setDate(2026, 12, 9)->setTime(15, 0));
+        [$tenant, $advisor, $leadId, $uuid] = $this->fixture();
+        DB::table('pipeline_stages')->insert(['tenant_id' => $tenant->id, 'code' => 'NEGOTIATION', 'name' => 'Negociación', 'category' => 'OPEN', 'position' => 2]);
+        $manager = User::factory()->for($tenant)->create(['role_code' => RoleCode::SALES_MANAGER->value]);
+        $newOwner = User::factory()->for($tenant)->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $this->signIn($tenant, $advisor);
+        foreach ([2, 1] as $hoursAgo) {
+            $this->postJson("/api/v1/admin/leads/{$uuid}/follow-ups", ['type' => 'whatsapp', 'occurred_at' => now()->subHours($hoursAgo)->toISOString(), 'summary' => 'Intento', 'result' => 'Sin respuesta'])->assertCreated();
+        }
+        $this->putJson("/api/v1/admin/leads/{$uuid}", ['stage' => 'NEGOTIATION'])->assertOk();
+        $this->actingAs($manager)->putJson("/api/v1/admin/leads/{$uuid}", ['agent_id' => $newOwner->public_id])->assertOk();
+        $this->artisan('everprop:portfolio:alerts')->assertSuccessful();
+        $this->artisan('everprop:leads:follow-up-alerts')->assertSuccessful();
+
+        $this->actingAs($newOwner)->getJson("/api/v1/admin/leads/{$uuid}/portfolio")->assertOk()
+            ->assertJsonPath('data.entry', null)->assertJsonPath('data.eligibility.eligible', true)->assertJsonPath('data.can_add', true);
+        self::assertSame(0, DB::table('lead_portfolios')->where('tenant_id', $tenant->id)->count());
+        $this->postJson("/api/v1/admin/leads/{$uuid}/portfolio")->assertCreated();
+        self::assertSame(1, DB::table('lead_portfolios')->where('tenant_id', $tenant->id)->where('lead_id', $leadId)->count());
+    }
+
+    public function test_project_filter_is_resolved_on_the_server_with_totals_scope_and_tenant_isolation(): void
+    {
+        [$tenant, $ana, $arbolada, $arboladaUuid] = $this->fixture();
+        $bruno = User::factory()->for($tenant)->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $manager = User::factory()->for($tenant)->create(['role_code' => RoleCode::SALES_MANAGER->value]);
+        [$verde, $verdeUuid] = $this->lead($tenant->id, $bruno->id);
+        [$none, $noneUuid] = $this->lead($tenant->id, $ana->id);
+        [$dropped, $droppedUuid] = $this->lead($tenant->id, $bruno->id);
+        foreach ([[$arbolada, $ana], [$verde, $bruno], [$none, $ana], [$dropped, $bruno]] as [$lead, $owner]) {
+            $this->portfolio($tenant->id, $lead, $owner->id);
+        }
+        [$projectA, $projectB, $projectC, $gone] = array_map(fn () => (string) Str::uuid(), range(1, 4));
+        $a = $this->project($tenant->id, $projectA, 'La Arbolada', null);
+        $b = $this->project($tenant->id, $projectB, 'Valle Verde', null);
+        $c = $this->project($tenant->id, $projectC, 'San Pablo', null);
+        $deleted = $this->project($tenant->id, $gone, 'Borrado', now());
+        $this->interest($tenant->id, $arbolada, $a);
+        $this->interest($tenant->id, $arbolada, $b);
+        $this->unit($tenant->id, $verde, $b); // a linked unit counts as much as an interest
+        // None of these is a live project of interest: discarded sheet, discarded unit, deleted project.
+        $this->interest($tenant->id, $dropped, $c, 'DISCARDED');
+        $this->unit($tenant->id, $dropped, $c, 'DISCARDED');
+        $this->interest($tenant->id, $dropped, $deleted);
+        // Same project name in another tenant.
+        [$foreign, $foreignUser, $foreignLead] = $this->fixture();
+        $foreignProject = (string) Str::uuid();
+        $this->interest($foreign->id, $foreignLead, $this->project($foreign->id, $foreignProject, 'La Arbolada', null));
+        $this->portfolio($foreign->id, $foreignLead, $foreignUser->id);
+
+        $this->signIn($tenant, $manager);
+        $list = function (array $query) {
+            $response = $this->getJson('/api/v1/admin/portfolio?'.http_build_query($query))->assertOk();
+            $ids = $response->json('data.*.lead_id');
+            sort($ids);
+            $totals = $response->json('meta.totals');
+            self::assertSame(count($ids), $totals['active'] + $totals['expiring'], 'totals follow the filter');
+
+            return [$ids, $response];
+        };
+        $sorted = function (string ...$ids): array {
+            sort($ids);
+
+            return $ids;
+        };
+        [$ids, $all] = $list([]);
+        self::assertSame($sorted($arboladaUuid, $verdeUuid, $noneUuid, $droppedUuid), $ids);
+        self::assertSame(['La Arbolada', 'Valle Verde'], $all->json('meta.projects.*.name'));
+        self::assertSame([$projectA, $projectB], $all->json('meta.projects.*.id'));
+        self::assertSame([['id' => $projectB, 'name' => 'Valle Verde']], array_column($all->json('data'), 'projects', 'lead_id')[$verdeUuid]);
+
+        self::assertSame([$arboladaUuid], $list(['project_id' => [$projectA]])[0]);
+        [$ids, $verdeList] = $list(['project_id' => [$projectB]]);
+        self::assertSame($sorted($arboladaUuid, $verdeUuid), $ids);
+        self::assertSame([1, 1], array_column($verdeList->json('meta.by_advisor'), 'active'));
+        self::assertSame(['La Arbolada', 'Valle Verde'], $verdeList->json('meta.projects.*.name'), 'options survive the filter');
+        self::assertSame($sorted($arboladaUuid, $verdeUuid), $list(['project_id' => [$projectA, $projectB]])[0], 'OR, no duplicates');
+        self::assertSame($sorted($noneUuid, $droppedUuid), $list(['without_project' => 1])[0]);
+        self::assertSame($sorted($arboladaUuid, $noneUuid, $droppedUuid), $list(['project_id' => [$projectA], 'without_project' => 1])[0]);
+        self::assertSame([$verdeUuid], $list(['project_id' => [$projectB], 'advisor' => $bruno->public_id])[0], 'AND with the advisor');
+        foreach ([$foreignProject, $gone, (string) Str::uuid()] as $unknown) {
+            self::assertSame([], $list(['project_id' => [$unknown]])[0]);
+        }
+        $this->getJson('/api/v1/admin/portfolio?project_id[]=1')->assertUnprocessable()->assertJsonValidationErrors('project_id.0');
+        $this->getJson('/api/v1/admin/portfolio?project_id='.$projectA)->assertUnprocessable()->assertJsonValidationErrors('project_id');
+        $this->getJson('/api/v1/admin/portfolio?tenant_id='.$foreign->id)->assertUnprocessable()->assertJsonValidationErrors('tenant_id');
+
+        // The advisor keeps to their own portfolio, with or without the filter, options included.
+        $this->actingAs($bruno);
+        self::assertSame([$verdeUuid], $list(['project_id' => [$projectA, $projectB]])[0]);
+        self::assertSame([$verdeUuid], $list(['project_id' => [$projectB], 'advisor' => $ana->public_id])[0]);
+        self::assertSame(['Valle Verde'], $list([])[1]->json('meta.projects.*.name'));
+        $reader = User::factory()->for($tenant)->create(['role_code' => RoleCode::READ_ONLY->value]);
+        $this->actingAs($reader);
+        self::assertSame([$arboladaUuid], $list(['project_id' => [$projectA]])[0]);
+        $rotator = User::factory()->for($tenant)->create(['role_code' => RoleCode::ROTATOR->value]);
+        $this->actingAs($rotator)->getJson('/api/v1/admin/portfolio?project_id[]='.$projectA)->assertForbidden();
+    }
+
     public function test_permissions_and_tenant_isolation_follow_contract(): void
     {
         [$tenant, $advisor, $leadId, $uuid] = $this->fixture();
@@ -214,6 +315,32 @@ final class PortfolioTest extends TestCase
         $lead = DB::table('leads')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => $uuid, 'contact_id' => $contact, 'stage_id' => $stage, 'assigned_user_id' => $user->id, 'source_channel' => 'WEB_FORM', 'source_kind' => 'CONTACT_FORM', 'title' => 'Portfolio QA', 'first_touch_at' => now(), 'last_touch_at' => now()]);
 
         return [$tenant, $user, $lead, $uuid];
+    }
+
+    /** @return array{int, string} */
+    private function lead(int $tenant, int $owner): array
+    {
+        $contact = DB::table('contacts')->insertGetId(['tenant_id' => $tenant, 'public_id' => (string) Str::uuid(), 'display_name' => 'Portfolio QA', 'first_seen_at' => now(), 'last_seen_at' => now()]);
+        $uuid = (string) Str::uuid();
+
+        return [DB::table('leads')->insertGetId(['tenant_id' => $tenant, 'public_id' => $uuid, 'contact_id' => $contact, 'stage_id' => DB::table('pipeline_stages')->where('tenant_id', $tenant)->value('id'),
+            'assigned_user_id' => $owner, 'source_channel' => 'WEB_FORM', 'source_kind' => 'CONTACT_FORM', 'title' => 'Portfolio QA', 'first_touch_at' => now(), 'last_touch_at' => now()]), $uuid];
+    }
+
+    private function portfolio(int $tenant, int $lead, int $owner): void
+    {
+        DB::table('lead_portfolios')->insert(['tenant_id' => $tenant, 'lead_id' => $lead, 'owner_user_id' => $owner, 'added_at' => now(), 'expires_at' => now()->addDays(20), 'last_follow_up_at' => now()]);
+    }
+
+    private function interest(int $tenant, int $lead, int $project, string $status = 'ACTIVE'): void
+    {
+        DB::table('lead_interests')->insert(['public_id' => (string) Str::uuid(), 'tenant_id' => $tenant, 'lead_id' => $lead, 'project_id' => $project, 'operation' => 'SALE', 'status' => $status]);
+    }
+
+    private function unit(int $tenant, int $lead, int $project, string $status = 'ACTIVE'): void
+    {
+        $property = DB::table('properties')->insertGetId(['tenant_id' => $tenant, 'project_id' => $project, 'public_id' => (string) Str::uuid(), 'title' => 'Unit', 'operation' => 'SALE', 'category' => 'HOUSE', 'status' => 'AVAILABLE', 'city' => 'Salta', 'province' => 'Salta']);
+        DB::table('lead_properties')->insert(['tenant_id' => $tenant, 'lead_id' => $lead, 'property_id' => $property, 'status' => $status]);
     }
 
     private function project(int $tenant, string $public, string $name, mixed $deletedAt): int

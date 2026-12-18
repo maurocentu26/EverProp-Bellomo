@@ -80,6 +80,23 @@ final class LeadPortfolio
         return $query->where('p.expires_at', '>=', CarbonImmutable::now('UTC')->subDays(30));
     }
 
+    /**
+     * EVP-302: one row per lead and live project of interest, from active interests or linked units. The "Proyectos"
+     * column, the filter and its options all read this, so a row never shows a project the filter would miss.
+     */
+    public function leadProjects(int $tenantId): Builder
+    {
+        $links = DB::table('lead_interests')->where('tenant_id', $tenantId)->whereNull('deleted_at')->where('status', '<>', 'DISCARDED')
+            ->whereNotNull('project_id')->select(['lead_id', 'project_id'])
+            ->union(DB::table('lead_properties as lp')
+                ->join('properties as r', fn ($j) => $j->on('r.id', '=', 'lp.property_id')->on('r.tenant_id', '=', 'lp.tenant_id'))
+                ->where('lp.tenant_id', $tenantId)->where('lp.status', '<>', 'DISCARDED')->whereNotNull('r.project_id')
+                ->select(['lp.lead_id', 'r.project_id']));
+
+        return DB::query()->fromSub($links, 'x')->join('projects as j', 'j.id', '=', 'x.project_id')
+            ->where('j.tenant_id', $tenantId)->whereNull('j.deleted_at');
+    }
+
     /** @return array{count:int,last:?string} */
     private function followUps(int $tenantId, int $leadId): array
     {
@@ -127,9 +144,7 @@ final class LeadPortfolio
             return null;
         }
         $followUps = $this->followUps($tenantId, $leadId);
-        $projects = DB::table('lead_interests as lp')
-            ->join('projects as j', fn ($j) => $j->on('j.id', '=', 'lp.project_id')->on('j.tenant_id', '=', 'lp.tenant_id'))
-            ->where('lp.tenant_id', $tenantId)->where('lp.lead_id', $leadId)->whereNull('lp.deleted_at')->whereNull('j.deleted_at')->distinct()->get(['j.public_id as id', 'j.name']);
+        $projects = $this->leadProjects($tenantId)->where('x.lead_id', $leadId)->orderBy('j.name')->get(['j.public_id as id', 'j.name']);
         $timezone = $this->timezone($tenantId);
 
         return ['lead_id' => $row->lead_uuid, 'lead_name' => $row->display_name ?: $row->title,

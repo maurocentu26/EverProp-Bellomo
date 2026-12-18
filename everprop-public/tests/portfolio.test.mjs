@@ -154,9 +154,12 @@ test('EVP-232 sample lead flow: eligible add, one short, not yours, closed, reas
   assert.deepEqual([removed.entry, removed.can_remove], [null, false]);
 });
 
-test('EVP-232 lead detail: panel mounted, add disabled with its reason, renew opens the follow-up', () => {
+test('EVP-232 lead detail: panel mounted, add reported to the header, renew opens the follow-up', () => {
   const panel = read('../src/components/admin/LeadPortfolioPanel.tsx');
-  assert.match(panel, /disabled=\{busy \|\| !state\.eligibility\.eligible\}\s+aria-describedby="lead-portfolio-detail"/);
+  // EVP-302: the header offers it only to who can add an eligible lead; the panel keeps the reason when it is not.
+  assert.match(panel, /state && !error && state\.can_add && state\.eligibility\.eligible \? \(busy \? "busy" : "ready"\) : null/);
+  assert.doesNotMatch(panel, />\s*Agregar a cartera\s*</);
+  assert.match(panel, /portfolioEligibilityText\(eligibility\)/);
   assert.match(panel, /onClick=\{onRenew\}/);
   // One key per lead and click; kept only for retries that may have reached the server.
   assert.match(panel, /if \(addKey\.current\?\.leadId !== lead\.id\) addKey\.current = \{ leadId: lead\.id, key: crypto\.randomUUID\(\) \}/);
@@ -164,7 +167,51 @@ test('EVP-232 lead detail: panel mounted, add disabled with its reason, renew op
   const { keepsIdempotencyKey } = api(false);
   for (const status of [0, 408, 429, 500, 503]) assert.equal(keepsIdempotencyKey(status), true, String(status));
   for (const status of [400, 403, 404, 409, 422]) assert.equal(keepsIdempotencyKey(status), false, String(status));
-  assert.match(read('../src/components/admin/LeadDetailView.tsx'), /<LeadPortfolioPanel lead=\{lead\} agentName=\{assignedAgent\?\.name\} followUps=\{leadFollowUpItems\} onRenew=\{\(\) => setFollowUpEditorOpen\(true\)\} onBadge=\{setPortfolioBadge\} \/>/);
+  const detail = read('../src/components/admin/LeadDetailView.tsx');
+  assert.match(detail, /<LeadPortfolioPanel lead=\{lead\} agentName=\{assignedAgent\?\.name\} followUps=\{leadFollowUpItems\} onRenew=\{\(\) => setFollowUpEditorOpen\(true\)\} onBadge=\{setPortfolioBadge\} addRef=\{addToPortfolio\} onAddState=\{setPortfolioAdd\} \/>/);
+  // EVP-302: a button in the action row from 768px up, and an item of "Más acciones" below that; both lock while adding.
+  const actions = detail.slice(detail.indexOf('className="lead-record-actions'), detail.indexOf('</DropdownMenuContent>'));
+  assert.equal((actions.match(/\{portfolioAdd && \(/g) || []).length, 2);
+  assert.equal((actions.match(/disabled=\{portfolioAdd === "busy"\}/g) || []).length, 2);
+  assert.match(actions, /className="max-md:hidden! min-h-11/);
+  assert.match(actions, /<DropdownMenuItem className="min-h-11[^"]*md:hidden"/);
+});
+
+test('EVP-302 project filter: server params, options, OR with "Sin proyecto" and totals in the sample', async () => {
+  const sent = [];
+  const live = load('../src/lib/portfolio-api.ts', {
+    '@/lib/everprop-api': { apiFetch: path => { sent.push(new URL(path, 'http://x').searchParams); return Promise.resolve({ data: [], meta: {} }); } },
+    '@/lib/data-mode': { isMockDataMode: false },
+    '@/data/portfolio-sample': {},
+  });
+  await live.loadPortfolio({ advisor: 'a1', status: ['ACTIVE'], page: 1, projects: ['p1', 'none', 'p2'] });
+  assert.deepEqual(sent[0].getAll('project_id[]'), ['p1', 'p2']);
+  assert.deepEqual([sent[0].get('without_project'), sent[0].get('advisor')], ['1', 'a1']);
+  await live.loadPortfolio({ advisor: '', status: ['ACTIVE'], page: 1, projects: [] });
+  assert.equal(sent[1].has('project_id[]') || sent[1].has('without_project'), false);
+
+  const { loadPortfolio, WITHOUT_PROJECT } = api(true);
+  const load2 = (projects, advisor = '') => loadPortfolio({ advisor, status: ['ACTIVE', 'EXPIRING', 'EXPIRED'], page: 1, projects });
+  const sum = row => row.active + row.expiring + row.expired;
+  const all = await load2([]);
+  assert.ok(all.meta.projects.length > 1);
+  for (const project of all.meta.projects) {
+    const one = await load2([project.id]);
+    assert.ok(one.data.length > 0 && one.data.every(item => item.projects.some(p => p.id === project.id)), project.name);
+    assert.equal(sum(one.meta.totals), one.data.length);
+    assert.equal(one.meta.by_advisor.reduce((n, row) => n + sum(row), 0), one.data.length);
+    assert.equal(one.meta.projects.length, all.meta.projects.length, 'options survive the filter');
+    const own = await load2([project.id], 'usr-sales');
+    assert.ok(own.data.every(item => item.holder.id === 'usr-sales'), 'AND with the advisor');
+  }
+  const without = await load2([WITHOUT_PROJECT]);
+  assert.ok(without.data.length > 0 && without.data.every(item => item.projects.length === 0));
+  const first = await load2([all.meta.projects[0].id]);
+  assert.equal((await load2([all.meta.projects[0].id, WITHOUT_PROJECT])).data.length, first.data.length + without.data.length);
+
+  const page = read('../src/app/admin/cartera/page.tsx');
+  assert.equal((page.match(/, projects \}/g) || []).length, 2, 'first page and "Ver más" send the filter');
+  assert.match(page, /if \(!advisor && !projects\.length\) setAdvisors/);
 });
 
 test('EVP-232 badge: API embeds it, mock reads the sample, and every surface shows it', () => {

@@ -75,11 +75,16 @@ const count = (list: PortfolioEntry[]): PortfolioCounts => ({
 /** `advisor` empty = team view (admin); the page passes the mock advisor's own id, as the API forces it. */
 export function loadSamplePortfolio(filters: PortfolioFilters): PortfolioList {
   const all = [...entries().values()];
-  const scoped = all.filter(item => !filters.advisor || item.holder.id === filters.advisor);
-  const team = Object.values(holders).map(holder => ({ ...holder, ...count(all.filter(item => item.holder.id === holder.id)) }));
+  const own = all.filter(item => !filters.advisor || item.holder.id === filters.advisor);
+  // "none" is WITHOUT_PROJECT; the value import would be circular with portfolio-api.
+  const wanted = filters.projects ?? [];
+  const inProject = (item: PortfolioEntry) => !wanted.length || (item.projects.length ? item.projects.some(project => wanted.includes(project.id)) : wanted.includes("none"));
+  const scoped = own.filter(inProject);
+  const team = Object.values(holders).map(holder => ({ ...holder, ...count(all.filter(item => item.holder.id === holder.id && inProject(item))) }));
+  const projects = [...new Map(own.flatMap(item => item.projects).map(project => [project.id, project])).values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
   return {
     data: scoped.filter(item => filters.status.includes(item.status)).sort((a, b) => a.expires_at.localeCompare(b.expires_at)),
-    meta: { next_page: null, totals: count(scoped), by_advisor: team },
+    meta: { next_page: null, totals: count(scoped), by_advisor: team, projects },
   };
 }
 

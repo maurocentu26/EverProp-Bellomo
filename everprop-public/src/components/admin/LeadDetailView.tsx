@@ -1,7 +1,7 @@
 "use client";
 
 import { leadWhatsAppMessage } from "@/lib/lead-whatsapp-message";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -21,6 +21,7 @@ import {
   MoreHorizontal,
   Phone,
   Plus,
+  ShieldCheck,
   StickyNote,
   Trash2,
 } from "lucide-react";
@@ -92,7 +93,7 @@ import { LeadFollowUpStatus } from "@/components/admin/LeadFollowUpStatus";
 import { LeadFollowUpTimeline } from "@/components/admin/LeadFollowUpTimeline";
 import { LeadStageUpdateModal } from "@/components/admin/LeadStageUpdateModal";
 import { discardReasonText, type DiscardReason } from "@/lib/lead-discard-reason";
-import { LeadPortfolioPanel } from "@/components/admin/LeadPortfolioPanel";
+import { LeadPortfolioPanel, type PortfolioAddState } from "@/components/admin/LeadPortfolioPanel";
 import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
 import type { PortfolioBadge } from "@/lib/portfolio-api";
 import { FINAL_DELIVERY_ENABLED } from "@/lib/release-visibility";
@@ -158,6 +159,8 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
   // The API leaves DNI, CUIT, incomes and guarantor out for READ_ONLY and rejects its edits (403).
   const readOnlyProfile = currentUser?.apiRole === "READ_ONLY";
   const [portfolioBadge, setPortfolioBadge] = useState<PortfolioBadge | null>(null);
+  const [portfolioAdd, setPortfolioAdd] = useState<PortfolioAddState>(null);
+  const addToPortfolio = useRef<() => void>(null);
 
   useEffect(() => {
     let active = true;
@@ -701,6 +704,18 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
 
         {/* En móvil esta botonera pasa a una barra fija abajo (admin-design.css) */}
         <div className="lead-record-actions ml-auto flex shrink-0 items-center gap-2">
+          {/* EVP-302: first, so the other actions do not move when it goes away. On mobile it lives in "Más acciones". */}
+          {portfolioAdd && (
+            <Button
+              variant="outline"
+              onClick={() => addToPortfolio.current?.()}
+              disabled={portfolioAdd === "busy"}
+              className="max-md:hidden! min-h-11 gap-1.5 rounded-xl px-3 text-xs font-bold uppercase dark:border-slate-700"
+            >
+              <ShieldCheck className="size-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              <span>Agregar a cartera</span>
+            </Button>
+          )}
           {lead.phone && (
             <a
               href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`}
@@ -739,7 +754,12 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
             >
               <MoreHorizontal className="size-4" aria-hidden="true" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" className={portfolioAdd ? "w-60" : "w-48"}>
+              {portfolioAdd && (
+                <DropdownMenuItem className="min-h-11 font-bold uppercase md:hidden" disabled={portfolioAdd === "busy"} onClick={() => addToPortfolio.current?.()}>
+                  <ShieldCheck aria-hidden="true" /> Agregar a cartera
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem className="min-h-11" onClick={() => router.push(`/admin/leads/${lead.id}/edit`)}>
                 <Edit3 aria-hidden="true" /> Editar ficha
               </DropdownMenuItem>
@@ -898,7 +918,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
             ) : null}
           </section>
 
-          <LeadPortfolioPanel lead={lead} agentName={assignedAgent?.name} followUps={leadFollowUpItems} onRenew={() => setFollowUpEditorOpen(true)} onBadge={setPortfolioBadge} />
+          <LeadPortfolioPanel lead={lead} agentName={assignedAgent?.name} followUps={leadFollowUpItems} onRenew={() => setFollowUpEditorOpen(true)} onBadge={setPortfolioBadge} addRef={addToPortfolio} onAddState={setPortfolioAdd} />
 
           <div
             role="tablist"

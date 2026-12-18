@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ShieldCheck, X } from "lucide-react";
+import { ChevronDown, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useCurrentSession } from "@/hooks/use-current-session";
 import { isMockDataMode } from "@/lib/data-mode";
-import { PORTFOLIO_STATUS, canEditPortfolioSettings, formatPortfolioDate, loadPortfolio, portfolioAccess, portfolioExpiryText, removeLeadFromPortfolio, type PortfolioEntry, type PortfolioList, type PortfolioStatus } from "@/lib/portfolio-api";
+import { PORTFOLIO_STATUS, WITHOUT_PROJECT, canEditPortfolioSettings, formatPortfolioDate, loadPortfolio, portfolioAccess, portfolioExpiryText, removeLeadFromPortfolio, type PortfolioEntry, type PortfolioList, type PortfolioStatus } from "@/lib/portfolio-api";
 
 const panelClass = "stats-panel";
 const VIEWS: { id: string; label: string; status: PortfolioStatus[] }[] = [
@@ -29,6 +30,9 @@ export default function PortfolioPage() {
   const [notice, setNotice] = useState("");
   const [view, setView] = useState(VIEWS[0]);
   const [advisor, setAdvisor] = useState("");
+  const [projects, setProjects] = useState<string[]>([]);
+  // From the unfiltered list: with a filter the API only returns the advisors that match it.
+  const [advisors, setAdvisors] = useState<{ id: string; name: string }[]>([]);
   const [list, setList] = useState<PortfolioList | null>(null);
   const [entries, setEntries] = useState<PortfolioEntry[]>([]);
   const [error, setError] = useState("");
@@ -39,27 +43,34 @@ export default function PortfolioPage() {
   useEffect(() => {
     if (!allowed) return;
     const controller = new AbortController();
-    loadPortfolio({ advisor: ownId || advisor, status: view.status, page: 1 }, controller.signal).then(result => {
-      if (!controller.signal.aborted) { setList(result); setEntries(result.data); setError(""); setLoading(false); }
+    loadPortfolio({ advisor: ownId || advisor, status: view.status, page: 1, projects }, controller.signal).then(result => {
+      if (!controller.signal.aborted) {
+        setList(result); setEntries(result.data); setError(""); setLoading(false);
+        if (!advisor && !projects.length) setAdvisors(result.meta.by_advisor ?? []);
+        // Its last client left the portfolio: a filter that is no longer an option could not be unticked.
+        const offered = projects.filter(id => id === WITHOUT_PROJECT || result.meta.projects.some(project => project.id === id));
+        if (offered.length < projects.length) setProjects(offered);
+      }
     }).catch(reason => {
       if (!controller.signal.aborted) { setError(reason instanceof Error ? reason.message : "No se pudo cargar la cartera."); setLoading(false); }
     });
     return () => controller.abort();
-  }, [allowed, advisor, ownId, view, reload]);
+  }, [allowed, advisor, ownId, view, projects, reload]);
 
-  function choose(next: { view?: (typeof VIEWS)[number]; advisor?: string }) {
-    if ((next.view ?? view) === view && (next.advisor ?? advisor) === advisor) return; // same filters: no new request
+  function choose(next: { view?: (typeof VIEWS)[number]; advisor?: string; projects?: string[] }) {
+    if ((next.view ?? view) === view && (next.advisor ?? advisor) === advisor && (next.projects ?? projects).join() === projects.join()) return; // same filters: no new request
     filtersRef.current += 1;
     setLoading(true); setError("");
     if (next.view) setView(next.view);
     if (next.advisor !== undefined) setAdvisor(next.advisor);
+    if (next.projects) setProjects(next.projects);
   }
   async function loadMore() {
     if (!list?.meta.next_page) return;
     const filters = filtersRef.current;
     setLoading(true);
     try {
-      const result = await loadPortfolio({ advisor: ownId || advisor, status: view.status, page: list.meta.next_page });
+      const result = await loadPortfolio({ advisor: ownId || advisor, status: view.status, page: list.meta.next_page, projects });
       // The filter changed meanwhile: this page belongs to the old list, and the new load owns the spinner.
       if (filtersRef.current !== filters) return;
       setList(result); setEntries(current => [...current, ...result.data]);
@@ -88,16 +99,36 @@ export default function PortfolioPage() {
   if (!allowed) return <p role="alert" className={panelClass}>Cartera está disponible para asesores, gerentes y administradores.</p>;
   const totals = list?.meta.totals;
   const team = seesTeam ? list?.meta.by_advisor || [] : [];
-  const advisorName = team.find(item => item.id === advisor)?.name;
+  const advisorName = advisors.find(item => item.id === advisor)?.name;
+  const projectOptions = [...(list?.meta.projects ?? []), { id: WITHOUT_PROJECT, name: "Sin proyecto" }];
+  const projectNames = projectOptions.filter(item => projects.includes(item.id)).map(item => item.name);
+  const projectSummary = !projects.length ? "Todos" : projects.length > 1 ? `${projects.length} elegidos` : projectNames[0];
   return <div className="inventory-view stats-view mx-auto max-w-7xl pb-8">
     <header className="stats-head">
       <div><h1>Cartera</h1><p>{seesTeam ? "Clientes protegidos por cada asesor" : "Los clientes que protegés para asegurar tu comisión"}</p></div>
       <div className="stats-controls">
         <div className="stats-pills" role="group" aria-label="Estado en cartera">{VIEWS.map(item => <button key={item.id} type="button" aria-pressed={view.id === item.id} onClick={() => choose({ view: item })}>{item.label}</button>)}</div>
-        {seesTeam && <label className="stats-advisor"><span>Asesor</span><select value={advisor} onChange={e => choose({ advisor: e.target.value })}><option value="">Todo el equipo</option>{team.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+        {seesTeam && <label className="stats-advisor"><span>Asesor</span><select value={advisor} onChange={e => choose({ advisor: e.target.value })}><option value="">Todo el equipo</option>{advisors.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+        <div className="stats-advisor"><span>Proyecto</span><Popover>
+          <PopoverTrigger type="button" aria-label={`Filtrar por proyecto de interés: ${projectSummary}`} className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-full bg-muted px-3.5 font-semibold focus-visible:outline-2 focus-visible:outline-ring">
+            <span className="max-w-48 truncate">{projectSummary}</span><ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-72 p-3" aria-label="Proyectos de interés">
+            <fieldset><legend className="mb-1 px-2 font-semibold">Proyectos de interés</legend>
+              {projectOptions.map(item => <label key={item.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 hover:bg-muted">
+                <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={projects.includes(item.id)} onChange={e => choose({ projects: e.target.checked ? [...projects, item.id] : projects.filter(id => id !== item.id) })} />
+                {item.name}
+              </label>)}
+            </fieldset>
+          </PopoverContent>
+        </Popover></div>
       </div>
     </header>
-    {advisor && <div className="stats-subbar"><p aria-live="polite">Cartera de {advisorName || "un asesor"}</p><button type="button" className="stats-link" onClick={() => choose({ advisor: "" })}><X aria-hidden="true" size={18} />Ver todo el equipo</button></div>}
+    {(advisor || projects.length > 0) && <div className="stats-subbar">
+      <p aria-live="polite">{advisor ? `Cartera de ${advisorName || "un asesor"}` : seesTeam ? "Cartera del equipo" : "Tu cartera"}{projects.length > 0 && ` · ${projectNames.join(", ")}`}</p>
+      {advisor && <button type="button" className="stats-link" onClick={() => choose({ advisor: "" })}><X aria-hidden="true" size={18} />Ver todo el equipo</button>}
+      {projects.length > 0 && <button type="button" className="stats-link" onClick={() => choose({ projects: [] })}><X aria-hidden="true" size={18} />Ver todos los proyectos</button>}
+    </div>}
     {notice && <p role="status" className={panelClass}>{notice}</p>}
     <Dialog open={toRemove !== null} onOpenChange={open => { if (!open && !removing) setToRemove(null); }}>
       <DialogContent showCloseButton={false} className="mi-day leads-workspace lead-review sm:max-w-lg">
@@ -145,7 +176,7 @@ export default function PortfolioPage() {
               <Button variant="outline" aria-label={`Dar de baja a ${item.lead_name}`} onClick={() => setToRemove(item)} className="min-h-11 rounded-xl px-3 text-xs font-bold">Dar de baja</Button>
             </div>}</td>
           </tr>)}</tbody></table></div>
-          : <p className="stats-muted"><ShieldCheck aria-hidden="true" className="inline size-5" /> {view.id === "protected" ? (seesTeam ? "No hay clientes protegidos con estos filtros." : "Todavía no tenés clientes en cartera. Se agregan desde la ficha del lead.") : view.id === "expiring" ? "Ningún cliente está por vencer." : "Ningún cliente se cayó de la cartera en los últimos 30 días."}</p>}
+          : <p className="stats-muted"><ShieldCheck aria-hidden="true" className="inline size-5" /> {projects.length ? "No hay clientes con estos filtros." : view.id === "protected" ? (seesTeam ? "No hay clientes protegidos con estos filtros." : "Todavía no tenés clientes en cartera. Se agregan desde la ficha del lead.") : view.id === "expiring" ? "Ningún cliente está por vencer." : "Ningún cliente se cayó de la cartera en los últimos 30 días."}</p>}
         {list.meta.next_page && <Button variant="outline" className="mt-4" onClick={loadMore} disabled={loading}>Ver más clientes</Button>}
       </section>
       <details className={panelClass}><summary className="cursor-pointer font-semibold">Cómo funciona la cartera</summary><div className="mt-4 space-y-3 leading-relaxed text-muted-foreground">
