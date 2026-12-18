@@ -19,6 +19,9 @@ final class SolicitarVisita implements AgentTool
 
     private const MAX_SLOT_HOURS = 4;
 
+    /** Visitors give the time they arrive ("a las 10"), not a range: without an end the slot lasts one hour. */
+    private const DEFAULT_SLOT_MINUTES = 60;
+
     /** Open requests per conversation in 24 h: stops a visitor (or an injected loop) from flooding advisors. */
     private const MAX_OPEN_PER_DAY = 3;
 
@@ -32,18 +35,18 @@ final class SolicitarVisita implements AgentTool
     public function description(): string
     {
         return 'Registra una SOLICITUD de visita con 1 a 3 franjas preferidas. No confirma la visita: un asesor la confirma después. '
-            .'Cada franja lleva inicio y fin en hora LOCAL del tenant (YYYY-MM-DDTHH:MM, sin convertir a UTC), y su zona IANA informada por el servidor. '
+            .'Cada franja lleva el inicio en hora LOCAL del tenant (YYYY-MM-DDTHH:MM, sin convertir a UTC), el fin solo si el cliente lo dijo, y su zona IANA informada por el servidor. '
             .'No agregues Z; un offset solo se acepta si coincide con esa hora local. La zona y el offset nunca pueden cambiar la hora que pidió el cliente. '
-            .'Si ya tenés el código exacto escrito por el visitante y su franja completa (inicio y fin), usá unit_code directamente: no necesitás buscar ni consultar la propiedad antes.'.PublicInventory::PROPERTY_REF_HINT;
+            .'Si ya tenés el código exacto escrito por el visitante y el día y la hora de la visita, usá unit_code directamente: no necesitás buscar ni consultar la propiedad antes.'.PublicInventory::PROPERTY_REF_HINT;
     }
 
     public function schema(): array
     {
         $slot = [
-            'type' => 'object', 'additionalProperties' => false, 'required' => ['start', 'end', 'timezone'],
+            'type' => 'object', 'additionalProperties' => false, 'required' => ['start', 'timezone'],
             'properties' => [
                 'start' => ['type' => 'string', 'maxLength' => 40, 'description' => 'Inicio en hora local del tenant, YYYY-MM-DDTHH:MM. Sin Z ni conversión a UTC.'],
-                'end' => ['type' => 'string', 'maxLength' => 40, 'description' => 'Fin en hora local del tenant, YYYY-MM-DDTHH:MM. Sin Z ni conversión a UTC.'],
+                'end' => ['type' => 'string', 'maxLength' => 40, 'description' => 'Fin en hora local del tenant, YYYY-MM-DDTHH:MM, solo si el cliente lo dijo. Si dio solo la hora, omitilo: el servidor toma una hora. Sin Z ni conversión a UTC.'],
                 'timezone' => ['type' => 'string', 'format' => 'timezone', 'maxLength' => 64, 'description' => 'Zona IANA del tenant indicada por el servidor.'],
             ],
         ];
@@ -103,23 +106,25 @@ final class SolicitarVisita implements AgentTool
         });
     }
 
-    /** @param array{start: string, end: string, timezone: string} $slot
+    /** @param array{start: string, end?: string, timezone: string} $slot
      * @return array{start_utc: string, end_utc: string, timezone: string} */
     private function slot(array $slot, string $timezone): array
     {
-        foreach (['start', 'end'] as $boundary) {
-            if (preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)?$/D', $slot[$boundary]) !== 1) {
+        $written = ['start' => $slot['start']] + (isset($slot['end']) ? ['end' => $slot['end']] : []);
+        foreach ($written as $value) {
+            if (preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)?$/D', $value) !== 1) {
                 throw new ToolError('VALIDATION_ERROR', 'La franja requiere fecha y hora local ISO explícitas, sin fracciones ni expresiones relativas.');
             }
         }
         try {
             $start = CarbonImmutable::parse($slot['start'], $timezone);
-            $end = CarbonImmutable::parse($slot['end'], $timezone);
+            $end = isset($written['end']) ? CarbonImmutable::parse($written['end'], $timezone) : $start->addMinutes(self::DEFAULT_SLOT_MINUTES);
         } catch (\Throwable) {
             throw new ToolError('VALIDATION_ERROR', 'Franja horaria inválida.');
         }
-        foreach ([[$start, $slot['start']], [$end, $slot['end']]] as [$at, $written]) {
-            $local = preg_replace('/(?:Z|[+-]\d{2}:\d{2})$/D', '', $written) ?? '';
+        foreach ($written as $boundary => $value) {
+            $at = $boundary === 'start' ? $start : $end;
+            $local = preg_replace('/(?:Z|[+-]\d{2}:\d{2})$/D', '', $value) ?? '';
             $format = strlen($local) === 16 ? 'Y-m-d\TH:i' : 'Y-m-d\TH:i:s';
             // Reject conflicting instants; never discard a UTC offset and reinterpret it as local time.
             if ($at->setTimezone($timezone)->format($format) !== $local

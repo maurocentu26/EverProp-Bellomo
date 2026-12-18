@@ -91,6 +91,17 @@ Al integrar, conservar ambos lados en `AgentCoordinator.php` (con EVP-268) y en 
 
 Ramiro definió que la visita se pide directo, sin buscar antes la unidad, que es lo que ya dice el prompt. CRM-004 no se cambia en este ticket porque es un caso ciego: queda para que el dueño del dataset le saque `tools_any` según esta decisión. En la corrida real de la noche siguió en 0 de 4 solo por esa exigencia; en todas, el modelo pidió la visita directo.
 
-Hora de fin, también definida por Ramiro: si el cliente da solo la hora de inicio («a las 10»), se le pregunta hasta qué hora antes de pedir la visita. No se toma una duración por defecto. El prompt ya lo indica («Si falta el fin de la franja, preguntalo antes de solicitar: no inventes su duración»), pero en todas las corridas reales el modelo completó de 10 a 11. Hacer cumplir esa regla queda para un ticket aparte, que tiene que cambiar la conducta y probarla con el modelo real. Con esta decisión, CRM-004 pasa a esperar una pregunta por la hora de fin y ninguna visita en el primer turno, en lugar de `solicitar_visita`.
+Hora de fin, corregida por Ramiro el 18/12: el cliente dice la hora a la que va («a las 10»), no una franja de inicio y fin, así que no se le pregunta hasta qué hora. Se pide la visita con esa hora y el asesor coordina la duración al confirmarla. Reemplaza lo anotado el 17/12, que pedía preguntar la hora de fin. EVP-307, abierto para eso, quedó cancelado.
+
+Cambios por esta decisión:
+
+- `solicitar_visita`: el fin de cada franja pasa a ser opcional. Si no viene, el servidor toma una hora desde el inicio (`DEFAULT_SLOT_MINUTES`), así el modelo no tiene que inventarlo. Un fin explícito se valida igual que antes: hora local, misma zona, posterior al inicio y de cuatro horas como máximo.
+- Prompt (`coordinator-2026-12-18.275.3`): sacamos la orden de preguntar el fin. Con el código exacto, el día y la hora, se pide la visita directo; si el cliente dio solo la hora, se omite `end`.
+- Test `test_visit_slot_with_only_the_arrival_time_lasts_one_hour`: el esquema exige solo `start` y `timezone`, y «miércoles a las 10» en Jujuy se guarda como 13:00Z–14:00Z, en `REQUESTED`.
+- Caso `dev` CRM-576: «este miércoles 9 de enero a las 10», que espera `solicitar_visita` directo con esa franja guardada.
+- Caso `dev` CRM-577: «el miércoles 9 de enero a la mañana», que espera la pregunta por la hora y ninguna visita, porque una hora vaga no se completa.
+- `consultar_propiedad`: su descripción pide el código, el día y la hora, en lugar de «una franja completa».
+- Revisión `llm-security-reviewer` del 18/12: nada bloqueante. El fin calculado no lo manda el modelo y `start` pasa los mismos controles de antes. Queda como mejora menor que el panel no distingue un fin calculado de uno que dijo el cliente: lo muestra como «10:00–11:00».
+- CRM-004, que es ciego, queda para EVP-311: sacarle `tools_any` y esperar `solicitar_visita` en el primer turno con las 10:00 locales.
 
 Con el contrato definido, el PR pasa a revisión.
