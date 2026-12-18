@@ -2360,6 +2360,9 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
    Se activa por ancho de la tarjeta (em: en Grande el umbral sube solo); debajo queda la card mobile del punto 7.
    Izquierda: nombre + estado / inmueble, precio, último contacto y etapa. Derecha: WhatsApp, Registrar (icono) y Llamar. */
 .admin-workspace .mi-day.day-board .day-next { container: lead-list / inline-size; }
+/* EVP-317: solo desde 768 px de pantalla. Debajo rige la card mobile (punto 7); entre ~510 y 767 px
+   la lista ya mide 30em y las dos reglas se mezclaban (acciones al lado del nombre, etapa sobre el borde). */
+@media (width >= 768px) {
 @container lead-list (min-width: 30em) {
   .admin-workspace .mi-day.day-board .day-next-row {
     grid-template-columns: 40px minmax(0, 1fr) auto;
@@ -2448,4 +2451,5 @@ html[data-panel-text-size="grande"] .admin-workspace .mi-day.day-board .day-traf
   }
   .admin-workspace .mi-day.day-board .day-row-actions { justify-self: start; }
   .admin-workspace .mi-day.day-board .day-row-actions > .mi-day-primary { order: -1; }
+}
 }
