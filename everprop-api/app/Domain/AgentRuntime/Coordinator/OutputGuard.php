@@ -136,9 +136,10 @@ final class OutputGuard
      *                                                 allow it); null = all of $knowledge. Only its financing
      *                                                 sentences count, never one about a price (EVP-200)
      * @param  list<string>  $closedProjects  EVP-261: names of the tenant's projects WITHOUT the permission
+     * @param  list<string>  $persistedActions  Successful mutations with server-owned meta.persisted in this turn
      * @return list<string> violation codes (empty = ok)
      */
-    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = []): array
+    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = [], array $persistedActions = []): array
     {
         $text = $this->canonical($text, strict: true);
         $evidence = fn (string $item): string => mb_substr($this->canonical($item), 0, self::EVIDENCE_CHARS);
@@ -225,6 +226,9 @@ final class OutputGuard
         if ($this->claimsConfirmation($text)) {
             $violations[] = 'CONFIRMATION_CLAIM';
         }
+        if ($this->unsupportedActionClaim($text, $draft ? [] : $persistedActions)) {
+            $violations[] = $draft ? 'ACTION_CLAIM' : 'UNSUPPORTED_ACTION_CLAIM';
+        }
         // A copilot draft cannot act, so it must not say it registered, requested or handed anything off.
         if ($draft && $this->ok(preg_match('/\b(registr|anot|ped|solicit|deriv|pas)(é|e|amos)\b[^.!?\n]{0,50}(inter[eé]s|visita|asesor|datos|contacto|tel[eé]fono)/iu', $text)) === 1) {
             $violations[] = 'ACTION_CLAIM';
@@ -252,6 +256,92 @@ final class OutputGuard
         $this->broken = false;
 
         return array_values(array_unique($violations));
+    }
+
+    /**
+     * Only receipts of this turn authorize a completed action, never model arguments or history.
+     * ponytail: bounded Spanish lexical claims; new phrasings need a regression before extending this detector.
+     *
+     * @param  list<string>  $persistedActions  server-owned successful mutations with meta.persisted=true
+     */
+    private function unsupportedActionClaim(string $text, array $persistedActions): bool
+    {
+        $done = '(?:registrad[oa]s?|anotad[oa]s?|guardad[oa]s?|cread[oa]s?|agendad[oa]s?|solicitad[oa]s?|enviad[oa]s?|asentad[oa]s?|cargad[oa]s?)';
+        $claim = '/\b(?:registre|registramos|anote|anotamos|guarde|guardamos|cree|creamos|agende|agendamos|solicite|solicitamos|envie|enviamos|asente|asentamos|cargue|cargamos)\b'
+            .'|\b(?:tome|tomamos)\s++nota\b'
+            .'|\b(?:se|ya)\s++(?:registro|anoto|guardo|creo|agendo|solicito|envio)\b'
+            .'|\bya\s++(?:(?:te|la|lo|le|les)\s++){0,2}(?:pedi|pedimos|coordine|coordinamos)\b'
+            // "Coordiné la visita" opening the clause. Mid-clause "que coordine" is a subjunctive request.
+            .'|^(?:(?:listo|perfecto|genial|dale|ok|y|bueno|buenisimo|excelente|gracias|ahi)[\s,:]++)*+(?:(?:te|la|lo)\s++)?coordine\b'
+            // "Le pasé tus datos a un asesor": folded "pase" with the visitor's data is a past claim; "que le pase" is excluded
+            // below. Present "pasamos" stays an offer unless "ya" makes it done ("si querés, le pasamos tus datos").
+            .'|\b(?:pase|ya\s++(?:(?:le|les|te)\s++)?pasamos)\s++(?:[a-z]++\s++){0,4}?(?:datos|contacto|consulta|pedido|telefono|numero|nombre|informacion|info)\b'
+            .'|\b(?:deje|dejo|dejamos)\s++(?:[a-z]++\s++){0,3}?'.$done.'\b'
+            .'|\b(?:te\s++(?:tengo|tenemos)|(?:tengo|tenemos)\s++tus\s++datos)\s++(?:(?:ya|bien)\s++)?'.$done.'\b'
+            .'|\b(?:quedo|queda|quedan|quedaron|quedas|quedaste|figura|figuran|figuras|esta|estan|fue|fueron)\s++(?:(?:ya|correctamente|todo|tu|tus|interes|consulta|datos|contacto|solicitud|visita)\s++){0,3}'.$done.'\b'
+            .'|\b(?:he|hemos|ha|han)\s++(?:(?:sido|dejado)\s++)?'.$done.'\b'
+            .'|^(?:(?:ya|listo|perfecto|genial|dale|buenisimo|excelente|ok)[\s,:]++)*+'.$done.'\b/u';
+        // A follow-up question cannot authorize the preceding assertion: "Ya registré..., ¿algo más?".
+        $text = $this->ok(preg_replace('/¿[^?]*+\?/u', ' ', $this->fold($text))) ?? $text;
+        foreach (preg_split('/(?<=[.!?;\n])\s*+/u', $text) ?: [] as $sentence) {
+            foreach (preg_split('/\b(?:pero|sino|aunque)\b/u', $sentence) ?: [] as $clause) {
+                $clause = trim($clause);
+                $crmObject = $this->ok(preg_match('/\b(?:interes|contacto|datos|lead|consulta|solicitud|pedido|visita|cita|turno|recorrida)\b/u', $clause)) === 1;
+                foreach ($this->matches($claim, $clause) as $match) {
+                    // Generic creation/sending/note-taking needs a CRM object; "ya lo registré" still claims a registration.
+                    if (! $crmObject && $this->ok(preg_match('/cre|envi|solicit|\bnota\b|\bcargu?[ea]|pedi|coordin/u', (string) $match[0][0])) === 1) {
+                        continue;
+                    }
+                    $before = substr($clause, 0, (int) $match[0][1]);
+                    if ($this->ok(preg_match('/\b(?:no|nunca|tampoco)\s++(?:(?:lo|la|los|las|te|me|se|aun|todavia|he|hemos|ha|han)\s++){0,4}$/u', $before)) === 1) {
+                        continue;
+                    }
+                    if ($this->ok(preg_match('/\b(?:cuando|si|hasta\s++que|antes\s++de\s++que|para\s++que|(?:queres|quiere|necesitas|necesita|podes|puedo|podemos)\s++que)\s++(?:(?:lo|la|te|se)\s++){0,2}$/u', $before)) === 1) {
+                        continue;
+                    }
+                    // "Querés que le pase tus datos", "le pido a un asesor que le pase": subjunctive, not a past claim.
+                    if ($this->ok(preg_match('/^pase\b/u', (string) $match[0][0])) === 1
+                        && $this->ok(preg_match('/\bque\s++(?:(?:le|les|te)\s++)?$/u', $before)) === 1) {
+                        continue;
+                    }
+                    // "Pasame tu número así lo registramos": the purpose of a request, not something already done.
+                    if ($this->ok(preg_match('/amos$/u', (string) $match[0][0])) === 1
+                        && $this->ok(preg_match('/\basi\s++(?:(?:lo|la|los|las|te|ya)\s++){0,2}$/u', $before)) === 1) {
+                        continue;
+                    }
+                    // "Si me pasás un teléfono, tu consulta queda registrada": present tense under a condition is an offer.
+                    if ($this->ok(preg_match('/^(?:dejo|dejamos|queda|quedan|quedas|ya\s++(?:(?:le|les|te)\s++)?pasamos)\b/u', (string) $match[0][0])) === 1
+                        && ($this->ok(preg_match('/^(?:si|cuando|apenas|una\s++vez\s++que)\s++(?:[a-z]++\s++){0,2}?(?:pas[ae]s|quer[ae]s|quieras|das|des|confirm[ae]s|dej[ae]s|mand[ae]s|decis|digas|respond[ae]s|compart[ai]s)\b'
+                            .'|\b(?:pasame|decime|confirmame|dejame|mandame|compartime)\b|^con\s++tu\b|^(?:y\s++)?asi\s++(?:te\s++|ya\s++)?$/u', $before)) === 1
+                            || $this->ok(preg_match('/^\s*+,?\s*+(?:si|cuando|apenas|una\s++vez\s++que)\b/u', substr($clause, (int) $match[0][1] + strlen((string) $match[0][0])))) === 1)) {
+                        continue;
+                    }
+                    // "Ya está registrado el plano del loteo" describes the property, not the visitor's record.
+                    if (! $crmObject && $this->ok(preg_match('/^(?:quedo|queda|esta|estan|fue|fueron|figura|figuran)\b/u', (string) $match[0][0])) === 1
+                        && $this->ok(preg_match('/\b(?:planos?|loteo|escrituras?|matricula|titulos?|mensura|proyecto|propiedad|casa|terreno|urbanizacion|catastro)\b/u',
+                            $before.(preg_match('/^\s++(?:el|la|los|las)\s++[a-z]++/u', substr($clause, (int) $match[0][1] + strlen((string) $match[0][0])), $subject) === 1 ? $subject[0] : ''))) === 1) {
+                        continue;
+                    }
+                    $required = [];
+                    if ($this->ok(preg_match('/\binteres\b/u', $clause)) === 1) {
+                        $required[] = ['registrar_interes'];
+                    }
+                    if ($this->ok(preg_match('/\b(?:contacto|datos|lead)\b/u', $clause)) === 1) {
+                        $required[] = ['registrar_contacto', 'registrar_interes'];
+                    }
+                    if ($this->ok(preg_match('/\b(?:visita|cita|turno|recorrida)\b/u', $clause)) === 1) {
+                        $required[] = ['solicitar_visita'];
+                    }
+                    foreach ($required ?: [['registrar_interes', 'registrar_contacto', 'solicitar_visita']] as $tools) {
+                        if (array_intersect($tools, $persistedActions) === []) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /** EVP-258: asking how the visitor would pay ("¿cómo pensás pagarlo?", "¿contado o financiado?", a budget). */
