@@ -17,6 +17,8 @@ Producto autorizó el 2026-12-14 integrar el módulo de IA y conversaciones a `m
 
 ## Pendiente (PR 2 y producción)
 
+El PR 2 (release, ensayo de los 17 forwards y plan para producción) está en `EVP-191-release-a-main.md`.
+
 - Rama `release/evp-191-...` desde `develop` con este cambio, con los flags apagados en producción: `CONVERSATIONS_AI_ENABLED=false`, `CONVERSATIONS_COPILOT_ENABLED=false`, `AGENT_LLM_PROVIDER=disabled`, `META_SEND_ENABLED=false`, `META_ONBOARDING_ENABLED=false`, `META_INSTAGRAM_ONBOARDING_ENABLED=false`.
 - Antes del merge a `main` faltan verificar los accesos de producción: backup y restore probado (EVP-187), forwards SQL pendientes contra `schema_versions`, worker y scheduler con la misma `APP_KEY`, dominios, CORS/R2, `tenant_domains`/Sanctum/cookies, credenciales y permisos de Meta, base y storage. Una prueba local o de staging no valida producción.
 - Merge, despliegue y SQL de producción requieren autorización expresa.

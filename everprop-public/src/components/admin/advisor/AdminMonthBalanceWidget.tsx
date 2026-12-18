@@ -345,7 +345,7 @@ export function AdminMonthBalanceWidget({
                                 </a>
                                 <a
                                   href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(
-                                    leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propTitle })
+                                    leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propTitle === "Sin activo" ? undefined : propTitle })
                                   )}`}
                                   target="_blank"
                                   rel="noopener noreferrer"

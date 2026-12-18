@@ -485,9 +485,9 @@ export default function AdvisorCockpit() {
     const interest = selected?.interest;
     const project = selected?.project ?? projects.find((entry) => entry.id === lead.projectId);
     const propertyLabel = selected?.label || interestLabel(property, interest, project);
-    const message = leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propertyLabel });
-    // Para los modales: solo un inmueble o proyecto real, nunca "Sin inmueble vinculado".
+    // Para los modales y el WhatsApp: solo un inmueble o proyecto real, nunca "Sin inmueble vinculado".
     const workedPropertyLabel = selected && interestParts(property, interest, project).length ? propertyLabel : undefined;
+    const message = leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: workedPropertyLabel });
     return { interestItems, selectedKey, propertyId: selected?.propertyId, interest, property, project, propertyLabel, workedPropertyLabel, message, phone: lead.phone?.replace(/[^+0-9]/g, "") };
   }
   function contactActions(lead: Lead, phone: string | undefined, message: string) {

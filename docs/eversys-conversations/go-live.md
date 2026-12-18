@@ -49,6 +49,8 @@ Staging verde **no completa F0 de producción**: los pasos de "Fase 1" de abajo 
 
 ### Aplicar el SQL (paso 2)
 
+> Desde EVP-191 la release a `main` trae **17** forwards, no 5 (`2026-09-30.001` ya está en `main`). El orden, qué bloquea cada uno, los permisos, los chequeos y la vuelta atrás están en `docs/tickets/EVP-191-release-a-main.md` §4. Lo de abajo sigue valiendo para los 4 primeros, salvo dos cosas: no se mergea hasta tener las 17 versiones, y el conteo limpio de `schema:verify` con los 17 es 71/65/159 (el 60/54/131 de abajo es viejo).
+
 Ventana de bajo tráfico, sin importaciones de inventario corriendo. Las tablas que se alteran (`conversations`, `messages`, `outbound_jobs`, `channel_accounts`, `chatbot_runs`) se reconstruyen con `ALGORITHM=COPY` (escrituras bloqueadas mientras dura; con tablas casi vacías son segundos) y crear tablas con FK toma un lock breve sobre `users`, `properties`, `contacts`, `projects`, `visits`, `tenants`. El riesgo no es la copia sino **esperar un lock**: por defecto MySQL espera un año y encola detrás el login y el inventario.
 
 **Chequeos previos (solo lectura):**
@@ -60,7 +62,7 @@ Ventana de bajo tráfico, sin importaciones de inventario corriendo. Las tablas 
 6. `SHOW GRANTS` del usuario de migraciones: ALTER, CREATE, INDEX, REFERENCES e INSERT sobre `schema_versions`.
 7. `SELECT table_name, table_rows FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('conversations','messages','outbound_jobs','channel_accounts','chatbot_runs');` para estimar duración (referencia local: ~3,6 s por reconstrucción de 50.000 filas; `messages` y `outbound_jobs` se reconstruyen dos veces).
 
-**Aplicar** con el usuario de migraciones, **un archivo por vez**, cliente `mysql` **sin `--force`** (se detiene en el primer error) y en cada sesión `SET SESSION lock_wait_timeout = 10;` antes del `source`. Nunca con un glob `forward/*.sql`: el viejo `2026-09-14.001` no es re-ejecutable y cortaría la corrida.
+**Aplicar** con el usuario de migraciones, **un archivo por vez**, en **modo batch** sin `--force`: `mysql --init-command='SET SESSION lock_wait_timeout=10' <base> < <archivo>.sql`, que se detiene en el primer error. Controlar el código de salida antes de seguir. **No** usar `source` desde una sesión interactiva: ahí el cliente muestra el error y sigue con la sentencia siguiente, aun sin `--force` (EVP-191 §4). Nunca con un glob `forward/*.sql`: el viejo `2026-09-14.001` no es re-ejecutable y cortaría la corrida.
 1. `2026-09-29.002_conversation_runtime.sql`
 2. `2026-09-29.003_agent_runtime.sql`
 3. `2026-09-30.001_queue_tables.sql`
