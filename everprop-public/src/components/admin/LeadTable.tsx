@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { LeadFollowUpStatus } from "@/components/admin/LeadFollowUpStatus";
 import { LeadPortfolioBadge } from "@/components/admin/LeadPortfolioBadge";
 import { leadConversationHref } from "@/lib/conversation-presentation";
+import { formatInterestLabel } from "@/lib/lead-interests";
 import { leadPortfolioBadge } from "@/lib/portfolio-api";
 
 export const STAGE_OPTIONS: { id: Lead["stage"]; label: string; class: string }[] = [
@@ -119,6 +120,29 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
 
   const getInitials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((n) => n[0]).join("").toUpperCase();
 
+  const resolveInterestSummary = (lead: Lead) => {
+    const interests = lead.interests ?? [];
+    const firstInterest = interests[0];
+    const propertyId = firstInterest?.unitId || firstInterest?.propertyId || lead.propertyIds[0];
+    const property = propertyId ? properties.find((item) => item.id === propertyId) : undefined;
+    const primaryLabel = firstInterest
+      ? formatInterestLabel(firstInterest, undefined, property)
+      : property?.title || "Sin interés";
+    const extraCount = Math.max(0, interests.length - 1);
+    const allLabels = interests.length > 0
+      ? interests
+          .map((item) => {
+            const itemPropId = item.unitId || item.propertyId;
+            const itemProp = itemPropId ? properties.find((p) => p.id === itemPropId) : undefined;
+            return formatInterestLabel(item, undefined, itemProp);
+          })
+          .join(" · ")
+      : primaryLabel;
+    const priceValue = property?.price ?? firstInterest?.price;
+    const priceCurrency = property?.currency ?? firstInterest?.currency ?? "USD";
+    return { property, primaryLabel, extraCount, allLabels, priceValue, priceCurrency };
+  };
+
   const handleStageSelect = async (leadId: string, newStage: Lead["stage"]) => {
     if (updatingStageLeadId) return;
     try {
@@ -134,16 +158,15 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
       {/* Vista Mobile / Tablet */}
       <div className="lead-mobile-list divide-y divide-slate-100 dark:divide-slate-800 @min-[58rem]:hidden">
         {leads.map((lead) => {
-          const property = properties.find((item) => item.id === lead.propertyIds[0]);
+          const { primaryLabel, extraCount, allLabels } = resolveInterestSummary(lead);
           const currentStage = STAGE_OPTIONS.find((s) => s.id === lead.stage) || STAGE_OPTIONS[0];
           const whatsappNumber = lead.phone?.replace(/\D/g, "");
           const callHref = lead.phone ? `tel:${lead.phone.replace(/[^+\d]/g, "")}` : undefined;
           const messagesHref = leadConversationHref(lead);
           const openWhatsApp = () => {
             if (!whatsappNumber) return;
-            const propTitle = lead.interests?.[0]?.propertyTitle;
             const message = encodeURIComponent(
-              leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: propTitle })
+              leadWhatsAppMessage({ id: lead.id, name: lead.name, propertyTitle: primaryLabel !== "Sin interés" ? primaryLabel : undefined })
             );
             window.open(`https://wa.me/${whatsappNumber}?text=${message}`, "_blank");
           };
@@ -209,7 +232,10 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
               {/* EVP-257 · Inmueble y etapa en una línea. Sin precio ni selector: igual que Mi Día,
                   la etapa se cambia registrando un seguimiento. */}
               <p className="lead-mobile-interest">
-                <span className="lead-mobile-property">{property?.title || "Sin activo"}</span>
+                <span className="lead-mobile-property" title={allLabels}>
+                  {primaryLabel}
+                  {extraCount > 0 ? ` (+${extraCount})` : ""}
+                </span>
                 <span className="lead-mobile-stage">Etapa: <strong>{currentStage.label}</strong></span>
               </p>
 
@@ -271,7 +297,7 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
             </tr>
           </thead>
           {leads.map((lead) => {
-            const props = properties.find((p) => p.id === lead.propertyIds[0]);
+            const { primaryLabel, extraCount, allLabels, priceValue, priceCurrency } = resolveInterestSummary(lead);
             const currentStage = STAGE_OPTIONS.find((s) => s.id === lead.stage) || STAGE_OPTIONS[0];
 
             return (
@@ -304,14 +330,24 @@ export default function LeadTable({ properties = [], leads, followUps, onStageCh
                     </div>
                   </td>
 
-                  {/* Columna: Activo */}
+                  {/* Columna: Activo / Interés */}
                   <td>
                     <div className="flex flex-col min-w-0">
-                      <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-300" title={props?.title}>
-                        {props?.title || "Sin activo"}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-300" title={allLabels}>
+                          {primaryLabel}
+                        </span>
+                        {extraCount > 0 && (
+                          <span
+                            title={allLabels}
+                            className="shrink-0 rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 dark:border-blue-900 dark:bg-blue-950/60 dark:text-blue-300"
+                          >
+                            +{extraCount}
+                          </span>
+                        )}
+                      </div>
                       <span className="leads-cell-meta leads-cell-price font-bold tabular-nums">
-                        {props ? `${props.currency} ${props.price.toLocaleString("es-AR", { maximumFractionDigits: 2 })}` : "-"}
+                        {priceValue != null ? `${priceCurrency} ${priceValue.toLocaleString("es-AR", { maximumFractionDigits: 2 })}` : "-"}
                       </span>
                     </div>
                   </td>

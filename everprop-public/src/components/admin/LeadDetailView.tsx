@@ -70,7 +70,9 @@ import {
   loadEverpropLeadFollowUps,
   createEverpropLeadFollowUp,
   attachEverpropLeadProperty,
-  detachEverpropLeadProperty,
+  createEverpropLeadInterest,
+  updateEverpropLeadInterest,
+  deleteEverpropLeadInterest,
   loadEverpropVisits,
   createEverpropVisit,
   cancelEverpropVisit,
@@ -321,17 +323,26 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
       : [...interests, nextInterest];
     const syncedLead = syncLeadWithInterests(lead, nextInterests, allProperties);
 
-    const targetPropertyId = nextInterest.unitId || nextInterest.propertyId;
-    if (!isMockDataMode && !targetPropertyId) {
-      toast.error("Seleccioná un activo o unidad para guardar el interés.");
+    const targetPropertyId = nextInterest.unitId || nextInterest.propertyId || null;
+    if (!isMockDataMode && !nextInterest.projectId && !targetPropertyId) {
+      toast.error("Seleccioná un proyecto para guardar el interés.");
       return;
     }
-    if (!isMockDataMode && targetPropertyId) {
+    if (!isMockDataMode) {
       try {
-        await attachEverpropLeadProperty(lead.id, targetPropertyId, {
-          notes: [nextInterest.preferences, nextInterest.notes].filter(Boolean).join("\n\n") || undefined,
-          replacesPropertyId: interestEditor?.mode === "edit" ? (interestEditor.interest.unitId || interestEditor.interest.propertyId) : undefined,
-        });
+        const payload = {
+          projectId: nextInterest.projectId || null,
+          propertyId: targetPropertyId,
+          operation: "SALE",
+          category: nextInterest.category || null,
+          preferences: nextInterest.preferences || null,
+          notes: nextInterest.notes || null,
+        };
+        if (interestEditor?.mode === "edit") {
+          await updateEverpropLeadInterest(lead.id, nextInterest.id, payload);
+        } else {
+          await createEverpropLeadInterest(lead.id, payload);
+        }
       } catch (err: any) {
         toast.error(err instanceof Error ? err.message : "No se pudo guardar el interés.");
         return;
@@ -355,17 +366,20 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
     if (!lead || !interestToDelete) return;
     const nextInterests = interests.filter((interest) => interest.id !== interestToDelete.id);
     const syncedLead = syncLeadWithInterests(lead, nextInterests, allProperties);
-    const targetPropertyId = interestToDelete.unitId || interestToDelete.propertyId;
-    if (!isMockDataMode && targetPropertyId) {
+    if (!isMockDataMode) {
       try {
-        await detachEverpropLeadProperty(lead.id, targetPropertyId);
+        await deleteEverpropLeadInterest(lead.id, interestToDelete.id);
+        const savedLead = await loadEverpropLeadById(lead.id);
+        if (savedLead) updateLeadData({ ...savedLead, visits: lead.visits });
+        else updateLeadData(syncedLead);
       } catch (err: any) {
         toast.error(err instanceof Error ? err.message : "No se pudo quitar el interés.");
         return;
       }
+    } else {
+      updateLeadData(syncedLead);
     }
 
-    updateLeadData(syncedLead);
     setInterestToDelete(null);
     toast.success("Interés eliminado", { description: `${lead.name} continúa registrado y conserva sus demás intereses.` });
   }
@@ -1026,7 +1040,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
               <Layers3 className="size-8 text-slate-400" aria-hidden="true" />
               <h3 className="mt-3 text-base font-bold text-slate-950 dark:text-slate-100">Todavía no hay intereses cargados</h3>
               <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-                Seleccioná un activo o unidad para registrar el interés del cliente.
+                Seleccioná un proyecto (y opcionalmente una unidad) para registrar el interés del cliente.
               </p>
             </div>
           ) : (
@@ -1045,9 +1059,10 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
                       <div className="min-w-0">
                         <p className="text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
                           Interés {index + 1}
+                          {interest.category ? ` · ${CATEGORY_LABELS[interest.category]}` : ""}
                         </p>
                         <h3 className="mt-1 text-base font-bold text-slate-950 dark:text-slate-100">
-                          {interest.category ? CATEGORY_LABELS[interest.category] : "Sin categoría"}
+                          {project?.name || interest.projectName || property?.title || interest.propertyTitle || "Sin proyecto"}
                         </h3>
                       </div>
                       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-sm border border-slate-100 dark:border-slate-800">
@@ -1068,7 +1083,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
                         <dd className="font-bold text-slate-900 dark:text-slate-100">
                           {unit
                             ? `${unit.unitNumber || unit.title}${unit.sectorName ? ` · ${unit.sectorName}` : ""}`
-                            : [interest.unitNumber, interest.sectorName].filter(Boolean).join(" · ") || "Sin informar"}
+                            : [interest.unitNumber, interest.sectorName].filter(Boolean).join(" · ") || "Sin unidad específica"}
                         </dd>
                       </div>
                       <div>

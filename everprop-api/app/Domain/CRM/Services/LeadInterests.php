@@ -13,6 +13,25 @@ use Illuminate\Support\Facades\DB;
 final class LeadInterests
 {
     /**
+     * Batch-loads interest sheets for a page of leads in a single query (EVP-301), preserving tenant isolation.
+     *
+     * @param  list<int>  $leadIds
+     * @return array<int, list<array<string, mixed>>>
+     */
+    public function forLeads(int $tenantId, array $leadIds, bool $canViewPrices, bool $sensitive): array
+    {
+        if ($leadIds === []) {
+            return [];
+        }
+        $grouped = [];
+        foreach ($this->query($tenantId)->whereIn('li.lead_id', $leadIds)->whereNull('li.deleted_at')->orderBy('li.id')->get() as $row) {
+            $grouped[(int) $row->lead_id][] = $this->present($row, $canViewPrices, $sensitive);
+        }
+
+        return $grouped;
+    }
+
+    /**
      * Interests are shown even when their unit or project was later soft-deleted (the sheet is commercial history);
      * `property_deleted` tells the UI so it does not offer that unit for new actions.
      *
@@ -41,7 +60,7 @@ final class LeadInterests
             ->select([
                 'li.*', 'projects.public_id as project_public_id', 'projects.name as project_name',
                 'properties.public_id as property_public_id', 'properties.title as property_title', 'properties.unit_number',
-                'properties.deleted_at as property_deleted_at',
+                'properties.sector_name', 'properties.deleted_at as property_deleted_at',
             ]);
     }
 
@@ -58,6 +77,7 @@ final class LeadInterests
             'property_title' => $row->property_title,
             'property_deleted' => $row->property_deleted_at !== null,
             'unit_number' => $row->unit_number,
+            'sector_name' => $row->sector_name,
             'operation' => $row->operation,
             'category' => $row->category,
             'prototype_label' => $row->prototype_label,

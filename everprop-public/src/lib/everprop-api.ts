@@ -518,6 +518,30 @@ export async function updateEverpropPropertyStatus(publicId: string, status: "av
   return updateEverpropProperty(publicId, { status, version });
 }
 
+export type ApiLeadInterest = {
+  id: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  property_id?: string | null;
+  property_title?: string | null;
+  property_deleted?: boolean;
+  unit_number?: string | null;
+  sector_name?: string | null;
+  operation?: string | null;
+  category?: string | null;
+  prototype_label?: string | null;
+  payment_method?: string | null;
+  installments_count?: number | null;
+  interest_level?: string | null;
+  status?: string | null;
+  quoted_price?: number | null;
+  quoted_currency_code?: string | null;
+  preferences?: string | null;
+  notes?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
 export type ApiLead = {
   source_channel?: string;
   id: string;
@@ -540,6 +564,7 @@ export type ApiLead = {
   last_touch_at?: string;
   follow_up_updated_at?: string;
   property_ids?: string[];
+  interests?: ApiLeadInterest[];
   properties?: Array<{
     id: string;
     title: string;
@@ -576,41 +601,64 @@ export function mapLead(apiLead: ApiLead): Lead {
     ? apiLead.property_ids
     : (apiLead.properties || []).map((p) => p.id);
 
-  const interests = (apiLead.properties || []).map((p) => {
-    const rawCat = (p.category || "").toUpperCase();
-    let mappedCategory: LeadInterestCategory | undefined = undefined;
-    if (rawCat === "LOT" || rawCat === "LOTEO") mappedCategory = "loteo";
-    else if (rawCat === "LOCAL" || rawCat === "COMMERCIAL" || rawCat === "GARAGE" || rawCat === "COCHERA") mappedCategory = "comercial";
-    else if (rawCat === "APARTMENT" || rawCat === "HOUSE" || rawCat === "TRADITIONAL") mappedCategory = "edificio";
+  const mapApiCategory = (raw?: string | null): LeadInterestCategory | undefined => {
+    const upper = (raw || "").toUpperCase();
+    if (upper === "LOT" || upper === "LOTEO") return "loteo";
+    if (upper === "LOCAL" || upper === "COMMERCIAL" || upper === "GARAGE" || upper === "COCHERA") return "comercial";
+    if (upper === "APARTMENT" || upper === "HOUSE" || upper === "TRADITIONAL") return "edificio";
+    return undefined;
+  };
 
-    return {
-      id: p.id,
-      companyId: "c1",
-      propertyId: p.id,
-      propertyTitle: p.title,
-      price: p.price != null ? Number(p.price) : undefined,
-      projectName: p.project_name || undefined,
-      unitNumber: p.unit_number || undefined,
-      unitId: p.unit_number ? p.id : undefined,
-      sectorName: p.sector_name || undefined,
-      currency: p.currency || "USD",
-      category: mappedCategory,
-      projectId: p.project_id || undefined,
-      status: (() => {
-        const raw = (p.status || "").toUpperCase();
-        if (raw === "VISIT_SCHEDULED" || raw === "VISITING") return "visiting";
-        if (raw === "NEGOTIATING" || raw === "NEGOTIATION") return "negotiation";
-        if (raw === "CONVERTED" || raw === "WON" || raw === "CLOSING") return "closing";
-        if (raw === "ACTIVE" || raw === "CONTACTED") return "contacted";
-        if (raw === "NEW") return "new";
-        return "contacted";
-      })(),
-      interestLevel: p.interest_level || "MEDIUM",
-      notes: p.notes || undefined,
-      createdAt: apiLead.created_at || new Date().toISOString(),
-      updatedAt: apiLead.updated_at || new Date().toISOString(),
-    };
-  });
+  const mapInterestStatus = (raw?: string | null): string => {
+    const upper = (raw || "").toUpperCase();
+    if (upper === "VISIT_SCHEDULED" || upper === "VISITING") return "visiting";
+    if (upper === "NEGOTIATING" || upper === "NEGOTIATION") return "negotiation";
+    if (upper === "CONVERTED" || upper === "WON" || upper === "CLOSING") return "closing";
+    if (upper === "DISCARDED" || upper === "LOST") return "discarded";
+    if (upper === "NEW") return "new";
+    return "contacted";
+  };
+
+  const interests = Array.isArray(apiLead.interests)
+    ? apiLead.interests.map((item) => ({
+        id: item.id,
+        companyId: "c1",
+        projectId: item.project_id || undefined,
+        projectName: item.project_name || undefined,
+        propertyId: item.property_id || undefined,
+        propertyTitle: item.property_title || undefined,
+        unitId: item.property_id && item.unit_number ? item.property_id : undefined,
+        unitNumber: item.unit_number || undefined,
+        sectorName: item.sector_name || undefined,
+        price: item.quoted_price != null ? Number(item.quoted_price) : undefined,
+        currency: item.quoted_currency_code || undefined,
+        category: mapApiCategory(item.category),
+        status: mapInterestStatus(item.status),
+        interestLevel: item.interest_level || "MEDIUM",
+        preferences: item.preferences || undefined,
+        notes: item.notes || undefined,
+        createdAt: item.created_at || apiLead.created_at || new Date().toISOString(),
+        updatedAt: item.updated_at || apiLead.updated_at || new Date().toISOString(),
+      }))
+    : (apiLead.properties || []).map((p) => ({
+        id: p.id,
+        companyId: "c1",
+        propertyId: p.id,
+        propertyTitle: p.title,
+        price: p.price != null ? Number(p.price) : undefined,
+        projectName: p.project_name || undefined,
+        unitNumber: p.unit_number || undefined,
+        unitId: p.unit_number ? p.id : undefined,
+        sectorName: p.sector_name || undefined,
+        currency: p.currency || "USD",
+        category: mapApiCategory(p.category),
+        projectId: p.project_id || undefined,
+        status: mapInterestStatus(p.status),
+        interestLevel: p.interest_level || "MEDIUM",
+        notes: p.notes || undefined,
+        createdAt: apiLead.created_at || new Date().toISOString(),
+        updatedAt: apiLead.updated_at || new Date().toISOString(),
+      }));
 
   return {
     id: apiLead.id,
@@ -882,6 +930,60 @@ export async function loadEverpropAllFollowUps(): Promise<LeadFollowUp[]> {
     nextAction: item.nextAction || undefined,
     nextContactAt: item.nextContactAt || undefined,
   }));
+}
+
+function mapInterestCategoryToApi(category?: string | null): string | null {
+  if (category === "loteo") return "LOT";
+  if (category === "comercial") return "LOCAL";
+  if (category === "edificio") return "APARTMENT";
+  return null;
+}
+
+export type EverpropLeadInterestInput = {
+  projectId?: string | null;
+  propertyId?: string | null;
+  operation?: string;
+  category?: string | null;
+  preferences?: string | null;
+  notes?: string | null;
+};
+
+export async function createEverpropLeadInterest(leadPublicId: string, data: EverpropLeadInterestInput) {
+  return apiFetch<{ data: ApiLeadInterest }>(`/api/v1/admin/leads/${leadPublicId}/interests`, {
+    method: "POST",
+    body: JSON.stringify({
+      project_id: data.projectId || null,
+      property_id: data.propertyId || null,
+      operation: data.operation || "SALE",
+      category: mapInterestCategoryToApi(data.category),
+      preferences: data.preferences?.trim() || null,
+      notes: data.notes?.trim() || null,
+    }),
+  });
+}
+
+export async function updateEverpropLeadInterest(
+  leadPublicId: string,
+  interestPublicId: string,
+  data: EverpropLeadInterestInput
+) {
+  return apiFetch<{ data: ApiLeadInterest }>(`/api/v1/admin/leads/${leadPublicId}/interests/${interestPublicId}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      project_id: data.projectId || null,
+      property_id: data.propertyId || null,
+      operation: data.operation || "SALE",
+      category: mapInterestCategoryToApi(data.category),
+      preferences: data.preferences?.trim() || null,
+      notes: data.notes?.trim() || null,
+    }),
+  });
+}
+
+export async function deleteEverpropLeadInterest(leadPublicId: string, interestPublicId: string) {
+  return apiFetch<{ status: string }>(`/api/v1/admin/leads/${leadPublicId}/interests/${interestPublicId}`, {
+    method: "DELETE",
+  });
 }
 
 export async function attachEverpropLeadProperty(

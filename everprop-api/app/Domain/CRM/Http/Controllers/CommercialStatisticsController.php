@@ -3,12 +3,16 @@
 namespace App\Domain\CRM\Http\Controllers;
 
 use App\Domain\CRM\LeadAccessPolicy;
+use App\Domain\CRM\Services\CommercialStatisticsClosings;
+use App\Domain\CRM\Services\CommercialStatisticsTable;
 use App\Domain\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 final class CommercialStatisticsController
@@ -20,27 +24,40 @@ final class CommercialStatisticsController
         $tenantId = $this->tenantContext->id();
         abort_unless((new LeadAccessPolicy)->statistics($request->user(), $tenantId), 403);
         $allTime = $request->boolean('all_time');
+        $advisorOnlyUnassigned = $request->input('advisor') === 'unassigned';
         $input = $request->validate([
             'tenant_id' => ['prohibited'],
             'all_time' => ['nullable', 'boolean'],
+            'include_table' => ['nullable', 'boolean'],
             'from' => $allTime ? ['nullable', 'date_format:Y-m-d'] : ['required', 'date_format:Y-m-d'],
             'to' => $allTime ? ['nullable', 'date_format:Y-m-d'] : ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
-            'advisor' => ['nullable', 'uuid'],
+            'advisor' => ['nullable', Rule::when($advisorOnlyUnassigned, ['in:unassigned'], ['uuid'])],
             'project_id' => ['nullable', 'uuid'],
+            'project_ids' => ['sometimes', 'array', 'list', 'max:50'],
+            'project_ids.*' => ['required', 'uuid'],
+            'without_project' => ['nullable', 'boolean'],
             'stage' => ['nullable', 'string', 'max:40'],
         ]);
 
         $advisorId = null;
-        if (! empty($input['advisor'])) {
-            $advisorId = DB::table('users')->where('tenant_id', $tenantId)->where('public_id', $input['advisor'])->value('id');
-            abort_if($advisorId === null, 404);
+        if (! $advisorOnlyUnassigned && ! empty($input['advisor'])) {
+            $resolvedAdvisor = DB::table('users')->where('tenant_id', $tenantId)->where('public_id', $input['advisor'])->value('id');
+            abort_if($resolvedAdvisor === null, 404);
+            $advisorId = (int) $resolvedAdvisor;
         }
-        $projectId = null;
+        $projectUuids = $input['project_ids'] ?? [];
         if (! empty($input['project_id'])) {
-            $projectId = DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->where('public_id', $input['project_id'])->value('id');
-            abort_if($projectId === null, 404);
+            $projectUuids[] = $input['project_id'];
         }
-        $projects = DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->orderBy('name')->get(['public_id', 'name']);
+        $projectUuids = array_unique(array_map('strtolower', $projectUuids));
+        if (count($projectUuids) > 50) {
+            throw ValidationException::withMessages(['project_ids' => 'Se pueden seleccionar hasta 50 proyectos.']);
+        }
+        $projects = DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->orderBy('name')->get(['id', 'public_id', 'name']);
+        $projectIds = $projects->filter(fn ($project) => in_array(strtolower($project->public_id), $projectUuids, true))->pluck('id')->all();
+        abort_if(count($projectIds) !== count($projectUuids), 404);
+        $withoutProject = $request->boolean('without_project');
+        $projectFilter = $projectIds !== [] || $withoutProject;
         $stages = DB::table('pipeline_stages')->where('tenant_id', $tenantId)->orderBy('position')->get(['id', 'code', 'name', 'category']);
         $stageId = null;
         if (! empty($input['stage'])) {
@@ -49,21 +66,51 @@ final class CommercialStatisticsController
             $stageId = (int) $matchedStage->id;
         }
         $portfolioAvailable = Schema::hasColumn('leads', 'in_portfolio');
-        $interestsAvailable = $projectId !== null && Schema::hasTable('lead_interests');
-        // EVP-272: a lead belongs to a project through a linked property or, where the table exists, an active interest (EVP-178).
-        $projectLeads = DB::table('lead_properties as lp')->join('properties as p', fn ($j) => $j->on('p.id', '=', 'lp.property_id')->on('p.tenant_id', '=', 'lp.tenant_id'))
-            ->where('lp.tenant_id', $tenantId)->where('p.project_id', $projectId);
-        $projectInterests = DB::table('lead_interests as li')->where('li.tenant_id', $tenantId)->where('li.project_id', $projectId)->whereNull('li.deleted_at');
+        $projectProperties = DB::table('lead_properties as lp')
+            ->join('properties as p', fn ($j) => $j->on('p.id', '=', 'lp.property_id')->on('p.tenant_id', '=', 'lp.tenant_id'))
+            ->join('projects as pp', fn ($j) => $j->on('pp.id', '=', 'p.project_id')->on('pp.tenant_id', '=', 'p.tenant_id'))
+            ->where('lp.tenant_id', $tenantId)->where('lp.status', '<>', 'DISCARDED')->whereNull('pp.deleted_at')->selectRaw('1');
+        $projectInterests = $projectFilter && Schema::hasTable('lead_interests')
+            ? DB::table('lead_interests as li')
+                ->join('projects as ip', fn ($j) => $j->on('ip.id', '=', 'li.project_id')->on('ip.tenant_id', '=', 'li.tenant_id'))
+                ->where('li.tenant_id', $tenantId)->where('li.status', '<>', 'DISCARDED')
+                ->whereNull('li.deleted_at')->whereNull('ip.deleted_at')->selectRaw('1')
+            : null;
+        $filterProjects = function (Builder $query, string $alias) use ($projectIds, $withoutProject, $projectProperties, $projectInterests): Builder {
+            $properties = (clone $projectProperties)->whereColumn('lp.lead_id', $alias.'.id');
+            $interests = $projectInterests === null ? null : (clone $projectInterests)->whereColumn('li.lead_id', $alias.'.id');
 
-        $baseLeads = DB::table('leads as l')
+            return $query->where(function (Builder $matches) use ($projectIds, $withoutProject, $properties, $interests): void {
+                if ($projectIds !== []) {
+                    $matches->whereExists((clone $properties)->whereIn('p.project_id', $projectIds));
+                    if ($interests !== null) {
+                        $matches->orWhereExists((clone $interests)->whereIn('li.project_id', $projectIds));
+                    }
+                }
+                if ($withoutProject) {
+                    $matches->orWhere(function (Builder $unlinked) use ($properties, $interests): void {
+                        $unlinked->whereNotExists($properties);
+                        if ($interests !== null) {
+                            $unlinked->whereNotExists($interests);
+                        }
+                    });
+                }
+            });
+        };
+
+        $stageLeads = DB::table('leads as l')
             ->join('pipeline_stages as s', fn ($j) => $j->on('s.id', '=', 'l.stage_id')->on('s.tenant_id', '=', 'l.tenant_id'))
             ->where('l.tenant_id', $tenantId)
             ->whereNull('l.deleted_at')
+            ->when($stageId !== null, fn ($q) => $q->where('l.stage_id', $stageId));
+
+        $attributedLeads = (clone $stageLeads)->when($projectFilter, fn ($q) => $filterProjects($q, 'l'));
+        $selectedProjectIds = $projectFilter ? $projectIds : null;
+        $closings = (new CommercialStatisticsClosings($tenantId, $advisorId, $advisorOnlyUnassigned, $selectedProjectIds, $withoutProject))
+            ->query($stageLeads, $attributedLeads);
+        $baseLeads = (clone $attributedLeads)
             ->when($advisorId !== null, fn ($q) => $q->where('l.assigned_user_id', $advisorId))
-            ->when($stageId !== null, fn ($q) => $q->where('l.stage_id', $stageId))
-            ->when($projectId !== null, fn ($q) => $q->where(fn ($q) => $q
-                ->whereExists((clone $projectLeads)->whereColumn('lp.lead_id', 'l.id')->selectRaw('1'))
-                ->when($interestsAvailable, fn ($q) => $q->orWhereExists((clone $projectInterests)->whereColumn('li.lead_id', 'l.id')->selectRaw('1')))));
+            ->when($advisorOnlyUnassigned, fn ($q) => $q->whereNull('l.assigned_user_id'));
 
         if (! $allTime) {
             $fromDate = CarbonImmutable::parse((string) $input['from'], 'America/Argentina/Buenos_Aires')->startOfDay();
@@ -76,11 +123,10 @@ final class CommercialStatisticsController
             $seriesStart = $fromDate;
         } else {
             $today = CarbonImmutable::now('America/Argentina/Buenos_Aires')->startOfDay();
-            $bounds = (clone $baseLeads)
-                ->selectRaw('MIN(l.created_at) as min_created, MIN(l.won_at) as min_won, MAX(l.created_at) as max_created, MAX(l.won_at) as max_won')
-                ->first();
-            $minCandidates = $bounds === null ? [] : array_filter([$bounds->min_created ?? null, $bounds->min_won ?? null], fn ($v): bool => $v !== null);
-            $maxCandidates = $bounds === null ? [] : array_filter([$bounds->max_created ?? null, $bounds->max_won ?? null], fn ($v): bool => $v !== null);
+            $bounds = (clone $baseLeads)->selectRaw('MIN(l.created_at) as min_created, MAX(l.created_at) as max_created')->first();
+            $closingBounds = (clone $closings)->select([])->selectRaw('MIN(l.won_at) as min_won, MAX(l.won_at) as max_won')->first();
+            $minCandidates = array_filter([$bounds->min_created ?? null, $closingBounds->min_won ?? null], fn ($v): bool => $v !== null);
+            $maxCandidates = array_filter([$bounds->max_created ?? null, $closingBounds->max_won ?? null], fn ($v): bool => $v !== null);
             $fromDate = null;
             foreach ($minCandidates as $raw) {
                 $day = CarbonImmutable::parse((string) $raw, 'UTC')->setTimezone('America/Argentina/Buenos_Aires')->startOfDay();
@@ -116,20 +162,21 @@ final class CommercialStatisticsController
         }
         $empty = array_fill_keys(['leads', 'active', 'won', 'lost', 'in_portfolio', 'attended', 'period_won', 'undated_won', 'conversations', 'answered', 'resolved', 'response_seconds', 'resolution_seconds', 'simulated_leads'], 0);
         $rows = [];
-        $rows[0] = ['id' => null, 'name' => 'Sin asignar'] + $empty;
+        $advisorLabels = [0 => ['id' => null, 'name' => 'Sin asignar']];
+        $rows[0] = $advisorLabels[0] + $empty;
         /** @var array<int, array{id: string|null, name: string, total_leads: int, active: int, active_contacted: int, won: int, lost: int}> $advisorCurrent */
         $advisorCurrent = [];
         $advisorCurrent[0] = ['id' => null, 'name' => 'Sin asignar', 'total_leads' => 0, 'active' => 0, 'active_contacted' => 0, 'won' => 0, 'lost' => 0];
         foreach ($users as $user) {
             $userId = (int) $user->id;
-            $rows[$userId] = ['id' => $user->public_id, 'name' => $user->display_name] + $empty;
+            $advisorLabels[$userId] = ['id' => (string) $user->public_id, 'name' => (string) $user->display_name];
+            $rows[$userId] = $advisorLabels[$userId] + $empty;
             $advisorCurrent[$userId] = ['id' => (string) $user->public_id, 'name' => (string) $user->display_name, 'total_leads' => 0, 'active' => 0, 'active_contacted' => 0, 'won' => 0, 'lost' => 0];
         }
 
         $followed = DB::table('lead_follow_ups')->where('tenant_id', $tenantId)->whereColumn('lead_id', 'l.id')->where('type', '<>', 'note');
         $leads = (clone $baseLeads)
             ->where(fn ($q) => $q->where(fn ($q) => $q->where('l.created_at', '>=', $from)->where('l.created_at', '<', $to))
-                ->orWhere(fn ($q) => $q->where('l.won_at', '>=', $from)->where('l.won_at', '<', $to))
                 ->orWhere(fn ($q) => $q->where('s.code', 'WON')->whereNull('l.won_at')))
             ->select(['l.assigned_user_id', 'l.created_at', 'l.won_at', 'l.source_kind', 's.code'])
             ->when($portfolioAvailable, fn ($q) => $q->addSelect('l.in_portfolio'))
@@ -151,16 +198,19 @@ final class CommercialStatisticsController
                 $rows[$key]['attended'] += (int) $lead->attended;
                 $rows[$key]['in_portfolio'] += $portfolioAvailable && (bool) $lead->in_portfolio ? 1 : 0;
             }
-            if ($lead->code === 'WON') {
-                $rows[$key]['undated_won'] += $lead->won_at === null ? 1 : 0;
-                if ($lead->won_at !== null && $lead->won_at >= $from && $lead->won_at < $to) {
-                    $date = CarbonImmutable::parse($lead->won_at, 'UTC')->setTimezone('America/Argentina/Buenos_Aires')->toDateString();
-                    if (isset($series[$date])) {
-                        $series[$date]['period_won']++;
-                    }
-                    $rows[$key]['period_won']++;
-                }
+            if ($lead->code === 'WON' && $lead->won_at === null) {
+                $rows[$key]['undated_won']++;
             }
+        }
+
+        $periodClosings = (clone $closings)->where('l.won_at', '>=', $from)->where('l.won_at', '<', $to);
+        foreach ($periodClosings->cursor() as $closing) {
+            $key = isset($rows[$closing->advisor_id ?? 0]) ? ($closing->advisor_id ?? 0) : 0;
+            $date = CarbonImmutable::parse($closing->won_at, 'UTC')->setTimezone('America/Argentina/Buenos_Aires')->toDateString();
+            if (isset($series[$date])) {
+                $series[$date]['period_won']++;
+            }
+            $rows[$key]['period_won']++;
         }
 
         // Conversations are not leads: project and stage apply through a lead of the same contact (same lead for both),
@@ -170,12 +220,12 @@ final class CommercialStatisticsController
             ->selectRaw('MIN(COALESCE(sent_at, delivered_at, read_at, occurred_at))');
         $conversations = DB::table('conversations as c')->where('c.tenant_id', $tenantId)
             ->when(! $allTime, fn ($q) => $q->where('c.first_inbound_at', '>=', $from)->where('c.first_inbound_at', '<', $to))
-            ->when($advisorId, fn ($q) => $q->where('c.assigned_user_id', $advisorId))
-            ->when($projectId !== null || $stageId !== null, fn ($q) => $q->whereExists(DB::table('leads as cl')->where('cl.tenant_id', $tenantId)
+            ->when($advisorId !== null, fn ($q) => $q->where('c.assigned_user_id', $advisorId))
+            ->when($advisorOnlyUnassigned, fn ($q) => $q->whereNull('c.assigned_user_id'))
+            ->when($projectFilter || $stageId !== null, fn ($q) => $q->whereExists(DB::table('leads as cl')->where('cl.tenant_id', $tenantId)
                 ->whereNull('cl.deleted_at')->whereColumn('cl.contact_id', 'c.contact_id')
                 ->when($stageId !== null, fn ($q) => $q->where('cl.stage_id', $stageId))
-                ->when($projectId !== null, fn ($q) => $q->where(fn ($q) => $q->whereExists((clone $projectLeads)->whereColumn('lp.lead_id', 'cl.id')->selectRaw('1'))
-                    ->when($interestsAvailable, fn ($q) => $q->orWhereExists((clone $projectInterests)->whereColumn('li.lead_id', 'cl.id')->selectRaw('1')))))
+                ->when($projectFilter, fn ($q) => $filterProjects($q, 'cl'))
                 ->selectRaw('1')))
             ->select(['c.assigned_user_id', 'c.first_inbound_at', 'c.closed_at', 'c.status'])
             ->selectSub($responses->whereColumn('conversation_id', 'c.id'), 'first_response');
@@ -197,10 +247,10 @@ final class CommercialStatisticsController
             ->whereColumn('lead_id', 'l.id')
             ->where('type', '<>', 'note');
         $currentGroups = (clone $baseLeads)
-            ->select(['l.assigned_user_id', 's.code as stage_code'])
+            ->select(['l.assigned_user_id', 's.code as stage_code', 's.category as stage_category'])
             ->selectRaw('COUNT(*) as total')
             ->selectRaw('SUM(CASE WHEN EXISTS ('.$followedCurrent->selectRaw('1')->toSql().') THEN 1 ELSE 0 END) as attended_count', $followedCurrent->getBindings())
-            ->groupBy(['l.assigned_user_id', 's.code'])
+            ->groupBy(['l.assigned_user_id', 's.code', 's.category'])
             ->get();
 
         /** @var array<string, array{code: string, name: string, category: string, count: int, contacted: int}> $stageCounts */
@@ -226,10 +276,10 @@ final class CommercialStatisticsController
             $userKey = $group->assigned_user_id !== null && isset($advisorCurrent[(int) $group->assigned_user_id]) ? (int) $group->assigned_user_id : 0;
             $advisorCurrent[$userKey]['total_leads'] += $count;
             $currentTotal['total_leads'] += $count;
-            if ($code === 'WON') {
+            if ($group->stage_category === 'WON') {
                 $advisorCurrent[$userKey]['won'] += $count;
                 $currentTotal['won'] += $count;
-            } elseif ($code === 'LOST') {
+            } elseif ($group->stage_category === 'LOST') {
                 $advisorCurrent[$userKey]['lost'] += $count;
                 $currentTotal['lost'] += $count;
             } else {
@@ -260,7 +310,7 @@ final class CommercialStatisticsController
             }
         }
 
-        return response()->json(['data' => [
+        $data = [
             'total' => $this->metrics($total, $portfolioAvailable),
             'advisors' => $visible,
             'series' => array_values($series),
@@ -276,7 +326,14 @@ final class CommercialStatisticsController
             'from' => $fromLabel,
             'to' => $toLabel,
             'timezone' => 'America/Argentina/Buenos_Aires',
-        ]]);
+        ];
+        if ($request->boolean('include_table')) {
+            $tableFrom = $allTime ? $toDate->subDay()->startOfMonth()->subMonths(11) : $fromDate;
+            $data['table'] = (new CommercialStatisticsTable($tenantId, $tableFrom, $toDate, $advisorId, $advisorOnlyUnassigned))
+                ->build($attributedLeads, $baseLeads, $closings, $advisorLabels, $stageId !== null || $projectFilter, $selectedProjectIds);
+        }
+
+        return response()->json(['data' => $data]);
     }
 
     /** @param array<string, mixed> $row
