@@ -1,0 +1,230 @@
+name: Deploy VPS (Staging & Production)
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - "everprop-api/**"
+      - "everprop-public/**"
+      - "deploy/vps/**"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Entorno destino"
+        required: true
+        type: choice
+        default: staging
+        options:
+          - staging
+          - production
+      action:
+        description: "Acción a ejecutar en el VPS"
+        required: true
+        type: choice
+        default: plan
+        options:
+          - plan
+          - deploy
+          - rollback
+          - status
+      target:
+        description: "Servicios a operar"
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - api
+          - panel
+
+permissions:
+  contents: read
+
+# Un solo deploy a la vez sobre el VPS compartido (evita superponer staging y producción).
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolver destino
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.meta.outputs.environment }}
+      action: ${{ steps.meta.outputs.action }}
+      target: ${{ steps.meta.outputs.target }}
+      sha: ${{ steps.meta.outputs.sha }}
+      image_prefix: ${{ steps.meta.outputs.image_prefix }}
+      panel_api_url: ${{ steps.meta.outputs.panel_api_url }}
+    steps:
+      - id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENV="${{ inputs.environment }}"
+            ACTION="${{ inputs.action }}"
+            TARGET="${{ inputs.target }}"
+          elif [ "${{ github.ref_name }}" = "main" ]; then
+            ENV="production"
+            ACTION="deploy"
+            TARGET="all"
+          else
+            ENV="staging"
+            ACTION="deploy"
+            TARGET="all"
+          fi
+
+          if [ "$ENV" = "production" ]; then
+            IMAGE_PREFIX="everprop"
+            PANEL_API_URL="https://api.everprop.app"
+          else
+            IMAGE_PREFIX="everprop-staging"
+            PANEL_API_URL="https://api-staging.everprop.app"
+          fi
+
+          SHA="$(printf '%s' "${{ github.sha }}" | cut -c1-7)"
+          {
+            echo "environment=$ENV"
+            echo "action=$ACTION"
+            echo "target=$TARGET"
+            echo "sha=$SHA"
+            echo "image_prefix=$IMAGE_PREFIX"
+            echo "panel_api_url=$PANEL_API_URL"
+          } >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: "${{ needs.resolve.outputs.action }} → ${{ needs.resolve.outputs.environment }} (${{ needs.resolve.outputs.target }})"
+    needs: resolve
+    runs-on: ubuntu-latest
+    # En GitHub Settings → Environments: configurar Required Reviewers en `production`
+    # para exigir aprobación manual antes de desplegar en everprop.app.
+    environment: ${{ needs.resolve.outputs.environment }}
+    env:
+      DEPLOY_ENV: ${{ needs.resolve.outputs.environment }}
+      ACTION: ${{ needs.resolve.outputs.action }}
+      TARGET: ${{ needs.resolve.outputs.target }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+      IMAGE_PREFIX: ${{ needs.resolve.outputs.image_prefix }}
+      PANEL_API_URL: ${{ needs.resolve.outputs.panel_api_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validar secrets SSH del entorno
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+        run: |
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_HOST_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Falta el secret $name en el environment $DEPLOY_ENV (ver deploy/vps/README.md)."
+              exit 1
+            fi
+          done
+
+      - name: Configurar Docker Buildx
+        if: env.ACTION == 'deploy'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compilar imagen API en GitHub Actions
+        if: env.ACTION == 'deploy' && (env.TARGET == 'all' || env.TARGET == 'api')
+        uses: docker/build-push-action@v6
+        with:
+          context: everprop-api
+          target: production
+          load: true
+          tags: ${{ env.IMAGE_PREFIX }}-api:${{ env.SHA }}
+          labels: |
+            org.opencontainers.image.revision=${{ env.SHA }}
+            everprop.deploy=github-actions
+          cache-from: type=gha,scope=everprop-api
+          cache-to: type=gha,mode=max,scope=everprop-api
+
+      - name: Compilar imagen Panel en GitHub Actions
+        if: env.ACTION == 'deploy' && (env.TARGET == 'all' || env.TARGET == 'panel')
+        uses: docker/build-push-action@v6
+        with:
+          context: everprop-public
+          file: deploy/vps/panel.Dockerfile
+          load: true
+          tags: ${{ env.IMAGE_PREFIX }}-panel:${{ env.SHA }}
+          build-args: |
+            NEXT_PUBLIC_EVERPROP_API_URL=${{ env.PANEL_API_URL }}
+            NEXT_PUBLIC_EVERPROP_TENANT=bellomo
+            NEXT_PUBLIC_DATA_MODE=api
+          labels: |
+            org.opencontainers.image.revision=${{ env.SHA }}
+            everprop.deploy=github-actions
+          cache-from: type=gha,scope=everprop-panel-${{ env.DEPLOY_ENV }}
+          cache-to: type=gha,mode=max,scope=everprop-panel-${{ env.DEPLOY_ENV }}
+
+      - name: Empaquetar kit, código e imágenes precompiladas
+        run: |
+          mkdir -p /tmp/artifacts
+          git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps
+          if [ "$ACTION" = "plan" ] || [ "$ACTION" = "deploy" ]; then
+            git archive -o "/tmp/artifacts/code-${SHA}.tar" HEAD everprop-api everprop-public
+          fi
+          if [ "$ACTION" = "deploy" ]; then
+            if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then
+              docker save "${IMAGE_PREFIX}-api:${SHA}" | gzip -1 > "/tmp/artifacts/img-api-${SHA}.tar.gz"
+            fi
+            if [ "$TARGET" = "all" ] || [ "$TARGET" = "panel" ]; then
+              docker save "${IMAGE_PREFIX}-panel:${SHA}" | gzip -1 > "/tmp/artifacts/img-panel-${SHA}.tar.gz"
+            fi
+          fi
+          ls -lh /tmp/artifacts
+
+      - name: Configurar SSH con host key fija
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Subir artefactos y ejecutar remote-deploy.sh en el VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
+          SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
+          DEST="${VPS_USER}@${VPS_HOST}"
+
+          ssh "${SSH_OPTS[@]}" "$DEST" "rm -rf '$WORK' && mkdir -p '$WORK'"
+          scp "${SCP_OPTS[@]}" /tmp/artifacts/kit.tar "$DEST:$WORK/kit.tar"
+
+          case "$ACTION" in
+            plan|deploy)
+              scp "${SCP_OPTS[@]}" "/tmp/artifacts/code-${SHA}.tar" "$DEST:$WORK/code-${SHA}.tar"
+              ARGS="$ACTION $WORK/code-${SHA}.tar $SHA $TARGET"
+              ;;
+            rollback)
+              ARGS="rollback $TARGET"
+              ;;
+            status)
+              ARGS="status"
+              ;;
+          esac
+
+          if [ "$ACTION" = "deploy" ]; then
+            for img_tar in /tmp/artifacts/img-*.tar.gz; do
+              [ -f "$img_tar" ] || continue
+              base="$(basename "$img_tar")"
+              echo "== Transfiriendo $base al VPS..."
+              scp "${SCP_OPTS[@]}" "$img_tar" "$DEST:$WORK/$base"
+              ssh "${SSH_OPTS[@]}" "$DEST" "gunzip -c '$WORK/$base' | sudo docker load && rm -f '$WORK/$base'"
+            done
+          fi
+
+          # Desacoplado con setsid para tolerar cortes breves de SSH.
+          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c 'bash deploy/vps/remote-deploy.sh $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
+          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tail -n +1 -f --pid=\$(cat run.pid) run.log && grep -qx EXIT=0 run.log"
