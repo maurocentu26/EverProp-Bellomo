@@ -104,15 +104,47 @@ test('EVP-104: la ficha del cliente tiene gestion visible, cuatro pestanas y mon
   // Los botones con texto de la barra superior no se recortan a 44px (Button incluye [class*='size-'] en sus variantes).
   assert.doesNotMatch(css, /admin-topbar :is\(button, a\)\[class\*="size-"\]/);
 
-  // En Grande: el nombre no se corta, la columna no tiene scroll interno y Seguimiento entra en su boton.
+  // En Grande y Chica: el nombre no se corta, la columna esencial es sticky en desktop por Container Query y Seguimiento entra en su boton.
   assert.match(css, /\.lead-record-header h1#lead-name \{ font-size: calc\(var\(--panel-text\) \* 1\.4\)/);
   assert.match(leadDetail, /lead-record-header sticky z-20 flex flex-wrap/);
-  assert.match(css, /html:not\(\[data-panel-text-size="grande"\]\) \.lead-record-rail \{ position: sticky;/);
+  assert.match(css, /@container lead-detail \(min-width: 60rem\)[\s\S]*\.lead-record-rail \{[\s\S]*position: sticky;/);
   assert.match(css, /html\[data-panel-text-size="grande"\] \.lead-record-rail dl > div \{ flex-direction: column;/);
 
   // Cabecera fija y barra inferior en movil.
   assert.match(leadDetail, /lead-record-header sticky/);
   assert.match(css, /\.lead-record-actions \{ position: fixed;/);
+});
+
+test('EVP-319: ficha de lead responsive con Container Queries, info esencial fija/sheet, swipe mobile e íconos de acción', () => {
+  const leadDetail = read('../src/components/admin/LeadDetailView.tsx');
+  const css = read('../src/app/admin-design.css');
+
+  // Desktop ancho completo por Container Queries (Actividad, Intereses, Financiación en 2/3 columnas)
+  assert.doesNotMatch(leadDetail, /max-w-\[1500px\]/);
+  assert.match(css, /container-name: lead-detail;/);
+  assert.match(css, /container-name: lead-detail-main;/);
+  assert.match(css, /\.lead-activity-grid \{/);
+  assert.match(css, /\.lead-interests-grid \{/);
+  assert.match(css, /\.lead-financing-grid \{/);
+
+  // Info esencial siempre visible en desktop (incluye activos de interés) y en Bottom Sheet siempre al alcance en mobile
+  assert.match(leadDetail, /id="lead-rail-interests"/);
+  assert.match(leadDetail, /id="lead-essential-sheet"/);
+  assert.match(leadDetail, /className="lead-essential-trigger/);
+
+  // Tabs en una sola fila con scroll horizontal + scroll-snap entre apartados en mobile (con fallback)
+  assert.match(css, /\.lead-detail-tabs \{[\s\S]*flex-wrap: nowrap;[\s\S]*overflow-x: auto;/);
+  assert.match(css, /\.lead-panels-track \{[\s\S]*scroll-snap-type: x mandatory;/);
+  assert.match(leadDetail, /onscrollsnapchange/);
+  assert.match(leadDetail, /IntersectionObserver/);
+
+  // Botones de acción por íconos con nombres accesibles (cambiar/asignar asesor, editar/eliminar/ver activo)
+  assert.match(leadDetail, /aria-label=\{lead\.agentId \? "Cambiar asesor" : "Asignar asesor"\}/);
+  assert.match(leadDetail, /<RefreshCw\b/);
+  assert.match(leadDetail, /<UserPlus\b/);
+  assert.match(leadDetail, /aria-label="Editar interés"/);
+  assert.match(leadDetail, /aria-label="Eliminar interés"/);
+  assert.match(leadDetail, /aria-label="Completar ficha"/);
 });
 
 test('EVP-105: tamaños Chica y Grande, textos fijos sin achicarse y botones completos', () => {
