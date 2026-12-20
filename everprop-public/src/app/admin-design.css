@@ -777,8 +777,10 @@ html[data-panel-text-size="grande"] .mi-day { --day-text: var(--panel-body); }
 .leads-workspace .leads-table .leads-cell-status [role="status"] > div { font-size: var(--panel-meta); }
 .leads-workspace .leads-table [data-slot="badge"] > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leads-workspace .leads-table article { padding: 20px; }
-/* Ficha del cliente: cabecera y columna de gestión fijas; en móvil las acciones van en una barra inferior. */
+/* Ficha del cliente (EVP-319): layout por Container Queries, columna esencial fija en desktop,
+   sheet accesible en mobile/tablet y tabs con scroll horizontal + scroll-snap entre apartados. */
 /* Chrome descuenta el padding del contenedor de scroll: el top negativo pega la cabecera a la barra superior. */
+.lead-detail { container-type: inline-size; container-name: lead-detail; }
 .lead-record-header { top: -16px; }
 /* Excepción deliberada al H1 de página: en una cabecera fija el contrato de 34px y 40.8px corta el nombre. */
 .admin-workspace .lead-record-header h1#lead-name { font-size: calc(var(--panel-text) * 1.4); line-height: 1.2; }
@@ -788,10 +790,146 @@ html[data-panel-text-size="grande"] .mi-day { --day-text: var(--panel-body); }
 @media (min-width: 1024px) {
   .lead-record-header { top: -32px; }
 }
-/* La columna solo es fija si entra en pantalla; en Grande o pantallas bajas se desplaza con la página. */
-@media (min-width: 1280px) and (min-height: 860px) {
-  html:not([data-panel-text-size="grande"]) .lead-record-rail { position: sticky; top: 58px; max-height: calc(100dvh - 180px); overflow-y: auto; }
+
+.lead-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--panel-gap-md); }
+.lead-record-rail { display: none; }
+.lead-essential-trigger { display: inline-flex; }
+.lead-detail-main { container-type: inline-size; container-name: lead-detail-main; }
+.lead-surface-card { padding: var(--panel-pad-card); border-radius: var(--panel-radius-lg); }
+.lead-rail-heading { font-size: var(--panel-h3); font-weight: 700; color: var(--panel-ink-primary); }
+.lead-meta-label { font-size: var(--panel-meta); }
+.lead-essential-body { font-size: var(--panel-body-sm); }
+.lead-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--panel-icon-btn-size);
+  min-height: var(--panel-icon-btn-size);
+  width: var(--panel-icon-btn-size);
+  height: var(--panel-icon-btn-size);
+  border-radius: var(--panel-radius-md);
+  color: var(--panel-ink-secondary);
+  transition: background-color 150ms, color 150ms;
 }
+.lead-icon-action:hover { background: var(--panel-state-hover-bg); color: var(--panel-ink-primary); }
+.lead-icon-action:focus-visible { outline: none; box-shadow: var(--panel-focus-ring); }
+
+@container lead-detail (min-width: 60rem) {
+  .lead-detail-grid { grid-template-columns: clamp(290px, 24cqi, 360px) minmax(0, 1fr); }
+  .lead-record-rail {
+    display: block;
+    position: sticky;
+    top: 64px;
+    max-height: calc(100dvh - 104px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .lead-essential-trigger { display: none; }
+}
+
+.lead-top-banners { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap-sm); }
+@container lead-detail-main (min-width: 54rem) {
+  .lead-top-banners { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+.lead-activity-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap-md); align-items: start; }
+@container lead-detail-main (min-width: 52rem) {
+  .lead-activity-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+}
+
+.lead-interests-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap-md); }
+@container lead-detail-main (min-width: 36rem) {
+  .lead-interests-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container lead-detail-main (min-width: 64rem) {
+  .lead-interests-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.lead-financing-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap-md); align-items: start; }
+@container lead-detail-main (min-width: 58rem) {
+  .lead-financing-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+}
+
+/* Tira de pestañas: una sola fila deslizable en horizontal sin saltos ni layout shift al activar */
+.lead-detail-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  overflow-x: auto;
+  scroll-snap-type: inline proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.lead-detail-tabs::-webkit-scrollbar { display: none; }
+.lead-detail-tab {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: max(44px, var(--panel-control-h));
+  padding: 0 14px;
+  white-space: nowrap;
+  font-size: var(--panel-control-text);
+  font-weight: 700;
+  color: var(--panel-ink-muted);
+  scroll-snap-align: start;
+  transition: color 150ms;
+}
+.lead-detail-tab:hover { color: var(--panel-ink-primary); }
+.lead-detail-tab:focus-visible { outline: none; box-shadow: inset var(--panel-focus-ring); border-radius: var(--panel-radius-sm); }
+.lead-detail-tab[aria-selected="true"] { color: var(--panel-ink-link); }
+.lead-detail-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid var(--panel-border-focus);
+  border-radius: 3px 3px 0 0;
+}
+.lead-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: var(--panel-radius-pill);
+  background: var(--panel-surface-subtle);
+  color: var(--panel-ink-secondary);
+  font-size: var(--panel-tag-text);
+  font-weight: 700;
+}
+
+/* Desktop: muestra solo el apartado activo. Mobile (< 768px): carrusel horizontal con scroll-snap */
+.lead-panel-slide[data-active="false"] { display: none; }
+
+@media (max-width: 767.98px) {
+  .lead-panels-track {
+    display: flex;
+    align-items: flex-start;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    touch-action: pan-x pan-y;
+    gap: 12px;
+  }
+  .lead-panels-track::-webkit-scrollbar { display: none; }
+  .lead-panel-slide {
+    display: block;
+    flex: 0 0 100%;
+    width: 100%;
+    min-width: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+  .lead-panel-slide[data-active="false"] {
+    display: block;
+    max-height: 75dvh;
+    overflow: hidden;
+  }
+}
+
 html[data-panel-text-size="grande"] .lead-record-rail dl > div { flex-direction: column; align-items: stretch; gap: 2px; }
 html[data-panel-text-size="grande"] .lead-record-rail dd { justify-content: space-between; text-align: left; }
 @media (max-width: 1535px) {
@@ -799,7 +937,7 @@ html[data-panel-text-size="grande"] .lead-record-rail dd { justify-content: spac
 }
 @media (max-width: 767px) {
   .lead-record-actions { position: fixed; inset-inline: 0; bottom: 0; z-index: 30; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); }
-  .lead-record-actions > :is(a, button) { min-height: 52px; min-width: 52px; }
+  .lead-record-actions > :is(a, button) { min-height: 48px; min-width: 48px; }
   .lead-record-actions > [data-slot="button"] { flex: 1 1 0; min-width: 0; padding-inline: 8px; gap: 4px; }
   html[data-panel-text-size="grande"] .lead-record-actions > [data-slot="button"] > svg { display: none; }
   .advisor-mobile-shell .lead-record-actions { inset-inline: 12px; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 88px); padding: 8px; border: 1px solid var(--border); border-radius: 16px; }
