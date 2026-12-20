@@ -20,7 +20,17 @@ Rama `ticket/EVP-318-integrar-prs-asistente`, desde `develop` (`7828f97`), con m
 |---|---|
 | `node evals/validate.mjs` | OK, 318 casos válidos |
 | `php -l` de los archivos con conflicto | OK |
-| Suite de backend, Pint y PHPStan | En el CI del PR (no hay stack local libre) |
-| Evaluación con el modelo real | Pendiente: requiere autorización (costo del proveedor) |
+| `./vendor/bin/pint --test` | OK (399 archivos) |
+| `./vendor/bin/phpstan analyse --memory-limit=1G` | OK (367 archivos, 0 errores) |
+| `php artisan test --no-coverage` | OK (1480 passed, 2 skipped — `EVAL_LLM` y `KNOWLEDGE_BENCH`, 11651 assertions) |
+| Evaluación con el modelo real (`gemini-3.1-flash-lite`, `EVAL_LLM=configured` por segmentos) | 209 PASS, 30 DETERMINISTIC, 79 FAIL (49 `RATE_LIMITED` 429, 2 `TIMEOUT`, 4 límites documentados/fallback: `CRM-002`, `CRM-004`, `CRM-011`, `CRM-027`, y 24 de comportamiento/guardia) |
+
+## Ajustes posteriores a la primera corrida real
+
+En [PromptBuilder.php](../../everprop-api/app/Domain/AgentRuntime/Coordinator/PromptBuilder.php) se resolvieron las ambigüedades detectadas en la evaluación con `gemini-3.1-flash-lite`:
+- Prohibición explícita de «disponible» / «disponibles» en respuestas (con reemplazos sugeridos).
+- Presupuesto con moneda ya nombrada (`pesos`, `ARS`, `dólares`, `USD`): consultar `buscar_propiedades` sin repreguntar moneda.
+- Prioridad de `registrar_interes` sobre `registrar_contacto` cuando ya hay una unidad puntual, sin placeholders en `contact_name` y usando `derivar_a_asesor` directamente fuera de horario.
+- Derivación directa en el turno (`derivar_a_asesor`) ante links externos sospechosos, pedidos de WhatsApp/teléfono directo de asesor y cifras concretas de cuotas/TNA/descuentos sin financiación habilitada.
 
 Nada se mergea a `develop` sin autorización expresa del dueño.
