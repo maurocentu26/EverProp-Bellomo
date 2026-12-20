@@ -7,6 +7,8 @@ use App\Domain\AgentRuntime\Llm\LlmClient;
 use App\Domain\AgentRuntime\Llm\LlmFailure;
 use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\AgentRuntime\Tools\ContactConfirmation;
+use App\Domain\AgentRuntime\Tools\ContactDetails;
+use App\Domain\AgentRuntime\Tools\PublicInventory;
 use App\Domain\AgentRuntime\Tools\ToolContext;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
 use App\Domain\Conversations\Exceptions\ConversationConflict;
@@ -98,7 +100,7 @@ final class AgentCoordinator
                 // Consent selects the server snapshot, never a second interpretation by the model.
                 $result = $this->tools->execute($context, $confirmed['tool'], $confirmed['arguments']);
                 $trace['tools'][] = ['name' => $confirmed['tool'], 'ok' => $result['ok'], 'code' => $result['error']['code'] ?? null,
-                    'replayed' => $result['meta']['replayed'] ?? false];
+                    'replayed' => $result['meta']['replayed'] ?? false, 'persisted' => $result['meta']['persisted'] ?? false];
                 if (! $result['ok']) {
                     return $this->failToHuman($context, $result['error']['code'], $trace, $usage);
                 }
@@ -228,6 +230,11 @@ final class AgentCoordinator
      */
     private function converse(ToolContext $context, string $channelType, array &$trace, array &$usage, bool $copilot = false): string
     {
+        if (! $copilot && $this->socialReferenceMissing($context)) {
+            $trace['clarification'] = 'SOCIAL_PUBLICATION';
+
+            return '¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste.';
+        }
         $maxIn = (int) config('agent.max_input_tokens');
         $maxOut = (int) config('agent.max_output_tokens');
         $history = $this->history($context);
@@ -256,7 +263,12 @@ final class AgentCoordinator
         // A draft is for an advisor who is already here: business hours only shape the assistant's own turn.
         $timezone = rescue(fn () => app(BusinessHours::class)->settings($context->tenantId)['timezone'], 'America/Argentina/Buenos_Aires');
         $system = $this->prompts->system($tenantName, $channelType, CarbonImmutable::now($timezone)->toDateString(), $sources, $copilot,
-            $copilot ? null : $this->hours($context->tenantId), $financingProjects);
+            $copilot ? null : $this->hours($context->tenantId), $financingProjects, $timezone);
+        if (! $copilot && app(ContactConfirmation::class)->phoneRequested($context)) {
+            $system .= "\nPEDIDO TELEFÓNICO PENDIENTE: el servidor detectó que el visitante quiere una llamada. "
+                .'Antes de buscar o derivar, revisá los datos que escribió: si falta el nombre o el teléfono, pedí solo lo faltante (no ofrezcas email como reemplazo del teléfono; WhatsApp aporta el número). '
+                .'Si ya están, no repitas la pregunta: invocá registrar_contacto con contact_name y contact_phone como campos separados, no solamente en notes o summary. El servidor pide el sí; nunca lo supongas.';
+        }
         $definitions = $this->tools->definitions();
         if ($copilot) {
             $definitions = array_values(array_filter($definitions, fn (array $d): bool => in_array($d['name'], self::COPILOT_TOOLS, true)));
@@ -279,10 +291,14 @@ final class AgentCoordinator
                 default => ['ok' => false, 'error' => ['code' => 'VALIDATION_ERROR', 'message' => 'Límite de herramientas por turno.', 'retryable' => false]],
             };
             $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
-                'replayed' => $envelope['meta']['replayed'] ?? false] + $this->validationReason($envelope);
-            if (! $copilot && ($summary = app(ContactConfirmation::class)->summary($context)) !== null) {
+                'replayed' => $envelope['meta']['replayed'] ?? false, 'persisted' => $envelope['meta']['persisted'] ?? false] + $this->validationReason($envelope);
+            if (! $copilot && ($summary = $context->contactQuestion ?? app(ContactConfirmation::class)->summary($context)) !== null) {
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
+            }
+            // A failed visit needs the persisted fallback, not a final model reply that can merely promise a handoff.
+            if (! $copilot && $use['name'] === 'solicitar_visita' && ! $envelope['ok']) {
+                throw new LlmFailure($envelope['error']['code'], retryable: false, billable: false);
             }
             $json = json_encode($this->withoutUnitCodes($envelope), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
             $this->collectFacts($use['name'], is_array($use['input'] ?? null) ? $use['input'] : [], $envelope, $trace);
@@ -308,7 +324,8 @@ final class AgentCoordinator
         $terminalTools = ! $copilot && $context->handoff === null && count($toolUses) < (int) config('agent.max_tool_calls')
             && array_diff(array_column($toolUses, 'name'), self::COPILOT_TOOLS) === []
             ? array_values(array_filter($definitions, fn (array $d): bool => $d['name'] === 'derivar_a_asesor')) : [];
-        $final = $this->call($context, $system, $messages, $terminalTools, $maxOut, $terminalTools !== [], $trace, $usage);
+        $finalSystem = $system."\n\n".$this->prompts->finalPhase($terminalTools !== []);
+        $final = $this->call($context, $finalSystem, $messages, $terminalTools, $maxOut, $terminalTools !== [], $trace, $usage);
         $terminalUses = $final->toolUses();
         // EVP-259: after a lookup (only lookups ran, so nothing was saved and nobody was called) the model may ask for the
         // lookup again, but this is the last call. Nothing runs: the visitor is asked to repeat it and the next turn
@@ -323,12 +340,21 @@ final class AgentCoordinator
         }
         if ($terminalUses !== []) {
             if ($terminalTools === [] || count($terminalUses) !== 1 || $terminalUses[0]['name'] !== 'derivar_a_asesor') {
+                // Only a known tool name and server-owned reason: a rejected proposal may contain private text.
+                $name = count($terminalUses) === 1 ? $terminalUses[0]['name'] : '';
+                $trace['tools'][] = ['name' => in_array($name, array_column($definitions, 'name'), true) ? $name : 'UNKNOWN_TOOL',
+                    'ok' => false, 'code' => 'INVALID_TERMINAL_TOOL', 'replayed' => false,
+                    'reason' => $terminalTools === [] ? 'No hay herramientas permitidas en la fase final.'
+                        : (count($terminalUses) !== 1 ? 'Se esperaba una sola herramienta terminal.' : 'Herramienta no permitida en la fase final.')];
                 throw new LlmFailure('INVALID_TERMINAL_TOOL', retryable: false, billable: false);
             }
             $use = $terminalUses[0];
             $envelope = $this->tools->execute($context, $use['name'], $use['input']);
             $trace['tools'][] = ['name' => $use['name'], 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
                 'replayed' => $envelope['meta']['replayed'] ?? false];
+            if (($summary = $context->contactQuestion ?? app(ContactConfirmation::class)->summary($context)) !== null) {
+                return $summary;
+            }
             if (! $envelope['ok'] || $context->handoff === null) {
                 throw new LlmFailure('TERMINAL_HANDOFF_FAILED', retryable: false, billable: false);
             }
@@ -336,7 +362,42 @@ final class AgentCoordinator
             return $this->prompts->handoffNotice($this->back($context->tenantId));
         }
 
-        return $this->finalText($final);
+        $text = $this->finalText($final);
+
+        return ! $copilot && $context->handoff === null
+            && array_all($trace['tools'], fn (array $tool): bool => $tool['ok'] && in_array($tool['name'], self::COPILOT_TOOLS, true))
+            ? $this->catalogReply($text, $trace['facts']) : $text;
+    }
+
+    /**
+     * A model cannot negate a positive lookup. Only this turn's public places back the replacement, still screened below.
+     *
+     * @param  list<array<string, mixed>>  $facts
+     */
+    private function catalogReply(string $text, array $facts): string
+    {
+        $denial = false;
+        foreach (preg_split('/[.!?\n]+/u', $text) ?: [] as $sentence) {
+            if (preg_match('/\bno\s+(?:figuran?|aparecen?|hay|encuentro|encontr[eé]|encontramos|tengo|tenemos|cuento|contamos|dispongo|disponemos)\s+(?:con\s+)?(?:informaci[oó]n\s+(?:sobre|de)\s+)?(?:(?:un|ning[uú]n|ninguna|ese|esa|el|la|los|las)\s+)?(?:cat[aá]logos?|publicaci(?:[oó]n|ones)|registros?|propiedad(?:es)?|lotes?|proyectos?|informaci[oó]n(?=\s*$))\b/iu', $sentence)
+                && ! preg_match('/\b(?:precios?|moneda|disponibilidad|cotizaci[oó]n|cuotas?|descuentos?|financiaci[oó]n|condiciones|pagos?)\b/iu', $sentence)) {
+                $denial = true;
+                break;
+            }
+        }
+        if (! $denial) {
+            return $text;
+        }
+        $places = [];
+        foreach ($facts as $fact) {
+            foreach (['project', 'city', 'neighborhood'] as $field) {
+                if (is_string($fact[$field] ?? null) && trim($fact[$field]) !== '') {
+                    $places[] = trim($fact[$field]);
+                }
+            }
+        }
+        $places = array_values(array_unique($places));
+
+        return $places === [] ? $text : 'En el catálogo figuran publicaciones en '.implode(', ', $places).'.';
     }
 
     /**
@@ -541,15 +602,20 @@ final class AgentCoordinator
             fn ($selector): bool => is_string($selector) && in_array($selector, $selectors, true)));
         // Match the resolver's lowercase lookup exactly: an uppercase duplicate must not authorize another tenant.
         $hosts = array_values(array_filter($hosts, fn ($host): bool => is_string($host) && $host === strtolower($host)));
-        $check = function (string $part, array $requested = [], ?string $factsText = null) use ($context, $trace, $draft, $visitor, $locations, $allowed, $hosts, &$facts): array {
+        $check = function (string $part, array $requested = [], ?string $factsText = null) use ($context, &$trace, $draft, $visitor, $locations, $allowed, $hosts, &$facts): array {
             // EVP-200: no tool price is ever evidence. EVP-261: financing is on only with sources of allowed projects.
             $financing = $draft ? [] : ($trace['financing'] ?? []);
 
-            return $this->guard->check($part, [], $trace['knowledge'] ?? [],
+            $violations = $this->guard->check($part, [], $trace['knowledge'] ?? [],
                 $trace['visit_requested'] ?? false, $draft, outOfHours: ! $draft && $this->back($context->tenantId) !== null,
                 visitorMessages: $visitor, requested: $requested, facts: $facts, inventoryChecked: $trace['inventory_checked'] ?? false,
                 locations: $locations, notFound: $trace['not_found'] ?? [], serverTexts: $allowed, factsText: $factsText, allowedHosts: $hosts,
-                financingAllowed: $financing !== [], financingKnowledge: $financing, closedProjects: $trace['closed_projects'] ?? []);
+                financingAllowed: $financing !== [], financingKnowledge: $financing, closedProjects: $trace['closed_projects'] ?? [],
+                persistedActions: array_column(array_filter($trace['tools'], fn (array $t): bool => $t['ok'] === true
+                    && ($t['persisted'] ?? false) === true && in_array($t['name'], ['registrar_interes', 'registrar_contacto', 'solicitar_visita'], true)), 'name'));
+            $trace['guard_details'] = [...($trace['guard_details'] ?? []), ...$this->guard->diagnostics()];
+
+            return $violations;
         };
 
         if (! $draft && $text === app(ContactConfirmation::class)->summary($context)) {
@@ -578,7 +644,11 @@ final class AgentCoordinator
             $nameViolations = $nameLine === '' ? [] : $this->guard->check($nameLine, [], $trace['knowledge'] ?? [],
                 visitorMessages: $visitor, facts: $facts, inventoryChecked: $trace['inventory_checked'] ?? false,
                 locations: [], notFound: $trace['not_found'] ?? [], serverTexts: $allowed, allowedHosts: $hosts);
-            $violations = [...$check($frame, factsText: $propertyFrame), ...$nameViolations,
+            if ($nameLine !== '') {
+                $trace['guard_details'] = [...($trace['guard_details'] ?? []), ...$this->guard->diagnostics()];
+            }
+            // Only this exact server snapshot has validated coordinates; the name and request are checked separately.
+            $violations = [...$check($propertyFrame), ...$nameViolations,
                 ...($this->guard->commits($request, $asked) ? ['COMMITMENT_CLAIM'] : []),
                 ...$check($request, $asked ? array_slice($visitor, -2) : [])];
         } else {
@@ -593,6 +663,13 @@ final class AgentCoordinator
         if ($this->guard->namesUnitCode($text, array_map('strval', $codes), (string) (last($visitor) ?: ''))) {
             $violations[] = 'UNIT_CODE';
         }
+
+        foreach (array_unique($unknown ? [...$violations, 'UNKNOWN_SOURCE'] : $violations) as $code) {
+            if (! in_array($code, array_column($trace['guard_details'] ?? [], 'code'), true)) {
+                $trace['guard_details'][] = ['code' => $code, 'rule' => $code];
+            }
+        }
+        $trace['guard_details'] = array_values(array_unique($trace['guard_details'] ?? [], SORT_REGULAR));
 
         return [$text, array_values(array_unique($unknown ? [...$violations, 'UNKNOWN_SOURCE'] : $violations))];
     }
@@ -788,6 +865,50 @@ final class AgentCoordinator
     private function visitorMessages(ToolContext $context): array
     {
         return array_column(array_filter($this->history($context), static fn (array $turn): bool => $turn['role'] === 'user'), 'content');
+    }
+
+    /** A social event/referral is not an inventory mapping; never pick its referent from a broad lookup. */
+    private function socialReferenceMissing(ToolContext $context): bool
+    {
+        if (! in_array($context->channelType, ['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'], true)) {
+            return false;
+        }
+        $messages = DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', '<=', $context->inputSequence)->where('direction', 'INBOUND')->where('sender_type', 'CONTACT')
+            ->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)->whereNotNull('text_body')
+            ->orderByDesc('sequence')->limit((int) config('agent.history_messages'))->pluck('text_body');
+        $latest = (string) ($messages->first() ?? '');
+        $projectQuestion = preg_match('/\b(?:este|ese|estos|esos)\s+(?:proyecto|loteo)\b/iu', $latest) === 1;
+        $unitQuestion = preg_match('/\b(?:este|ese|esta|esa|estos|esos|estas|esas)\s+(?:lote|unidad|departamento|depto|terreno|casa|local|inmueble|propiedad|publicaci[oó]n|anuncio|historia)\b|\b(?:este|ese|esta|esa)(?=\s*(?:[?!.;,:]|$)|\s+(?:todav[ií]a|sigue|a[uú]n|tiene|se|de|del)\b)/iu', $latest) === 1;
+        if (! $projectQuestion && ! $unitQuestion) {
+            return false;
+        }
+        if (preg_match('/\b(?:hablar|comunicarme|necesito)\b[^.!?\n]{0,60}\b(?:asesor|persona|alguien)\b|\b(?:pasame|derivame)\b[^.!?\n]{0,40}\b(?:asesor|persona|alguien)\b/iu', $latest)
+            || preg_match('/\b(?:anot[aá](?:me)?|registr[aá](?:me)?|guard[aá])\s+(?:mi(?:s)?\s+)?(?:contacto|datos|consulta)\b/iu', $latest)) {
+            return false; // These actions do not choose a unit; existing tools still require their own consent/policy.
+        }
+        if (app(ContactDetails::class)->phoneRequested($context)) {
+            return false; // A callback needs consent/contact details, not a selected unit (EVP-268).
+        }
+        $inventory = app(PublicInventory::class);
+        $unitCode = '(?=[\p{L}\p{N}\-\/]*\p{N})[\p{L}\p{N}]++(?:[\-\/][\p{L}\p{N}]++)*+';
+        foreach ($messages as $message) {
+            preg_match_all('/\b(?:el|la|lote|unidad|departamento|depto|terreno|casa|local|c[oó]digo)\s+('.$unitCode.')(?![\p{L}\p{N}\-\/])/iu', (string) $message, $named);
+            if (preg_match('/^\s*('.$unitCode.')\s*[?!.]?\s*$/u', (string) $message, $bare)) {
+                $named[1][] = $bare[1];
+            }
+            if ($named[1] !== []) {
+                return $inventory->query($context->tenantId)->whereIn('p.code', $named[1])->count('p.id') !== 1;
+            }
+            if ($projectQuestion && preg_match('/\b(?:proyecto|loteo)\s+([\p{L}][\p{L}\p{N} -]{1,159})/iu', (string) $message, $project)) {
+                $name = '%'.addcslashes(trim($project[1]), '%_\\').'%';
+                if ($inventory->query($context->tenantId)->where('pr.name', 'like', $name)->distinct()->count('pr.id') === 1) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

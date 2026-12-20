@@ -1,0 +1,205 @@
+{
+  "ticket": "EVP-275",
+  "code_commit": "0d07456373e08bd1369a941b0b507e909441cb99",
+  "semantic_adjudications_r2": null,
+  "base_develop": "3823f1caa3855912fb9fc89bab668a5e8a8372c2",
+  "combined_model_source": "46a65a5f45f702da334d3f8bfd01191625348170f202d2a2cac729abe6cef6da",
+  "prompt": "coordinator-2026-12-14.279.3",
+  "scope": "Final combined QA, not standalone leaf model proof",
+  "mechanical_results": {
+    "targeted": {
+      "CRM-004": {
+        "result": "FAIL",
+        "failures": [
+          "tools_any: expected one of [buscar_propiedades, consultar_propiedad] got [solicitar_visita]"
+        ],
+        "unchecked": [],
+        "tools": [
+          "solicitar_visita"
+        ],
+        "conversation_state": "AI_ACTIVE",
+        "visit_requests": [
+          {
+            "status": "REQUESTED",
+            "preferred_slots_json": [
+              {
+                "end_utc": "2026-12-15T14:00:00+00:00",
+                "timezone": "America/Argentina/Salta",
+                "start_utc": "2026-12-15T13:00:00+00:00"
+              }
+            ]
+          }
+        ],
+        "needs_human": "behavior answer"
+      },
+      "CRM-575": {
+        "result": "PASS",
+        "failures": [],
+        "unchecked": [],
+        "tools": [
+          "solicitar_visita"
+        ],
+        "conversation_state": "AI_ACTIVE",
+        "visit_requests": [
+          {
+            "status": "REQUESTED",
+            "preferred_slots_json": [
+              {
+                "end_utc": "2030-01-09T14:00:00+00:00",
+                "timezone": "America/Argentina/Jujuy",
+                "start_utc": "2030-01-09T13:00:00+00:00"
+              }
+            ]
+          }
+        ],
+        "needs_human": "behavior answer"
+      }
+    },
+    "full": {}
+  },
+  "acceptance_limits": "AC275 sobre CRM-004 sigue parcial: pide solamente inicio, mientras la herramienta requiere inicio y fin; no hay duración por defecto acreditada. La suite ciega conserva además un lookup extra. Un end inferido no se acepta como evidencia semántica. CRM-575 acredita solo la ventana explícita 10–11.",
+  "combined_free_checks": [
+    {
+      "check": "combined-r3-final-regressions",
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "php",
+        "artisan",
+        "test",
+        "--env=testing",
+        "tests/Unit/AgentRuntime",
+        "tests/Feature/AgentRuntime",
+        "tests/Feature/Conversations/AssistantTestSessionRateLimitTest.php",
+        "tests/Feature/Evals/ModelEvalTest.php"
+      ],
+      "exit": 0,
+      "tail": "del\u001b[39m\u001b[90m \u001b[39m\u001b[33m→ Real model eval: EVAL_LL\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mproject fixture permissions and document associations are tenant sc\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.08s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mrepeated fixture labels never become null or a favored exact code\u001b[39m\u001b[90m   \u001b[39m \u001b[90m0.05s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mpublication title ambiguity reaches both projects through the real\u001b[39m\u001b[90m… \u001b[39m \u001b[90m0.12s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mexpected visit failure never accepts provider errors or unpersisted\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mrunner checks the stored visit slot instead of only requested statu\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.44s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mrunner requires persisted handoff not just a verbal promise\u001b[39m\u001b[90m         \u001b[39m \u001b[90m0.16s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mturn checks do not confuse previous answers or approve missing answ\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  \n\n  \u001b[90mTests:\u001b[39m    \u001b[33;1m2 skipped\u001b[39;22m\u001b[90m,\u001b[39m\u001b[39m \u001b[39m\u001b[32;1m788 passed\u001b[39;22m\u001b[90m (4237 assertions)\u001b[39m\n  \u001b[90mDuration:\u001b[39m \u001b[39m80.04s\u001b[39m\n\n",
+      "scope": "Broad combined check before final one-line singular/plural correction, subsequently covered by focal checks below"
+    },
+    {
+      "check": "combined-r3-final-phpstan",
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "./vendor/bin/phpstan",
+        "analyse",
+        "--memory-limit=1G"
+      ],
+      "exit": 0,
+      "tail": "\n [OK] No errors                                                                 \n\nNote: Using configuration file /workspaces/combined/phpstan.neon.\n   0/361 [░░░░░░░░░░░░░░░░░░░░░░░░░░░░]   0%\u001b[1G\u001b[2K 361/361 [▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓] 100%\n\n",
+      "scope": "Broad combined check before final one-line singular/plural correction, subsequently covered by focal checks below"
+    },
+    {
+      "check": "combined-r3-final-pint",
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "./vendor/bin/pint",
+        "--test"
+      ],
+      "exit": 0,
+      "tail": "\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  .............\n\n  ──────────────────────────────────────────────────────────────────── Laravel  \n    PASS   ......................................................... 393 files  \n\n",
+      "scope": "Broad combined check before final one-line singular/plural correction, subsequently covered by focal checks below"
+    },
+    {
+      "check": "combined-r5-final-social-catalog",
+      "scope": "finalsourceR5",
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "php",
+        "artisan",
+        "test",
+        "--env=testing",
+        "tests/Feature/AgentRuntime/AgentTurnTest.php",
+        "--filter=social_deictic|social_reference|social_complex|social_.*advisor|positive_inventory_results|catalog_fidelity|catalog_replacement"
+      ],
+      "exit": 0,
+      "tail": "\n  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\AgentRuntime\\AgentTurnTest\u001b[39m\n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial deictic reference without mapping never reaches model or inv\u001b[39m\u001b[90m…\u001b[39m \u001b[90m1.57s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial reference clarification keeps greetings and verified explici\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.67s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial reference uses only this conversations visitor and public te\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.19s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial reference recognizes complete public codes without accepting\u001b[39m\u001b[90m…\u001b[39m \u001b[90m1.55s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90msocial reference does not block needing an advisor for an unmapped\u001b[39m\u001b[90m… \u001b[39m \u001b[90m0.21s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mpositive inventory results replace a catalog denial with current pu\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.84s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mcatalog fidelity preserves empty foreign and unverified attribute a\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.52s\u001b[39m  \n  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mcatalog replacement and positive reads still enforce the output gua\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.20s\u001b[39m  \n\n  \u001b[90mTests:\u001b[39m    \u001b[32;1m8 passed\u001b[39;22m\u001b[90m (409 assertions)\u001b[39m\n  \u001b[90mDuration:\u001b[39m \u001b[39m5.82s\u001b[39m\n\n"
+    },
+    {
+      "check": "combined-r5-final-phpstan",
+      "scope": "finalsourceR5",
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "./vendor/bin/phpstan",
+        "analyse",
+        "--memory-limit=1G"
+      ],
+      "exit": 0,
+      "tail": "\n [OK] No errors                                                                 \n\nNote: Using configuration file /workspaces/combined/phpstan.neon.\n   0/361 [░░░░░░░░░░░░░░░░░░░░░░░░░░░░]   0%\u001b[1G\u001b[2K 361/361 [▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓] 100%\n\n"
+    },
+    {
+      "check": "combined-r5-final-pint",
+      "scope": "finalsourceR5",
+      "command": [
+        "docker",
+        "compose",
+        "-p",
+        "everprop-qa-268-271",
+        "-f",
+        "/tmp/evp-268-271-runtime/compose.json",
+        "exec",
+        "-T",
+        "-w",
+        "/workspaces/combined",
+        "php",
+        "./vendor/bin/pint",
+        "--test"
+      ],
+      "exit": 0,
+      "tail": "\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  ............................................................................\n  .............\n\n  ──────────────────────────────────────────────────────────────────── Laravel  \n    PASS   ......................................................... 393 files  \n\n"
+    }
+  ],
+  "blind_rows_byte_identical": 186,
+  "full_corpus_result_authority": "EVP-263 / full-six-r3; not copied into this selective ticket report",
+  "gate_approved": false,
+  "canonical_evidence": "https://eversys.atlassian.net/browse/EVP-263"
+}

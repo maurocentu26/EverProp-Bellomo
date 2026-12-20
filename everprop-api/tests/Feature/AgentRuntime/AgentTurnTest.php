@@ -11,12 +11,14 @@ use App\Domain\AgentRuntime\Llm\LlmFailure;
 use App\Domain\AgentRuntime\Tools\ContactConfirmation;
 use App\Domain\AgentRuntime\Tools\ToolContext;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
+use App\Domain\Conversations\Jobs\DispatchOutboundJob;
 use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\Conversations\Services\InboundMessageService;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Queue\ClearableQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -49,6 +51,115 @@ final class AgentTurnTest extends TestCase
     {
         $this->deleteSyntheticTenants($this->tenants);
         parent::tearDown();
+    }
+
+    public function test_a_registration_claim_without_a_mutation_is_not_delivered(): void
+    {
+        foreach (['Ya registré tu interés para que avancemos.', 'Esa solicitud queda registrada en el sistema.',
+            'Ya registré tu interés, querés algo más?', 'Ya guardé tu contacto, necesitás otra cosa?'] as $reply) {
+            $f = $this->fixture();
+            $this->llm([ScriptedLlm::text($reply)]);
+            $this->visitorSays($f, 'Quiero avanzar.');
+
+            $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $this->trace($f)['guard']);
+            $this->assertNotContains($reply, $this->visible($f));
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            foreach (['tool_executions', 'leads', 'lead_properties', 'visit_requests'] as $table) {
+                $this->assertSame(0, DB::table($table)->where('tenant_id', $f['tenant']->id)->count());
+            }
+        }
+    }
+
+    public function test_lookup_success_and_failed_mutations_do_not_authorize_registration_claims(): void
+    {
+        foreach (['buscar_propiedades', 'registrar_interes'] as $tool) {
+            $f = $this->fixture();
+            $args = $tool === 'buscar_propiedades' ? ['category' => 'LOT']
+                : ['unit_code' => 'Z-900', 'interest_level' => 'HIGH', 'contact_email' => 'qa@example.test'];
+            $this->llm([ScriptedLlm::tool($tool, $args), ScriptedLlm::text('Ya registré tu interés.')]);
+            $this->visitorSays($f, 'Quiero avanzar. Mi correo es qa@example.test.');
+
+            $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $this->trace($f)['guard']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        }
+    }
+
+    public function test_contact_confirmation_and_previous_turn_receipts_do_not_authorize_new_claims(): void
+    {
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::tool('registrar_contacto', ['contact_name' => 'Ana Prueba',
+            'contact_email' => 'ana@example.test', 'notes' => 'Quiere información.'])]);
+        $this->visitorSays($f, 'Soy Ana Prueba, mi correo es ana@example.test. Anotá mi contacto.');
+        $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertFalse($this->trace($f)['tools'][0]['persisted']);
+        $this->visitorSays($f, 'sí');
+        $this->assertSame([], $this->trace($f)['guard']);
+        $this->assertTrue($this->trace($f)['tools'][0]['persisted']);
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+
+        $claim = 'Ya guardé tu consulta.';
+        $this->llm([ScriptedLlm::text($claim)]);
+        $this->visitorSays($f, '¿Qué sigue?');
+        $this->assertContains('UNSUPPORTED_ACTION_CLAIM', $this->trace($f)['guard']);
+        $this->assertStringNotContainsString($claim, last($this->visible($f)));
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_lucas_callback_summaries_wait_for_consent_without_a_price_guard(): void
+    {
+        foreach ([['Lucas Pérez', '+54 9 388 555 0177'], ['Lucas', '+54 9 388 555 0142'],
+            ['Juan Valor', '+1 202 555 0177'], ['Ana Sale', '+1 202 555 0177']] as [$name, $phone]) {
+            $f = $this->fixture();
+            $this->llm([ScriptedLlm::tool('registrar_contacto', ['contact_name' => $name,
+                'contact_phone' => $phone, 'notes' => 'Quiere que lo llamen.'])]);
+            $this->visitorSays($f, "Quiero que me llamen. Soy {$name}, mi teléfono es {$phone}.");
+
+            $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
+            $this->assertStringContainsString($name, last($this->visible($f)));
+            $this->assertSame([], $this->trace($f)['guard']);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+
+            $this->visitorSays($f, 'sí');
+            $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame([], $this->trace($f)['guard']);
+        }
+    }
+
+    public function test_guard_trace_only_records_closed_detector_labels(): void
+    {
+        $f = $this->fixture();
+        $candidate = 'Lucas, el precio es USD 20.000.';
+        $this->llm([ScriptedLlm::text($candidate)]);
+        $this->visitorSays($f, 'Hola');
+
+        $trace = $this->trace($f);
+        $this->assertContains(['code' => 'UNSUPPORTED_AMOUNT', 'rule' => 'CURRENCY_AMOUNT'], $trace['guard_details']);
+        $this->assertStringNotContainsString('Lucas', json_encode($trace));
+        $this->assertStringNotContainsString('20.000', json_encode($trace));
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertNotContains($candidate, $this->visible($f));
+    }
+
+    public function test_contact_coordinate_exclusion_cannot_hide_prices_in_names_notes_or_model_text(): void
+    {
+        foreach ([['Ana USD 20.000', 'Quiere información.'], ['Juan Valor', 'El precio es USD 20.000.']] as [$name, $notes]) {
+            $f = $this->fixture();
+            $this->llm([ScriptedLlm::tool('registrar_contacto', ['contact_name' => $name,
+                'contact_phone' => '+1 202 555 0177', 'notes' => $notes])]);
+            $this->visitorSays($f, "Anotame. Soy {$name}, mi teléfono es +1 202 555 0177.");
+            $this->assertContains('UNSUPPORTED_AMOUNT', $this->trace($f)['guard']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        }
+
+        $f = $this->fixture();
+        $this->llm([ScriptedLlm::text("Nombre: Juan Valor\nTeléfono: USD 20.000")]);
+        $this->visitorSays($f, 'Hola');
+        $this->assertContains('UNSUPPORTED_AMOUNT', $this->trace($f)['guard']);
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
     }
 
     public function test_a_price_question_gets_the_advisor_answer_without_price_or_availability(): void
@@ -218,6 +329,83 @@ final class AgentTurnTest extends TestCase
         $this->assertFalse($llm->calls[1]['allow_tools']);
         $this->assertSame('REQUESTED', DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->value('status'));
         $this->assertSame('Un asesor confirma la solicitud de visita.', last($this->visible($f)));
+    }
+
+    public function test_a_project_visit_is_clarified_with_final_phase_instructions(): void
+    {
+        $f = $this->fixture();
+        $project = (int) DB::table('projects')->insertGetId(['tenant_id' => $f['tenant']->id, 'public_id' => (string) Str::uuid(),
+            'name' => 'Santa Emilia', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+        DB::table('project_landing')->insert(['tenant_id' => $f['tenant']->id, 'project_id' => $project,
+            'slug' => 'evp271-'.Str::uuid(), 'is_visible' => true, 'content' => '{}']);
+        DB::table('properties')->where('tenant_id', $f['tenant']->id)->whereIn('public_id', [$f['priced'], $f['no_price']])
+            ->update(['project_id' => $project]);
+        $reply = '¿Qué publicación de Santa Emilia te interesa visitar?';
+        $llm = $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['project' => 'Santa Emilia']),
+            function (array $request) use ($reply) {
+                $this->assertCount(2, ScriptedLlm::lastToolResult($request)['data']['items']);
+
+                return ScriptedLlm::text($reply)($request);
+            },
+        ]);
+
+        $this->visitorSays($f, 'Quiero visitar Santa Emilia el miércoles a las 10. Soy Prueba QA EVP263');
+
+        $this->assertCount(2, $llm->calls);
+        $this->assertSame(['derivar_a_asesor'], $llm->calls[1]['tools']);
+        $this->assertStringContainsString('Fase final de este turno', $llm->calls[1]['system']);
+        $this->assertStringContainsString('no elijas una unidad por el cliente', $llm->calls[1]['system']);
+        $this->assertStringContainsString('No invoques solicitar_visita', $llm->calls[1]['system']);
+        $this->assertStringNotContainsString('Fase final de este turno', $llm->calls[0]['system']);
+        $this->assertSame($reply, last($this->visible($f)));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $run = DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->sole();
+        $this->assertSame(['SUCCEEDED', 'REPLY', null], [$run->status, $run->decision, $run->error_code]);
+        $this->assertSame([], $this->trace($f)['guard']);
+        $this->assertSame(2, DB::table('usage_ledger')->where('tenant_id', $f['tenant']->id)->where('status', 'COMMITTED')->count());
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_a_visit_proposed_after_a_lookup_is_not_executed_and_has_a_safe_rejection_trace(): void
+    {
+        $f = $this->fixture();
+        $llm = $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['unit_code' => 'L-101']),
+            ScriptedLlm::tool('solicitar_visita', ['property_id' => $f['foreign'], 'note' => 'Private synthetic 5550148']),
+        ]);
+
+        $this->visitorSays($f, 'Quiero visitar el lote L-101');
+
+        $this->assertCount(2, $llm->calls);
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertSame('INVALID_TERMINAL_TOOL', DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->value('error_code'));
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $f['tenant']->id)->where('tool_name', 'solicitar_visita')->count());
+        $trace = $this->trace($f);
+        $rejected = last($trace['tools']);
+        $this->assertSame(['solicitar_visita', false, 'INVALID_TERMINAL_TOOL', false, 'Herramienta no permitida en la fase final.'],
+            [$rejected['name'], $rejected['ok'], $rejected['code'], $rejected['replayed'], $rejected['reason']]);
+        $this->assertStringNotContainsString($f['foreign'], json_encode($trace, JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('5550148', json_encode($trace, JSON_THROW_ON_ERROR));
+    }
+
+    public function test_a_terminal_tool_name_from_the_model_is_not_kept_in_the_trace(): void
+    {
+        $f = $this->fixture();
+        $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['unit_code' => 'L-101']),
+            ScriptedLlm::tool('Private synthetic 5550148', ['note' => 'Do not retain']),
+        ]);
+
+        $this->visitorSays($f, 'Quiero visitar el lote L-101');
+
+        $trace = $this->trace($f);
+        $this->assertSame('UNKNOWN_TOOL', last($trace['tools'])['name']);
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertStringNotContainsString('5550148', json_encode($trace, JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('Do not retain', json_encode($trace, JSON_THROW_ON_ERROR));
     }
 
     public function test_terminal_handoff_respects_the_total_tool_budget(): void
@@ -542,8 +730,8 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $f['tenant']->id)->count());
         $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $f['tenant']->id)->where('event_type', 'LEAD_INTEREST_REGISTERED')->count());
 
-        $slots = [['start' => CarbonImmutable::now()->addDays(3)->setTime(10, 0)->toIso8601String(),
-            'end' => CarbonImmutable::now()->addDays(3)->setTime(11, 0)->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']];
+        $slots = [['start' => CarbonImmutable::now('America/Argentina/Jujuy')->addDays(3)->setTime(10, 0)->toIso8601String(),
+            'end' => CarbonImmutable::now('America/Argentina/Jujuy')->addDays(3)->setTime(11, 0)->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']];
         $this->assertSame('NOT_FOUND', $gateway->execute($context, 'solicitar_visita', ['unit_code' => 'Z-900', 'preferred_slots' => $slots])['error']['code']);
         $visit = $gateway->execute($context, 'solicitar_visita', ['unit_code' => 'L-101', 'preferred_slots' => $slots]);
         $this->assertTrue($visit['ok'], json_encode($visit));
@@ -662,6 +850,141 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('VALIDATION_ERROR', $gateway->execute($bareSeven, 'consultar_propiedad', ['unit_code' => '7A'])['error']['code']);
     }
 
+    public function test_explicit_callback_cannot_bypass_confirmation_through_a_terminal_handoff(): void
+    {
+        $f = $this->fixture();
+        $llm = $this->llm([
+            ScriptedLlm::text('¿Me pasás tu nombre y el teléfono al que preferís que te llamen?'),
+            ScriptedLlm::tool('buscar_propiedades', []),
+            ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere que un asesor lo llame.',
+                'contact_name' => 'Prueba QA Llamada', 'contact_phone' => '+1 202-555-0148']),
+        ]);
+        $this->visitorSays($f, 'Quiero que un asesor me llame por teléfono.');
+        $this->visitorSays($f, 'Soy Prueba QA Llamada. Mi teléfono es +1 202-555-0148.');
+
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+        $summary = last($this->visible($f));
+        $this->assertStringContainsString('respondé «sí»', $summary);
+        $this->assertStringContainsString('Prueba QA Llamada', $summary);
+        $this->assertStringContainsString('+1 202-555-0148', $summary);
+        $this->assertStringNotContainsString('Te responde por este mismo chat', $summary);
+
+        $this->visitorSays($f, 'sí');
+        $this->assertCount(3, $llm->calls, 'consent replays the server snapshot without a model call');
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame('+12025550148', DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+        $this->assertStringContainsString('Un asesor se va a comunicar con vos', last($this->visible($f)));
+
+        $next = $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Ahora pide una persona por este chat.'])]);
+        $this->visitorSays($f, 'Ahora quiero hablar con una persona por este chat.');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state, 'an already confirmed callback must not gate later general handoffs');
+        $this->assertCount(1, $next->calls, 'a successful general handoff needs no fallback or extra model call');
+        $this->assertNull(DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->orderByDesc('id')->value('error_code'));
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_explicit_callback_can_be_cancelled_in_favour_of_chat_handoff(): void
+    {
+        $f = $this->fixture();
+        $this->llm([
+            ScriptedLlm::text('¿Me pasás tu nombre y el teléfono al que preferís que te llamen?'),
+            ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Prefiere seguir con una persona por este chat.']),
+        ]);
+        $this->visitorSays($f, 'Quiero que me llamen.');
+        $this->visitorSays($f, 'No me llamen, prefiero seguir con una persona por este chat.');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_explicit_callback_with_incomplete_tool_data_asks_instead_of_falling_back_to_handoff(): void
+    {
+        $f = $this->fixture();
+        $llm = $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', []),
+            ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Pide que lo llamen.']),
+        ]);
+        $this->visitorSays($f, 'Quiero que me llamen por teléfono.');
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertStringContainsString('nombre', last($this->visible($f)));
+        $this->assertStringContainsString('teléfono', last($this->visible($f)));
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertCount(2, $llm->calls);
+        $this->assertNull(DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->value('error_code'));
+    }
+
+    public function test_explicit_callback_intent_cannot_leak_into_another_tenants_general_handoff(): void
+    {
+        $a = $this->fixture();
+        $b = $this->fixture();
+        $callback = $this->llm([ScriptedLlm::text('¿Me pasás tu nombre y teléfono?')]);
+        $this->visitorSays($a, 'Quiero que me llamen.');
+        $ordinary = $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una persona por este chat.',
+            'contact_name' => 'Prueba Otro Tenant', 'contact_phone' => '+1 202-555-0199'])]);
+        $this->visitorSays($b, 'Quiero hablar por este chat con un asesor. Soy Prueba Otro Tenant, mi teléfono es +1 202-555-0199.');
+        $this->assertStringContainsString('PEDIDO TELEFÓNICO PENDIENTE:', $callback->calls[0]['system']);
+        $this->assertStringNotContainsString('PEDIDO TELEFÓNICO PENDIENTE:', $ordinary->calls[0]['system']);
+        $this->assertSame('AI_ACTIVE', $this->state($a)->control_state);
+        $this->assertSame('WAITING_HUMAN', $this->state($b)->control_state);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $a['tenant']->id)->count());
+        $this->assertSame(1, DB::table('leads')->where('tenant_id', $b['tenant']->id)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $a['tenant']->id)->value('phone_e164'));
+    }
+
+    public function test_explicit_callback_never_saves_contact_after_an_advisor_takes_over(): void
+    {
+        $f = $this->fixture();
+        $advisor = $this->user($f['tenant'], RoleCode::SALES_MANAGER);
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', []), function (array $request) use ($f, $advisor) {
+            app(ConversationControl::class)->takeover($f['tenant']->id, $this->conversationId($f), $advisor);
+
+            return ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una llamada.',
+                'contact_name' => 'Prueba QA Llamada', 'contact_phone' => '+1 202-555-0148'])($request);
+        }]);
+        $this->visitorSays($f, 'Quiero que me llamen. Soy Prueba QA Llamada, mi teléfono es +1 202-555-0148.');
+        $this->assertSame('HUMAN_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(2, (int) $this->state($f)->control_epoch);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+        $this->assertSame(0, DB::table('messages')->where('tenant_id', $f['tenant']->id)->where('sender_type', 'BOT')->count());
+    }
+
+    public function test_explicit_callback_in_a_superseded_text_or_caption_still_requires_consent(): void
+    {
+        foreach (['TEXT', 'IMAGE', 'DOCUMENT'] as $type) {
+            $f = $this->fixture();
+            Queue::fake([RunAgentJob::class]);
+            $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una llamada.',
+                'contact_name' => 'Prueba QA Llamada', 'contact_phone' => '+1 202-555-0148'])]);
+            $this->visitorSays($f, 'Quiero que me llamen por teléfono.');
+            DB::table('messages')->where('tenant_id', $f['tenant']->id)->where('conversation_id', $this->conversationId($f))
+                ->where('sequence', 1)->update(['message_type' => $type]);
+            $this->visitorSays($f, 'Soy Prueba QA Llamada. Mi teléfono es +1 202-555-0148.');
+            $coordinator = app(AgentCoordinator::class);
+            $this->assertSame('SKIPPED_SUPERSEDED', $coordinator->handle($f['tenant']->id, $this->conversationId($f), 1));
+            $decision = $coordinator->handle($f['tenant']->id, $this->conversationId($f), 2);
+            $this->assertSame('REPLIED', $decision, $type);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state, $type);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+            $this->assertStringContainsString('respondé «sí»', last($this->visible($f)), $type);
+        }
+    }
+
+    public function test_explicit_callback_with_a_blank_name_fails_closed_without_saving_contact(): void
+    {
+        $f = $this->fixture();
+        $llm = $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Quiere una llamada.',
+            'contact_name' => '  ', 'contact_phone' => '+1 202-555-0148']), ScriptedLlm::text('Para la llamada necesito tu nombre.')]);
+        $this->visitorSays($f, 'Quiero que me llamen. Mi teléfono es +1 202-555-0148.');
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame('VALIDATION_ERROR', $this->trace($f)['tools'][0]['code']);
+        $this->assertCount(2, $llm->calls);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+    }
+
     public function test_interest_by_unit_code_requires_the_next_explicit_confirmation(): void
     {
         $f = $this->fixture();
@@ -673,7 +996,7 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'Anotame en el L-101, mi cel es 388 555-1234');
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
         $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
-        $this->assertStringStartsWith('¿Anoto tu consulta así? Te escribimos a este número.', last($this->visible($f)));
+        $this->assertStringStartsWith('¿Anoto tu consulta así? Te contactamos a este número.', last($this->visible($f)));
         $this->assertStringNotContainsString('Correo:', last($this->visible($f)));
         // EVP-247: interest_level is the model's internal estimate; it is confirmed with the snapshot but not shown.
         $this->assertStringNotContainsString('Interés:', last($this->visible($f)));
@@ -718,7 +1041,7 @@ final class AgentTurnTest extends TestCase
         $this->assertStringContainsString('first@example.test', last($this->visible($f)));
         $this->visitorSays($f, 'Mi correo correcto es second@example.test y mi teléfono es +54 9 388 555-1234');
         $summary = last($this->visible($f));
-        $this->assertStringStartsWith('¿Anoto tu consulta así? Te escribimos a este número o mail.', $summary);
+        $this->assertStringStartsWith('¿Anoto tu consulta así? Te contactamos a este número o mail.', $summary);
         $this->assertStringContainsString('Teléfono:', $summary);
         $this->assertStringContainsString('second@example.test', $summary);
         $this->assertStringNotContainsString('first@example.test', $summary);
@@ -751,6 +1074,69 @@ final class AgentTurnTest extends TestCase
         $badZone = $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['priced'], 'preferred_slots' => [$slot($tomorrow, 'Mars/Olympus')]]);
         $sold = $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['sold'], 'preferred_slots' => [$slot($tomorrow)]]);
         $this->assertSame(['VALIDATION_ERROR', 'VALIDATION_ERROR', 'NOT_FOUND'], [$past['error']['code'], $badZone['error']['code'], $sold['error']['code']]);
+    }
+
+    /** @return array<string, array{string, string, bool}> */
+    public static function localVisitSlots(): array
+    {
+        return [
+            'local time' => ['', 'America/Argentina/Jujuy', true],
+            'matching offset' => ['-03:00', 'America/Argentina/Jujuy', true],
+            'equivalent tenant zone' => ['', 'America/Argentina/Salta', true],
+            'contradictory UTC' => ['Z', 'America/Argentina/Jujuy', false],
+            'contradictory offset' => ['+09:00', 'America/Argentina/Jujuy', false],
+            'model chooses a different timezone' => ['', 'Asia/Tokyo', false],
+        ];
+    }
+
+    #[DataProvider('localVisitSlots')]
+    public function test_visit_slots_use_the_tenant_local_clock_without_reinterpreting_offsets(string $offset, string $zone, bool $allowed): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
+        $f = $this->fixture();
+        $f['tenant']->update(['timezone' => 'America/Argentina/Jujuy']);
+        $context = $this->context($f);
+        $gateway = app(ToolGateway::class);
+        $args = ['property_id' => $f['priced'], 'contact_email' => 'visita@example.test', 'preferred_slots' => [[
+            'start' => '2030-01-09T10:00'.$offset, 'end' => '2030-01-09T11:00'.$offset, 'timezone' => $zone,
+        ]]];
+        $result = $gateway->execute($context, 'solicitar_visita', $args);
+        $this->assertSame($allowed, $result['ok'], json_encode($result));
+        if (! $allowed) {
+            $this->assertSame('VALIDATION_ERROR', $result['error']['code']);
+            $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $f['tenant']->id)->where('tool_name', 'solicitar_visita')->count());
+
+            return;
+        }
+        $request = DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->where('public_id', $result['data']['request_id'])->first();
+        $this->assertSame('REQUESTED', $request->status);
+        $this->assertEquals([['start_utc' => '2030-01-09T13:00:00+00:00', 'end_utc' => '2030-01-09T14:00:00+00:00',
+            'timezone' => 'America/Argentina/Jujuy']], json_decode($request->preferred_slots_json, true));
+        $this->assertSame(0, DB::table('visits')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertTrue($gateway->execute($context, 'solicitar_visita', $args)['meta']['replayed']);
+        $foreign = $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['foreign']] + $args);
+        $this->assertSame('NOT_FOUND', $foreign['error']['code']);
+        $this->assertSame(1, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_visit_slot_schema_and_parser_require_explicit_local_iso_without_rollover(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
+        $f = $this->fixture();
+        $context = $this->context($f);
+        $gateway = app(ToolGateway::class);
+        $schema = collect($gateway->definitions())->firstWhere('name', 'solicitar_visita')['input_schema']['properties']['preferred_slots']['items']['properties'];
+        $this->assertArrayNotHasKey('format', $schema['start'], 'RFC3339 date-time requires an offset, while this tool takes local time');
+        $this->assertArrayNotHasKey('format', $schema['end']);
+        foreach (['mañana a las 10', '2030-01-09 10:00', '2030-01-09T24:00', '2030-02-30T10:00',
+            '2030-01-09T10:00:61', '2030-01-09T10:00:00.500', '2030-01-09T10:00-03:99'] as $start) {
+            $result = $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['priced'], 'contact_email' => 'visita@example.test',
+                'preferred_slots' => [['start' => $start, 'end' => '2030-01-09T11:00', 'timezone' => 'America/Argentina/Salta']]]);
+            $this->assertFalse($result['ok'], $start);
+            $this->assertSame('VALIDATION_ERROR', $result['error']['code']);
+        }
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
     }
 
     public function test_visit_requests_are_deduplicated_per_property_and_capped_per_conversation(): void
@@ -1641,7 +2027,9 @@ final class AgentTurnTest extends TestCase
             $this->travel(3)->seconds();
             $work();
         } finally {
-            Queue::connection($connection)->clear($queue);
+            /** @var ClearableQueue $connectionQueue */
+            $connectionQueue = Queue::connection($connection);
+            $connectionQueue->clear($queue);
         }
 
         $this->assertCount(1, $llm->calls);
@@ -1957,6 +2345,347 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'solo quería saber qué tienen');
         $this->assertSame(['UNSUPPORTED_UNIT'], $this->trace($f)['guard']);
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+    }
+
+    public function test_failed_visit_hands_off_persistently_without_another_model_call(): void
+    {
+        foreach (['missing', 'foreign', 'sold'] as $target) {
+            $f = $this->fixture();
+            $property = $target === 'missing' ? (string) Str::uuid() : $f[$target];
+            $start = CarbonImmutable::now('America/Argentina/Jujuy')->addDay()->setTime(10, 0);
+            $llm = $this->llm([
+                ScriptedLlm::tool('solicitar_visita', ['property_id' => $property, 'contact_email' => 'visitor@example.test',
+                    'preferred_slots' => [['start' => $start->toIso8601String(), 'end' => $start->addHour()->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']]]),
+                ScriptedLlm::text('No logré registrar la visita. Te voy a derivar con un asesor.'),
+            ]);
+
+            $this->visitorSays($f, 'Quiero visitar esa propiedad mañana a las 10. Mi correo es visitor@example.test');
+
+            $state = $this->state($f);
+            $this->assertSame('WAITING_HUMAN', $state->control_state, $target);
+            $this->assertSame(2, (int) $state->control_epoch, 'the notice accompanies an actual control transition');
+            $this->assertCount(1, $llm->calls, 'a failed visit cannot leave the final model call to invent the handoff');
+            $this->assertSame('NOT_FOUND', $this->trace($f)['tools'][0]['code']);
+            $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame('HANDED_OFF', DB::table('chatbot_sessions')->where('tenant_id', $f['tenant']->id)->value('status'));
+            $this->assertStringContainsString('asesor', last($this->visible($f)));
+            $foreignTenant = DB::table('properties')->where('public_id', $f['foreign'])->value('tenant_id');
+            $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $foreignTenant)->count());
+            $this->assertSame(0, DB::table('conversations')->where('tenant_id', $foreignTenant)->count());
+        }
+    }
+
+    public function test_failed_visit_handoff_never_overrides_an_advisor_takeover(): void
+    {
+        $f = $this->fixture();
+        $advisor = $this->user($f['tenant'], RoleCode::SALES_MANAGER);
+        $start = CarbonImmutable::now('America/Argentina/Jujuy')->addDay()->setTime(10, 0);
+        $llm = $this->llm([
+            function (array $request) use ($f, $advisor, $start) {
+                app(ConversationControl::class)->takeover($f['tenant']->id, $this->conversationId($f), $advisor);
+
+                return ScriptedLlm::tool('solicitar_visita', ['property_id' => (string) Str::uuid(), 'contact_email' => 'visitor@example.test',
+                    'preferred_slots' => [['start' => $start->toIso8601String(), 'end' => $start->addHour()->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']]])($request);
+            },
+            ScriptedLlm::text('No logré registrar la visita. Te voy a derivar con un asesor.'),
+        ]);
+
+        $this->visitorSays($f, 'Quiero visitar esa propiedad mañana a las 10. Mi correo es visitor@example.test');
+
+        $state = $this->state($f);
+        $this->assertSame('HUMAN_ACTIVE', $state->control_state);
+        $this->assertSame((int) $advisor->id, (int) $state->assigned_user_id);
+        $this->assertSame(2, (int) $state->control_epoch, 'the stale fallback never takes another epoch');
+        $this->assertCount(1, $llm->calls);
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame(0, DB::table('messages')->where('tenant_id', $f['tenant']->id)->where('sender_type', 'BOT')->count());
+        $this->assertSame(0, DB::table('outbound_jobs')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_social_deictic_reference_without_mapping_never_reaches_model_or_inventory(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        foreach (['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'] as $channel) {
+            foreach (['¿Me pasás la ubicación de este?', 'Quiero saber dónde queda este de la publicación', '¿Dónde está ese lote?', '¿Dónde queda ese lote de Huasi?', '¿Dónde queda ese lote F-999?', '¿Dónde queda ese lote L-103?'] as $text) {
+                $f = $this->fixture();
+                $context = $this->context($f);
+                DB::table('properties')->where('public_id', $f['foreign'])->update(['code' => 'F-999']);
+                DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+                    ->update(['channel_type' => $channel]);
+                $sequence = (int) $this->state($f)->next_sequence;
+                DB::table('messages')->insert(['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId,
+                    'channel_account_id' => $context->channelAccountId, 'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+                    'message_type' => 'TEXT', 'text_body' => $text, 'metadata_json' => json_encode(['reply_to_mid' => 'unknown-story',
+                        'entry_context' => ['property_id' => $f['priced']]]), 'occurred_at' => now()]);
+                DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                    ->update(['next_sequence' => $sequence + 1]);
+                $llm = $this->llm([ScriptedLlm::tool('buscar_propiedades', []), ScriptedLlm::text('Ese lote queda en el catálogo.')]);
+
+                $this->assertSame('REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
+
+                $this->assertCount(0, $llm->calls, $text);
+                $this->assertSame('¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste.',
+                    DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+                        ->where('direction', 'OUTBOUND')->orderByDesc('sequence')->value('text_body'));
+                $run = DB::table('chatbot_runs')->where('tenant_id', $context->tenantId)->where('input_sequence', $sequence)->first();
+                $this->assertSame([], json_decode($run->trace_json, true)['tools']);
+                $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            }
+        }
+    }
+
+    public function test_social_reference_clarification_keeps_greetings_and_verified_explicit_units_working(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        foreach (['Hola', '¿Qué loteos tienen?', 'Busco lotes este fin de semana', 'Quiero que me llamen por ese lote.', 'Quiero hablar con un asesor por ese lote.', 'Anotá mi contacto por ese lote, soy Ana Prueba, ana@example.test.', '¿Me pasás la ubicación de ese lote L-101?'] as $text) {
+            $f = $this->fixture();
+            $context = $this->context($f);
+            DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+                ->update(['channel_type' => 'INSTAGRAM_DM']);
+            $sequence = (int) $this->state($f)->next_sequence;
+            DB::table('messages')->insert(['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId,
+                'channel_account_id' => $context->channelAccountId, 'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+                'message_type' => 'TEXT', 'text_body' => $text, 'occurred_at' => now()]);
+            DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                ->update(['next_sequence' => $sequence + 1]);
+            $steps = match ($text) {
+                '¿Me pasás la ubicación de ese lote L-101?' => [ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'L-101']), ScriptedLlm::text('Queda en San Salvador de Jujuy.')],
+                'Quiero hablar con un asesor por ese lote.' => [ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Pide una persona por este chat.'])],
+                'Anotá mi contacto por ese lote, soy Ana Prueba, ana@example.test.' => [ScriptedLlm::tool('registrar_contacto', ['contact_name' => 'Ana Prueba', 'contact_email' => 'ana@example.test', 'notes' => 'Quiere que lo contacten.'])],
+                default => [ScriptedLlm::text('Te ayudo con tu consulta.')],
+            };
+            $llm = $this->llm($steps);
+
+            $handoff = $text === 'Quiero hablar con un asesor por ese lote.';
+            $this->assertSame($handoff ? 'HANDOFF' : 'REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
+            $this->assertCount(count($steps), $llm->calls, $text);
+            $this->assertSame($handoff ? 'WAITING_HUMAN' : 'AI_ACTIVE', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $context->tenantId)->count());
+        }
+    }
+
+    public function test_social_reference_uses_only_this_conversations_visitor_and_public_tenant_inventory(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        $f = $this->fixture();
+        $context = $this->context($f);
+        $foreign = $this->fixture();
+        $other = $this->context($foreign);
+        DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+            ->update(['channel_type' => 'INSTAGRAM_DM']);
+        $sequence = (int) $this->state($f)->next_sequence;
+        DB::table('messages')->insert([
+            ['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId, 'channel_account_id' => $context->channelAccountId,
+                'sequence' => $sequence, 'direction' => 'OUTBOUND', 'sender_type' => 'BOT', 'message_type' => 'TEXT',
+                'text_body' => 'El lote L-101 que viste.', 'delivery_status' => 'SENT', 'occurred_at' => now(), 'created_at' => now()],
+            ['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId, 'channel_account_id' => $context->channelAccountId,
+                'sequence' => $sequence + 1, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT', 'message_type' => 'TEXT',
+                'text_body' => '¿Dónde queda ese lote?', 'delivery_status' => 'RECEIVED', 'occurred_at' => now(), 'created_at' => now()],
+            ['tenant_id' => $other->tenantId, 'conversation_id' => $other->conversationId, 'channel_account_id' => $other->channelAccountId,
+                'sequence' => (int) $this->state($foreign)->next_sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT', 'message_type' => 'TEXT',
+                'text_body' => 'Me interesa el lote L-101.', 'delivery_status' => 'RECEIVED', 'occurred_at' => now(), 'created_at' => now()],
+        ]);
+        DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+            ->update(['next_sequence' => $sequence + 2]);
+        $llm = $this->llm([ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'L-101']), ScriptedLlm::text('Queda en San Salvador de Jujuy.')]);
+
+        $this->assertSame('REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence + 1));
+        $this->assertCount(0, $llm->calls, 'another tenant and the bot do not select the property for this visitor');
+
+        DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', $sequence)->update(['direction' => 'INBOUND', 'sender_type' => 'CONTACT', 'text_body' => 'Me interesa el lote L-101.']);
+        $resolved = new ToolContext($context->tenantId, $context->conversationId, $context->contactId, $context->channelAccountId,
+            'INSTAGRAM_DM', $context->runId, $context->epoch, $sequence + 1, $context->traceId);
+        $this->assertFalse((new \ReflectionMethod(AgentCoordinator::class, 'socialReferenceMissing'))->invoke(app(AgentCoordinator::class), $resolved),
+            'a visible unit explicitly named by this visitor can resolve the subsequent deictic');
+
+        $projectId = DB::table('projects')->insertGetId(['tenant_id' => $context->tenantId, 'public_id' => (string) Str::uuid(),
+            'name' => 'Huasi', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+        DB::table('properties')->where('tenant_id', $context->tenantId)->where('public_id', $f['priced'])->update(['project_id' => $projectId]);
+        DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', $sequence)->update(['text_body' => 'Me interesa el proyecto Huasi.']);
+        $check = new \ReflectionMethod(AgentCoordinator::class, 'socialReferenceMissing');
+        $this->assertTrue($check->invoke(app(AgentCoordinator::class), $resolved), 'a project alone does not select that lot');
+        DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', $sequence + 1)->update(['text_body' => '¿Dónde queda ese proyecto?']);
+        $this->assertFalse($check->invoke(app(AgentCoordinator::class), $resolved), 'a named public project can resolve a project question');
+    }
+
+    public function test_social_reference_recognizes_complete_public_codes_without_accepting_a_visible_prefix(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        foreach (['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'] as $channel) {
+            foreach (['73-AP1-1' => 'public', '138-LOC-5' => 'public', 'AP8' => 'public', 'L/101/1' => 'public',
+                'foreign' => 'foreign', 'sold' => 'sold', 'deleted' => 'deleted', 'hidden' => 'hidden'] as $code => $visibility) {
+                $code = $visibility === 'public' ? $code : '73-AP1-1';
+                $f = $this->fixture();
+                $context = $this->context($f);
+                DB::table('properties')->where('public_id', $f['foreign'])->update(['code' => $code]);
+                if ($visibility !== 'foreign') {
+                    DB::table('properties')->where('public_id', $f['priced'])->update(['code' => $code,
+                        'status' => $visibility === 'sold' ? 'SOLD' : 'AVAILABLE', 'deleted_at' => $visibility === 'deleted' ? now() : null]);
+                }
+                if ($visibility !== 'public') {
+                    DB::table('properties')->where('public_id', $f['no_price'])->update(['code' => '73']);
+                }
+                if ($visibility === 'hidden') {
+                    $project = DB::table('projects')->insertGetId(['tenant_id' => $context->tenantId, 'public_id' => (string) Str::uuid(),
+                        'name' => 'Proyecto oculto', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+                    DB::table('project_landing')->insert(['tenant_id' => $context->tenantId, 'project_id' => $project,
+                        'slug' => 'evp277-hidden-'.$project, 'is_visible' => false, 'content' => '{}']);
+                    DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project]);
+                }
+                DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+                    ->update(['channel_type' => $channel]);
+                $sequence = (int) $this->state($f)->next_sequence;
+                DB::table('messages')->insert(['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId,
+                    'channel_account_id' => $context->channelAccountId, 'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+                    'message_type' => 'TEXT', 'text_body' => '¿Me pasás la ubicación de ese lote '.$code.'?', 'occurred_at' => now()]);
+                DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                    ->update(['next_sequence' => $sequence + 1]);
+                $reply = 'Queda en San Salvador de Jujuy.';
+                $llm = $this->llm([ScriptedLlm::tool('consultar_propiedad', ['unit_code' => $code]), ScriptedLlm::text($reply)]);
+
+                $this->assertSame('REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
+
+                $this->assertCount($visibility === 'public' ? 2 : 0, $llm->calls, $channel.': '.$code.' '.$visibility);
+                $trace = $this->trace($f);
+                $this->assertSame($visibility === 'public' ? ['consultar_propiedad'] : [], array_column($trace['tools'], 'name'));
+                if ($visibility === 'public') {
+                    $this->assertTrue($trace['tools'][0]['ok']);
+                }
+                $this->assertSame($visibility === 'public' ? $reply : '¿De qué publicación o propiedad me hablás? Pasame el nombre del proyecto y cuál es la unidad que viste.',
+                    DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+                        ->where('direction', 'OUTBOUND')->orderByDesc('sequence')->value('text_body'));
+                $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            }
+        }
+    }
+
+    public function test_social_reference_does_not_block_needing_an_advisor_for_an_unmapped_lot(): void
+    {
+        Queue::fake([DispatchOutboundJob::class]);
+        foreach (['INSTAGRAM_DM', 'FACEBOOK_MESSENGER'] as $channel) {
+            $f = $this->fixture();
+            $context = $this->context($f);
+            DB::table('channel_accounts')->where('tenant_id', $context->tenantId)->where('id', $context->channelAccountId)
+                ->update(['channel_type' => $channel]);
+            $sequence = (int) $this->state($f)->next_sequence;
+            DB::table('messages')->insert(['tenant_id' => $context->tenantId, 'conversation_id' => $context->conversationId,
+                'channel_account_id' => $context->channelAccountId, 'sequence' => $sequence, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT',
+                'message_type' => 'TEXT', 'text_body' => 'Necesito un asesor para este lote.', 'occurred_at' => now()]);
+            DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                ->update(['next_sequence' => $sequence + 1]);
+            $llm = $this->llm([ScriptedLlm::tool('derivar_a_asesor', ['reason' => 'USER_REQUEST', 'summary' => 'Necesita un asesor para este lote.'])]);
+
+            $this->assertSame('HANDOFF', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
+
+            $this->assertCount(1, $llm->calls, $channel);
+            $this->assertSame(['derivar_a_asesor'], array_column($this->trace($f)['tools'], 'name'));
+            $this->assertTrue($this->trace($f)['tools'][0]['ok']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $context->tenantId)->count());
+        }
+    }
+
+    public function test_positive_inventory_results_replace_a_catalog_denial_with_current_public_places(): void
+    {
+        $plural = 'No figuran publicaciones ni registros bajo el nombre de esa calle en el catálogo actual. Por ahora solo contamos con lotes en el proyecto Valle Verde Sintético, en la zona de Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que te comunique con un asesor?';
+        $past = 'No encontré publicaciones ni registros por Sargento Cabral en nuestro catálogo actual. Contamos con lotes en el proyecto Valle Verde Sintético, ubicado en el barrio Alto Comedero. ¿Te interesaría conocer más sobre esta zona o preferís que un asesor te contacte para ver otras alternativas?';
+        foreach ([
+            ['buscar_propiedades', $plural], ['consultar_propiedad', $plural],
+            ['buscar_propiedades', 'No encuentro esa publicación en el catálogo.'],
+            ['consultar_propiedad', 'No encuentro esa publicación en el catálogo.'],
+            ['buscar_propiedades', 'No encuentro esa publicacion en el catálogo.'],
+            ['consultar_propiedad', 'No encuentro esa publicacion en el catálogo.'],
+            ['buscar_propiedades', 'No encuentro esa propiedad en el catálogo.'],
+            ['consultar_propiedad', 'No encuentro esa propiedad en el catálogo.'],
+            ['buscar_propiedades', 'No tenemos catálogos.'],
+            ['consultar_propiedad', 'No tenemos catalogos.'],
+            ['buscar_propiedades', $past], ['consultar_propiedad', $past],
+            ['buscar_propiedades', str_replace('encontré', 'encontre', $past)],
+            ['consultar_propiedad', str_replace('encontré', 'encontre', $past)],
+        ] as [$tool, $draft]) {
+            $f = $this->fixture();
+            $project = DB::table('projects')->insertGetId(['tenant_id' => $f['tenant']->id, 'public_id' => (string) Str::uuid(),
+                'name' => 'Valle Verde Sintético', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+            DB::table('project_landing')->insert(['tenant_id' => $f['tenant']->id, 'project_id' => $project,
+                'slug' => 'evp277-catalog-'.$project, 'is_visible' => true, 'content' => '{}']);
+            DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project, 'neighborhood' => 'Alto Comedero']);
+            DB::table('properties')->where('public_id', $f['foreign'])->update(['city' => 'Ciudad Ajena']);
+            $llm = $this->llm([
+                ScriptedLlm::tool($tool, $tool === 'buscar_propiedades' ? ['neighborhood' => 'Alto Comedero'] : ['property_id' => $f['priced']]),
+                function (array $request) use ($draft) {
+                    $data = ScriptedLlm::lastToolResult($request)['data'];
+                    $this->assertSame('Valle Verde Sintético', $data['items'][0]['project'] ?? $data['project']);
+
+                    return ScriptedLlm::text($draft)($request);
+                },
+            ]);
+
+            $this->visitorSays($f, '¿Tenés información de los lotes en Alto Comedero?');
+
+            $reply = (string) last($this->visible($f));
+            $this->assertSame('En el catálogo figuran publicaciones en Valle Verde Sintético, San Salvador de Jujuy, Alto Comedero.', $reply);
+            $this->assertStringNotContainsString('Ciudad Ajena', $reply);
+            $this->assertCount(2, $llm->calls);
+            $this->assertSame([], $this->trace($f)['guard']);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        }
+    }
+
+    public function test_catalog_fidelity_preserves_empty_foreign_and_unverified_attribute_abstentions(): void
+    {
+        foreach (['empty', 'foreign', 'commercial', 'unverified_attribute'] as $case) {
+            $f = $this->fixture();
+            $draft = match ($case) {
+                'empty' => 'No figuran publicaciones ni registros bajo ese nombre en el catálogo actual.',
+                'foreign' => 'No encuentro esa propiedad en el catálogo.',
+                'commercial' => 'No tengo información de precios de esa propiedad.',
+                default => 'No tengo información sobre los servicios de esa propiedad.',
+            };
+            $this->llm([ScriptedLlm::tool('buscar_propiedades', []), ScriptedLlm::text('Tenemos publicaciones en San Salvador de Jujuy.')]);
+            $this->visitorSays($f, '¿Qué propiedades tienen?');
+            $llm = $this->llm([
+                ScriptedLlm::tool($case === 'foreign' ? 'consultar_propiedad' : 'buscar_propiedades', match ($case) {
+                    'empty' => ['city' => 'Ciudad Inexistente'],
+                    'foreign' => ['property_id' => $f['foreign']],
+                    default => [],
+                }),
+                ScriptedLlm::text($draft),
+            ]);
+
+            $this->visitorSays($f, '¿Y esa propiedad en Ciudad Inexistente?');
+
+            $this->assertSame($draft, last($this->visible($f)), 'previous positive inventory is not evidence for this lookup');
+            $this->assertCount(2, $llm->calls);
+            $this->assertSame($case !== 'foreign', $this->trace($f)['tools'][0]['ok']);
+            $this->assertSame([], $this->trace($f)['guard']);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        }
+    }
+
+    public function test_catalog_replacement_and_positive_reads_still_enforce_the_output_guard(): void
+    {
+        foreach (['UNIT_CODE', 'UNSUPPORTED_AVAILABILITY'] as $violation) {
+            $f = $this->fixture();
+            $project = DB::table('projects')->insertGetId(['tenant_id' => $f['tenant']->id, 'public_id' => (string) Str::uuid(),
+                'name' => $violation === 'UNIT_CODE' ? 'L-101' : 'Valle Verde Sintético', 'project_type' => 'LAND_DEVELOPMENT',
+                'status' => 'PRE_SALE', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+            DB::table('project_landing')->insert(['tenant_id' => $f['tenant']->id, 'project_id' => $project,
+                'slug' => 'evp277-guard-'.$project, 'is_visible' => true, 'content' => '{}']);
+            DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project, 'neighborhood' => 'Alto Comedero']);
+            $draft = $violation === 'UNIT_CODE' ? 'No tenemos catálogo ni información de propiedades.'
+                : 'En Valle Verde Sintético, ubicado en Alto Comedero, tenemos lotes disponibles para la venta.';
+            $this->llm([ScriptedLlm::tool('buscar_propiedades', ['neighborhood' => 'Alto Comedero']), ScriptedLlm::text($draft)]);
+
+            $this->visitorSays($f, '¿Qué propiedades tienen en Alto Comedero?');
+
+            $this->assertContains($violation, $this->trace($f)['guard']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertStringNotContainsString('L-101', (string) last($this->visible($f)));
+        }
     }
 
     // ---- fixtures ------------------------------------------------------------------------
