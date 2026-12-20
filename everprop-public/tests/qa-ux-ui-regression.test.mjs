@@ -167,9 +167,8 @@ test('EVP-105: tamaños Chica y Grande, textos fijos sin achicarse y botones com
   assert.match(textSizeCss, /\.stats-table table \{ min-width: 0; \}/);
   assert.match(textSizeCss, /\.admin-workspace table th \{ font-size: var\(--panel-meta\); \}/);
 
-  // Etiquetas del menú lateral completas y barra superior ligada al scroll.
+  // Etiquetas del menú lateral completas y barra superior siempre visible sin ocultamiento al scrollear (EVP-323).
   assert.doesNotMatch(navigation, /min-w-0 flex-1 truncate/);
-  assert.match(navbar, /nextTopbarState/);
-  assert.match(navbar, /addEventListener\("focusin"/);
-  assert.match(navbar, /\[aria-haspopup\]\[aria-expanded="true"\]/);
+  assert.doesNotMatch(navbar, /nextTopbarState|topbar-scroll/);
+  assert.doesNotMatch(navbar, /style\.marginTop/);
 });
