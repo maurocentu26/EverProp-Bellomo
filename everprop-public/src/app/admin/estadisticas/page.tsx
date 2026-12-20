@@ -5,13 +5,16 @@ import { Tabs } from "@base-ui/react/tabs";
 import { isMockDataMode } from "@/lib/data-mode";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowRight, BarChart3, X } from "lucide-react";
+import { ArrowRight, BarChart3, FileSpreadsheet, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useCurrentSession } from "@/hooks/use-current-session";
 import {
   loadCommercialStatistics, readStatisticsProjects, writeStatisticsProjects,
   type CommercialStatistics, type StatisticsProjectSelection,
 } from "@/lib/commercial-statistics-api";
+import { describeExportScope, exportStatisticsToExcel } from "@/lib/statistics-excel-export";
 import { StatisticsProjectFilter, StatisticsProjectChips, statisticsProjectLabel } from "@/components/admin/statistics/StatisticsProjectFilter";
 import {
   AdvisorChart, EvolutionChart, additionalMetrics, attentionColumns, comparisonColumns, countLabel, currentPortfolioColumns,
@@ -57,6 +60,8 @@ function CommercialStatisticsPanel() {
   const [loading, setLoading] = useState(true);
   const [appliedStage, setAppliedStage] = useState("");
   const [appliedAllTime, setAppliedAllTime] = useState(false);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const pendingRequest = useRef<AbortController | null>(null);
   const includeTable = view === "Tabla";
   useEffect(() => {
@@ -122,6 +127,39 @@ function CommercialStatisticsPanel() {
   const stageName = data?.stage_options?.find(s => s.code === appliedStage)?.name || "";
   const periods: [Period, string][] = [["today", "Hoy"], ["week", "7 días"], ["month", "Este mes"], ["quarter", "90 días"], ["all", "Todo"], ["custom", "Personalizado"]];
   const detailColumns = view === "Equipo" ? portfolioColumns : attentionColumns;
+  const exportScope = {
+    allTime: appliedAllTime,
+    periodLabel: periodText,
+    advisorName,
+    projectName,
+    stageName,
+    hasAdvisorFilter: Boolean(appliedAdvisor),
+    hasProjectFilter: appliedProjects.projectIds.length > 0 || appliedProjects.withoutProject,
+    hasStageFilter: Boolean(appliedStage),
+  };
+  const exportSummary = describeExportScope(exportScope);
+
+  async function handleConfirmExport() {
+    if (!data || exporting) return;
+    setExporting(true);
+    try {
+      let exportData = data;
+      if (!exportData.table) {
+        const controller = new AbortController();
+        const result = isMockDataMode
+          ? await import("@/data/statistics-sample").then(({ loadSampleCommercialStatistics }) => loadSampleCommercialStatistics(filters))
+          : await loadCommercialStatistics({ ...filters, includeTable: true }, controller.signal);
+        exportData = result.data;
+      }
+      const filename = exportStatisticsToExcel(exportData, exportScope);
+      setExportDialogOpen(false);
+      toast.success(`Excel generado: ${filename}`);
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "No se pudo generar el archivo Excel.");
+    } finally {
+      setExporting(false);
+    }
+  }
   return <Tabs.Root className="inventory-view stats-view mx-auto max-w-7xl pb-8" value={view} onValueChange={chooseView}>
     {!isAdvisor && <Link href="/admin" className="stats-mobile-back">‹ Atrás</Link>}
     <header className="stats-head">
@@ -144,8 +182,55 @@ function CommercialStatisticsPanel() {
         {views.map(item => <Tabs.Tab key={item} value={item}>{item}</Tabs.Tab>)}
       </Tabs.List>
       {data && !loading && !error && <p aria-live="polite">{appliedAllTime ? `Todo el historial (${periodText})` : periodText[0].toUpperCase() + periodText.slice(1)} · {advisorName} · {projectName}{stageName ? ` · ${stageName}` : ""}</p>}
-      {(period !== "month" || filters.advisor || filters.projectIds.length > 0 || filters.withoutProject || filters.stage) && <button type="button" className="stats-link" onClick={() => { setPeriod("month"); apply(initialFilters()); }}><X aria-hidden="true" size={18} />Restablecer filtros</button>}
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        {(period !== "month" || filters.advisor || filters.projectIds.length > 0 || filters.withoutProject || filters.stage) && <button type="button" className="stats-link" onClick={() => { setPeriod("month"); apply(initialFilters()); }}><X aria-hidden="true" size={18} />Restablecer filtros</button>}
+        <Button
+          type="button"
+          variant="outline"
+          disabled={loading || !data || exporting}
+          onClick={() => setExportDialogOpen(true)}
+          className="min-h-11 gap-2 rounded-xl font-semibold"
+        >
+          <FileSpreadsheet className="size-4" aria-hidden="true" />
+          <span>Exportar Excel</span>
+        </Button>
+      </div>
     </div>
+
+    <Dialog open={exportDialogOpen} onOpenChange={(open) => !exporting && setExportDialogOpen(open)}>
+      <DialogContent className="admin-workspace sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Exportar estadísticas a Excel</DialogTitle>
+          <DialogDescription>{exportSummary.headline}</DialogDescription>
+        </DialogHeader>
+        {exportSummary.hasFilters ? (
+          <dl className="grid gap-2 rounded-xl border border-border bg-muted/50 p-3.5 text-sm">
+            {exportSummary.activeFilters.map((item) => (
+              <div key={item.label} className="flex items-baseline justify-between gap-3">
+                <dt className="font-semibold text-muted-foreground">{item.label}</dt>
+                <dd className="text-right font-medium text-foreground">{item.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm font-medium text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            {exportSummary.warning}
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">
+          El archivo incluirá las hojas en formato de tablas (Resumen, Equipo, Evolución y Planilla mensual).
+        </p>
+        <DialogFooter className="gap-2">
+          <Button type="button" variant="outline" disabled={exporting} onClick={() => setExportDialogOpen(false)} className="min-h-11">
+            Cancelar
+          </Button>
+          <Button type="button" disabled={exporting} onClick={() => void handleConfirmExport()} className="min-h-11 gap-2 bg-blue-600 text-white hover:bg-blue-700">
+            <FileSpreadsheet className="size-4" aria-hidden="true" />
+            {exporting ? "Generando Excel…" : "Confirmar y exportar"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     {loading && <p role="status" className="stats-muted">Consultando métricas…</p>}
     {error && <div role="alert" className="stats-panel"><p>{error}</p><Button variant="outline" className="mt-3" onClick={() => apply({ ...filters }, draft)}>Reintentar</Button></div>}
     {loading && <div className="h-64 animate-pulse rounded-3xl bg-muted" aria-hidden="true" />}
