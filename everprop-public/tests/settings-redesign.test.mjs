@@ -77,3 +77,16 @@ test('EVP-78 personal notification preferences state their value and stay local 
  button(tree,'Activar avisos en este dispositivo').props.onClick();tree=p.render();assert.match(text(tree),/Activados: este dispositivo/);
  button(tree,'Desactivar en este dispositivo').props.onClick();await settle();assert.match(text(p.render()),/No activados en este dispositivo/);assert.equal(p.calls.length,0);
 });
+
+test('EVP-321 SaaS settings separates categories, adds channel logos/icons and includes a live search input', () => {
+ const page = read('../src/app/admin/settings/page.tsx');
+ const css = read('../src/app/admin-catalog.css');
+ assert.match(page, /aria-label="Buscar configuraciones"/);
+ assert.match(page, /aria-label="Secciones de configuración"/);
+ assert.match(page, /function InstagramLogo/);
+ assert.match(page, /function WhatsAppLogo/);
+ assert.match(page, /function MessengerLogo/);
+ assert.match(page, /id: "general"[\s\S]*id: "channels"[\s\S]*id: "operations"/);
+ assert.match(css, /\.settings-saas-layout \{/);
+ assert.match(css, /\.settings-icon-instagram \{/);
+});
