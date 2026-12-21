@@ -158,12 +158,13 @@ wait_healthy_internal_api() {
 wait_healthy_internal_panel() {
   local i
   for i in $(seq 1 40); do
-    if docker exec "$PANEL_CONTAINER" node -e 'fetch("http://127.0.0.1:3000/healthz",{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then
-      echo "$PANEL_CONTAINER /healthz OK"; return 0
+    # En staging /healthz reenvía por rewrite de Next.js a api-staging (protegido por Basic Auth -> 401); /login es ruta local 200.
+    if docker exec "$PANEL_CONTAINER" node -e 'fetch("http://127.0.0.1:3000/login",{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then
+      echo "$PANEL_CONTAINER /login OK"; return 0
     fi
     sleep 3
   done
-  echo "$PANEL_CONTAINER /healthz no responde"; return 1
+  echo "$PANEL_CONTAINER /login no responde"; return 1
 }
 
 up() {

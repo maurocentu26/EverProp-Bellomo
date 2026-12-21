@@ -15,7 +15,7 @@ Fuera de alcance: aplicar forwards SQL automáticamente, encender el scheduler o
 - `deploy/vps/remote-deploy.sh`:
   - Parametrización por `DEPLOY_ENV=production|staging` (por defecto `production`, 100 % compatible con `deploy.ps1` / `deploy.sh`):
     - `production`: `/opt/everprop`, `everprop-*`, `everprop.app` / `api.everprop.app`, `HEALTHCHECK_MODE=edge`, `REQUIRE_BACKUP=1`.
-    - `staging`: `/opt/everprop-staging`, `everprop-staging-*`, `staging.everprop.app` / `api-staging.everprop.app`, `HEALTHCHECK_MODE=internal` (valida `/readyz` con `Host: api-staging.everprop.app` y `/healthz` en `127.0.0.1:3000` dentro de los contenedores para no fallar con el `401` del Basic Auth de nginx), `REQUIRE_BACKUP=0` si aún no existe `scripts/backup-mysql.sh`.
+    - `staging`: `/opt/everprop-staging`, `everprop-staging-*`, `staging.everprop.app` / `api-staging.everprop.app`, `HEALTHCHECK_MODE=internal` (valida `/readyz` con `Host: api-staging.everprop.app` y `/login` en `127.0.0.1:3000` dentro de los contenedores para no fallar con el `401` del Basic Auth de nginx; `/healthz` en Next.js hace rewrite hacia `api-staging`), `REQUIRE_BACKUP=0` si aún no existe `scripts/backup-mysql.sh`.
   - Soporte explícito de `SKIP_BUILD=1` para fallar de forma segura si falta la imagen precompilada en lugar de lanzar un `docker build` en el VPS.
 - `deploy/vps/deploy.sh`:
   - Pasa `DEPLOY_ENV` al script remoto y aísla el directorio temporal por entorno (`/tmp/everprop-deploy-${DEPLOY_ENV}`).
@@ -35,7 +35,9 @@ Fuera de alcance: aplicar forwards SQL automáticamente, encender el scheduler o
 - Relevamiento de solo lectura sobre el VPS (`everprop-vps`): confirmados `/opt/everprop-staging`, `compose.yaml`, contenedores `everprop-staging-*`, dominios `staging.everprop.app` / `api-staging.everprop.app`, Basic Auth (`401` en borde) y respuesta `200` interna de `everprop-staging-api` con `Host: api-staging.everprop.app`.
 - Validación YAML de `.github/workflows/deploy-vps.yml` con `js-yaml`: **OK**.
 - Validación de sintaxis `bash -n` en `deploy/vps/remote-deploy.sh` y `deploy/vps/deploy.sh`: **OK**.
-- Pendiente de prueba en vivo: ejecutar una corrida real desde GitHub Actions una vez cargados los secrets y el usuario `deploy-ci` en el VPS.
+- Prueba en vivo en GitHub Actions (run `50723088907`):
+  - Primera corrida: compilación en Actions, transferencia SSH con `deploy-ci`, `docker load`, `/readyz` y `schema:verify` OK; falló `production-check --webpush` por falta de claves VAPID en `/opt/everprop-staging/api.env`.
+  - Tras generar claves VAPID propias de staging (con backup) y relanzar: `everprop-staging-api` y `everprop-staging-worker` pasaron 46/46 checks en verde (`d08396f`). El panel falló porque `/healthz` en Next.js hace rewrite a `api-staging.everprop.app/healthz` (401 por Basic Auth), mientras `/login` respondió `200`; corregido en `wait_healthy_internal_panel`.
 
 ## 5. Pendientes y riesgos
 - Antes del primer disparo real desde Actions, completar la configuración única de `deploy/vps/README.md` (usuario `deploy-ci` + `sudoers` en el VPS, Environments `staging` y `production` con Required Reviewers y los 5 secrets en GitHub).
