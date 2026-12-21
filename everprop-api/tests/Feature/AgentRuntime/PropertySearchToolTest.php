@@ -139,7 +139,7 @@ final class PropertySearchToolTest extends TestCase
                 $this->assertArrayNotHasKey($field, $result['data']['items'][0]);
             }
             $this->assertStringNotContainsString('dato ajeno', $payload);
-            $this->assertStringNotContainsString('999', $payload);
+            $this->assertStringNotContainsString('Sargento Cabral', $payload);
         }
         $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', ['city' => 'Sargento Cabral'])['data']['items']);
         foreach (['query', 'location', 'neighborhood'] as $filter) {

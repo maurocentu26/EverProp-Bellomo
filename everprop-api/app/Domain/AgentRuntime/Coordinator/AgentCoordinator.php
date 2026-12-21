@@ -132,6 +132,19 @@ final class AgentCoordinator
             }
             [$text, $violations] = $this->screen($text, $context, $trace);
             $clarification = $trace['visit_clarification'] ?? null;
+            if ($confirmed === null && $clarification === null && $violations !== []
+                && $context->channelType === 'WEB_CHAT' && $context->handoff === null) {
+                $fallback = $trace['tools'] === []
+                    ? $this->visitFollowUpQuestion($context)
+                    : ($violations === ['UNSUPPORTED_FACT'] ? $this->projectSurfaceReply($context, $trace['facts'] ?? []) : null);
+                if ($fallback !== null) {
+                    [$checked, $fallbackViolations] = $this->screen($fallback, $context, $trace);
+                    if ($checked !== '' && $fallbackViolations === []) {
+                        $trace['rejected_guard'] = $violations;
+                        [$text, $violations] = [$checked, []];
+                    }
+                }
+            }
             if ($confirmed === null && $clarification === null && $violations === []) {
                 $text = $this->qualified($context, $text, $trace);
             }
@@ -364,6 +377,10 @@ final class AgentCoordinator
             };
             $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
                 'replayed' => $envelope['meta']['replayed'] ?? false, 'persisted' => $envelope['meta']['persisted'] ?? false] + $this->validationReason($envelope);
+            if ($use['name'] === 'solicitar_visita' && ($envelope['error']['code'] ?? null) === 'VALIDATION_ERROR'
+                && ($context->contactQuestion !== null || isset($envelope['error']['clarification']))) {
+                $trace['visit_details_missing'] = true;
+            }
             if (! $copilot && $channelType === 'WEB_CHAT' && count($toolUses) === 1 && $use['name'] === 'consultar_propiedad' && $envelope['ok']) {
                 $unitLookup = $envelope['data'];
             }
@@ -514,6 +531,65 @@ final class AgentCoordinator
         $places = array_values(array_unique($places));
 
         return $places === [] ? $text : 'En el catálogo figuran publicaciones en '.implode(', ', $places).'.';
+    }
+
+    /** @param list<array<string, mixed>> $facts */
+    private function projectSurfaceReply(ToolContext $context, array $facts): ?string
+    {
+        $fold = static fn (string $text): string => strtolower(Str::ascii($text));
+        $messages = array_map($fold, $this->clientMessages($context));
+        $latest = $messages[0] ?? '';
+        $surface = '/\b(?:superficies?|metros cuadrados|m2|miden|medidas?)\b/';
+        if ((! preg_match($surface, $latest) && (! preg_match('/\brangos?\b/', $latest) || ! preg_match($surface, $messages[1] ?? '')))
+            || preg_match('/\b(?:precios?|cuotas?|financiacion|disponib\w*|cuestan?|valen?|valor|costos?|presupuesto|alquiler|venta|visitas?|codigos?)\b/', $latest)) {
+            return null;
+        }
+
+        $projects = [];
+        foreach ($facts as $fact) {
+            $name = trim((string) ($fact['project'] ?? ''));
+            if ($name === '' || ! preg_match('/(?<![a-z0-9])'.preg_quote($fold($name), '/').'(?![a-z0-9])/', $latest)) {
+                continue;
+            }
+            $projects[$name] ??= [];
+            $min = $fact['area_m2_min'] ?? null;
+            $max = $fact['area_m2_max'] ?? null;
+            if (($fact['summary_only'] ?? false) && ($fact['category'] ?? null) === 'LOT'
+                && is_numeric($min) && is_numeric($max) && $min > 0 && $max >= $min) {
+                $projects[$name][$min.':'.$max] = [(float) $min, (float) $max];
+            }
+        }
+
+        if (count($projects) !== 1 || count(reset($projects)) !== 1) {
+            return null;
+        }
+        $name = array_key_first($projects);
+        [$min, $max] = reset($projects[$name]);
+        $display = static fn (float $area): string => str_replace('.', ',', (string) $area);
+        $range = $min === $max ? $display($min) : $display($min).' a '.$display($max);
+
+        return "En {$name} hay lotes de {$range} m².";
+    }
+
+    private function visitFollowUpQuestion(ToolContext $context): ?string
+    {
+        $latest = Str::ascii($this->clientMessages($context)[0] ?? '');
+        if (! preg_match('/^\s*(?:(?:hoy|manana)\s+)?(?:a|por)\s+la\s+(?:manana|tarde|noche)\b/iu', $latest)
+            || preg_match('/\d/', $latest)) {
+            return null;
+        }
+
+        // Recover only from the bot's reply to the immediately preceding visitor turn of this control epoch.
+        $previousInput = DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('direction', 'INBOUND')->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)
+            ->whereRaw(InboundMessageService::HAS_TEXT_SQL)->where('sequence', '<', $context->inputSequence)
+            ->select('sequence')->orderByDesc('sequence')->limit(1);
+        $previousTrace = DB::table('chatbot_runs')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('control_epoch', $context->epoch)->where('input_sequence', '=', $previousInput)
+            ->where('status', 'SUCCEEDED')->where('decision', 'REPLY')->orderByDesc('id')->value('trace_json');
+
+        return (json_decode((string) $previousTrace, true)['visit_details_missing'] ?? false)
+            ? '¿A qué hora te queda bien la visita?' : null;
     }
 
     /**

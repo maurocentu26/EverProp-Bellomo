@@ -549,6 +549,27 @@ final class AgentTurnTest extends TestCase
         }
     }
 
+    public function test_visit_follow_up_asks_for_an_exact_hour_after_rejecting_an_invented_slot(): void
+    {
+        $f = $this->fixture();
+        [, $project] = $this->visitProject((int) $f['tenant']->id, 'Santa Emilia');
+        $this->llm([
+            ScriptedLlm::tool('solicitar_visita', ['project_id' => $project, 'preferred_slots' => [$this->visitSlot()]]),
+            ScriptedLlm::text('¿Me pasás un teléfono o un correo para solicitar la visita?'),
+            ScriptedLlm::text('La visita para la unidad 998 quedó confirmada el 28/11 a las 17:45.'),
+        ]);
+
+        $this->visitorSays($f, 'Me gustaría visitar Santa Emilia, sin elegir un lote todavía.');
+        $this->assertSame('¿Me pasás un teléfono o un correo para solicitar la visita?', last($this->visible($f)));
+        $this->visitorSays($f, 'Mañana a la mañana me queda cómodo. ¿Qué más te hace falta?');
+
+        $this->assertSame('¿A qué hora te queda bien la visita?', last($this->visible($f)));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame(0, DB::table('domain_outbox')->where('tenant_id', $f['tenant']->id)
+            ->where('event_type', 'CONVERSATION_HANDOFF_REQUESTED')->count());
+    }
+
     /** @return array{int, string} */
     private function visitProject(int $tenantId, string $name, bool $visible = true): array
     {
@@ -3070,6 +3091,40 @@ final class AgentTurnTest extends TestCase
             $this->assertSame([], $this->trace($f)['guard']);
             $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
         }
+    }
+
+    public function test_bad_surface_ranges_are_replaced_with_an_exact_named_projects_catalogue_range(): void
+    {
+        $f = $this->fixture();
+        $tenant = (int) $f['tenant']->id;
+        foreach (['Arenales Sintético' => [360, 540], 'Molinos Sintético' => [420, 680]] as $name => $areas) {
+            [$project] = $this->visitProject($tenant, $name);
+            foreach ($areas as $area) {
+                DB::table('properties')->insert([
+                    'tenant_id' => $tenant, 'project_id' => $project, 'public_id' => (string) Str::uuid(),
+                    'code' => 'RNG-'.$area, 'title' => 'Lote', 'operation' => 'SALE', 'category' => 'LOT',
+                    'status' => 'AVAILABLE', 'area_m2' => $area, 'city' => 'Jujuy', 'province' => 'Jujuy',
+                ]);
+            }
+        }
+        $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
+            ScriptedLlm::text('En Arenales Sintético hay lotes de 420 a 680 m².'),
+            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
+            ScriptedLlm::text('En Molinos Sintético hay lotes de 360 a 540 m².'),
+            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
+            ScriptedLlm::text('En Molinos Sintético hay lotes de 177 a 902 m².'),
+        ]);
+
+        $this->visitorSays($f, '¿Entre qué superficies van en Arenales Sintético?');
+        $this->assertSame('En Arenales Sintético hay lotes de 360 a 540 m².', last($this->visible($f)));
+        $this->visitorSays($f, 'Y en Molinos Sintético, ¿qué rango tienen?');
+        $this->assertSame('En Molinos Sintético hay lotes de 420 a 680 m².', last($this->visible($f)));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+
+        $this->visitorSays($f, '¿Qué superficies y precios tienen en Molinos Sintético?');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertStringNotContainsString('177', last($this->visible($f)));
     }
 
     public function test_catalog_fidelity_preserves_empty_foreign_and_unverified_attribute_abstentions(): void
