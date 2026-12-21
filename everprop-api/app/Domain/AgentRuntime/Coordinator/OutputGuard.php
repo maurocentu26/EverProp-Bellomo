@@ -1324,7 +1324,7 @@ final class OutputGuard
                     null => $catalogueCount || in_array($value, [...(($units === null || $when) ? $base : []), ...$unitProof['numbers'], ...$this->recordValues($unitProof['records'])], true),
                     default => ($echoAt($offset) && in_array($value.'|'.$kind, $visitorTyped, true)) || $this->typedBacked($value, $kind, $unitProof, $claimEvery),
                 };
-                if ($kind === 'm2' && isset($lotBounds[$offset])) {
+                if (isset($lotBounds[$offset])) {
                     if ($mentions !== []) {
                         $found['UNIT_CODE'] = true;
                     }
@@ -1575,16 +1575,17 @@ final class OutputGuard
     private function lotSurfaceBounds(string $segment): array
     {
         $number = '\d++(?:[.,]\d++)*+';
-        $pattern = '/\b(?:lotes|terrenos|parcelas)\s+(?:(?:con\s+superficies?|de\s+superficie|que\s+(?:van|parten|arrancan))\s+)?'
-            .'(?:(desde|hasta)\s+('.$number.')|(?:entre|de)\s+('.$number.')\s*(?:a|y|-)\s*('.$number.'))'
-            .'\s*(?:m2|metros\s+cuadrados)\b/iu';
+        $unit = '(?:m2|metros\s+cuadrados)\b';
+        $pattern = '/\b(?:lotes|terrenos|parcelas)\s+(?:(?:con\s+superficies?|de\s+superficie|(?:que\s+)?(?:van|parten|arrancan))\s+)?'
+            .'(?:(?:entre|de|desde)\s+('.$number.')(?:\s*'.$unit.')?\s*(?:a|y|-|hasta)\s*('.$number.')|(desde|hasta)\s+('.$number.'))'
+            .'\s*'.$unit.'/iu';
         $bounds = [];
         foreach ($this->matches($pattern, $segment) as $match) {
-            if (($match[2][1] ?? -1) >= 0) {
-                $bounds[$match[2][1]] = mb_strtolower($match[1][0]) === 'hasta' ? 1 : 0;
+            if (($match[4][1] ?? -1) >= 0) {
+                $bounds[$match[4][1]] = mb_strtolower($match[3][0]) === 'hasta' ? 1 : 0;
             } else {
-                $bounds[$match[3][1]] = 0;
-                $bounds[$match[4][1]] = 1;
+                $bounds[$match[1][1]] = 0;
+                $bounds[$match[2][1]] = 1;
             }
         }
 

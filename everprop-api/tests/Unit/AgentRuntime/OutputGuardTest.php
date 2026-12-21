@@ -834,6 +834,34 @@ final class OutputGuardTest extends TestCase
         $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde cuenta con lotes que van desde 412,5 m².', [], [], facts: [$lot]));
     }
 
+    public function test_project_surface_accepts_repeated_units_and_direct_range_verbs(): void
+    {
+        $facts = [
+            ['project' => 'Arenales Sintético', 'category' => 'LOT', 'area_m2_min' => '360.00', 'area_m2_max' => '540.00', 'summary_only' => true],
+            ['project' => 'Molinos Sintético', 'category' => 'LOT', 'area_m2_min' => '420.00', 'area_m2_max' => '680.00', 'summary_only' => true],
+        ];
+        $guard = new OutputGuard;
+        $visitor = ['¿Entre qué superficies van en Arenales Sintético?'];
+
+        foreach ([
+            'En Arenales Sintético hay lotes entre 360 m² y 540 m².',
+            'En Arenales Sintético los lotes van de 360 a 540 m².',
+            'En Arenales Sintético hay lotes desde 360 hasta 540 m².',
+            'En Molinos Sintético los lotes van de 420 m² a 680 m².',
+        ] as $reply) {
+            $this->assertSame([], $guard->check($reply, [], [], visitorMessages: $visitor, facts: $facts), $reply);
+        }
+        foreach ([
+            'En Molinos Sintético los lotes van de 360 m² a 540 m².',
+            'En Arenales Sintético hay lotes entre 540 m² y 360 m².',
+            'En Arenales Sintético hay lotes desde 360 m² hasta 680 m².',
+            'En Arenales Sintético y Molinos Sintético los lotes van de 360 m² a 540 m².',
+            'Los lotes van de 360 m² a 540 m².',
+        ] as $reply) {
+            $this->assertContains('UNSUPPORTED_FACT', $guard->check($reply, [], [], visitorMessages: $visitor, facts: $facts), $reply);
+        }
+    }
+
     private const LOCATIONS = ['Nueva Córdoba', 'Córdoba', 'Villa Allende', 'San Salvador de Jujuy', 'Jujuy'];
 
     /** @return array<string, array{string, list<array<string, mixed>>, bool, list<string>, list<string>, list<string>}> */
