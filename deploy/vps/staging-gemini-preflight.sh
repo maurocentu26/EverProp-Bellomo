@@ -5,21 +5,38 @@ die() { printf 'ERROR [staging]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 
 [[ "${DEPLOY_ENV:-}" == staging ]] || die 'se requiere DEPLOY_ENV=staging'
+expected=${1:-}
+[[ "$expected" == "" || "$expected" =~ ^[0-9a-f]{40}$ ]] || die 'se requiere una revisión Git completa'
 
-for service in api worker; do
+format='{{.Id}}|{{.Name}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{.Image}}|{{.State.StartedAt}}'
+declare -A identities ids revisions images
+for service in api worker panel; do
   name="everprop-staging-$service"
-  identity=$(docker_local inspect --type container --format '{{.Id}}|{{.Name}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "org.opencontainers.image.revision"}}' "$name") ||
+  identity=$(docker_local inspect --type container --format "$format" "$name") ||
     die "no se pudo verificar el contenedor $service"
-  IFS='|' read -r id container running project directory container_service revision <<<"$identity"
+  IFS='|' read -r id container running project directory container_service revision image started <<<"$identity"
   [[ "$id" =~ ^[a-f0-9]{64}$ && "$container" == "/$name" && "$running" == true &&
      "$project" == everprop-staging && "$directory" == /opt/everprop-staging && "$container_service" == "$service" &&
-     "$revision" =~ ^[a-f0-9]{7,40}$ ]] || die "la identidad del contenedor $service no corresponde a staging"
+     "$revision" =~ ^[0-9a-f]{7,40}$ && "$image" =~ ^sha256:[a-f0-9]{64}$ && "$started" =~ ^[0-9T:.-]+Z$ ]] ||
+    die "la identidad del contenedor $service no corresponde a staging"
+  image_revision=$(docker_local inspect --type image --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image") ||
+    die "no se pudo verificar la revisión de la imagen $service"
+  [[ "$image_revision" == "$revision" ]] || die "la revisión de la imagen $service difiere del contenedor"
+  identities[$service]=$identity
+  ids[$service]=$id
+  revisions[$service]=$revision
+  images[$service]=$image
+done
 
-  result=$(timeout 20 docker --host unix:///var/run/docker.sock exec -i --workdir /var/www/html "$id" php -d display_errors=0 2>/dev/null <<'PHP'
+for service in api worker; do
+  id=${ids[$service]}
+  result=$(timeout 20 docker --host unix:///var/run/docker.sock exec -i \
+    -e "E2E_GEMINI_VERIFY_FIXTURE_DB=${E2E_GEMINI_VERIFY_FIXTURE_DB:-0}" --workdir /var/www/html "$id" php -d display_errors=0 2>/dev/null <<'PHP'
 <?php
 
 use App\Domain\AgentRuntime\Llm\LlmClient;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\DB;
 
 require 'vendor/autoload.php';
 $app = require 'bootstrap/app.php';
@@ -36,7 +53,7 @@ $classify = static function (mixed $selector): string {
         ? 'test_slug' : 'requires_operator_verification';
 };
 
-echo json_encode([
+$readiness = [
     'staging_identity' => config('services.gemini.railway_environment') === 'staging',
     'gemini_requested' => config('agent.llm_provider') === 'gemini',
     'gemini_staging_enabled' => config('services.gemini.staging_enabled') === true,
@@ -52,10 +69,59 @@ echo json_encode([
     'panel_signing_configured' => filled(config('tenancy.panel_signing_key')),
     'panel_host_mapping' => $classify($hosts['staging.everprop.app'] ?? null),
     'api_host_mapping' => $classify($hosts['api-staging.everprop.app'] ?? null),
-], JSON_THROW_ON_ERROR), "\n";
+];
+if (getenv('E2E_GEMINI_VERIFY_FIXTURE_DB') === '1') {
+    $readiness['fixture_fingerprint'] = null;
+    $readiness['fixture_case_worker'] = null;
+    $readiness['fixture_model'] = $readiness['gemini_model_selected'] ? $model->model() : null;
+    $slot = 'e2e-gemini-staging-slot';
+    $panel = $hosts['staging.everprop.app'] ?? null;
+    $cachePrefix = (string) config('cache.prefix');
+    if ($readiness['staging_identity'] && app()->environment('production') && ! config('app.debug')
+        && $readiness['meta_sending_disabled'] && $readiness['web_operator_alerts_disabled']
+        && $readiness['local_tenant_override_disabled'] && ($hosts['api-staging.everprop.app'] ?? null) === $slot
+        && array_diff(array_keys($hosts), ['api-staging.everprop.app', 'staging.everprop.app']) === []
+        && ($readiness['panel_signing_configured'] ? $panel === $slot : in_array($panel, [null, $slot], true))
+        && config('queue.default') === 'database'
+        && in_array(config('queue.connections.database.connection'), [null, DB::getDefaultConnection()], true)
+        && str_starts_with($cachePrefix, 'everprop_staging_e2e_')
+        && DB::connection()->getDriverName() === 'mysql' && DB::connection()->getDatabaseName() === 'everprop_staging_e2e') {
+        $identity = DB::selectOne('SELECT DATABASE() AS database_name, CURRENT_USER() AS account, @@server_uuid AS server_id', [], false);
+        if ($identity?->database_name === 'everprop_staging_e2e' && ! str_starts_with(strtolower((string) $identity->account), 'root@')
+            && ! DB::table('web_push_subscriptions')->exists()) {
+            $readiness['fixture_fingerprint'] = hash('sha256', implode('|', [$identity->database_name, $identity->server_id, $cachePrefix]));
+            if (getenv('E2E_GEMINI_CASE_WORKER') === '1' && getenv('E2E_GEMINI_STAGING_FIXTURES') === '1'
+                && @file_get_contents('/proc/1/cmdline') === "php\0tests/e2e/gemini-widget-case-worker.php\0"
+                && is_file('tests/e2e/gemini-widget-case-worker.php') && is_file('tests/e2e/gemini-widget-staging-fixtures.php')
+                && is_file('tests/e2e/gemini-widget-database-faults.php') && is_file('tests/e2e/gemini-widget-provider-failures.php')
+                && is_file('tests/e2e/gemini-widget-provider-fixtures.php')) {
+                require_once 'tests/e2e/gemini-widget-staging-fixtures.php';
+                $readiness['fixture_case_worker'] = WidgetStagingFixtures::caseWorkerDigest();
+            }
+        }
+    }
+}
+echo json_encode($readiness, JSON_THROW_ON_ERROR), "\n";
 PHP
   ) || die "no se pudo relevar la configuración efectiva de $service"
   [[ "$result" == '{"staging_identity":'*'}' && "$result" != *$'\n'* ]] ||
     die "respuesta inválida del diagnóstico de $service"
-  printf '%s revision=%s %s\n' "$service" "$revision" "$result"
+  printf '%s revision=%s %s\n' "$service" "${revisions[$service]}" "$result"
 done
+
+for service in api worker panel; do
+  current=$(docker_local inspect --type container --format "$format" "everprop-staging-$service") ||
+    die "no se pudo confirmar el contenedor $service"
+  [[ "$current" == "${identities[$service]}" ]] || die "el contenedor $service cambió durante la consulta"
+done
+
+same_image=false
+[[ "${images[api]}" != "${images[worker]}" ]] || same_image=true
+matches=false
+if [[ "$same_image" == true && "$expected" != "" && "${revisions[api]}" == "$expected" &&
+      "${revisions[worker]}" == "$expected" && "${revisions[panel]}" == "$expected" ]]; then
+  matches=true
+fi
+generation=$(printf '%s\n' "${identities[api]}" "${identities[worker]}" "${identities[panel]}" | sha256sum)
+printf 'staging-runtime {"panelOrigin":"https://staging.everprop.app","expected":"%s","api":"%s","worker":"%s","panel":"%s","apiWorkerSameImage":%s,"matchesExpected":%s,"generation":"%s"}\n' \
+  "$expected" "${revisions[api]}" "${revisions[worker]}" "${revisions[panel]}" "$same_image" "$matches" "${generation%% *}"

@@ -194,7 +194,7 @@ jobs:
           load: true
           tags: ${{ env.IMAGE_PREFIX }}-api:${{ env.SHA }}
           labels: |
-            org.opencontainers.image.revision=${{ env.SHA }}
+            org.opencontainers.image.revision=${{ github.sha }}
             everprop.deploy=github-actions
           cache-from: type=gha,scope=everprop-api
           cache-to: type=gha,mode=max,scope=everprop-api
@@ -213,7 +213,7 @@ jobs:
             NEXT_PUBLIC_DATA_MODE=api
             EVERSYS_WIDGET_FRAME_ANCESTORS=${{ env.WIDGET_FRAME_ANCESTORS }}
           labels: |
-            org.opencontainers.image.revision=${{ env.SHA }}
+            org.opencontainers.image.revision=${{ github.sha }}
             everprop.deploy=github-actions
           cache-from: type=gha,scope=everprop-panel-${{ env.DEPLOY_ENV }}
           cache-to: type=gha,mode=max,scope=everprop-panel-${{ env.DEPLOY_ENV }}
@@ -289,7 +289,7 @@ jobs:
             PREPARE="bash deploy/vps/staging-visit-forward.sh $WORK/code-${SHA}.tar && "
           fi
           if [ "$STAGING_GEMINI_PREFLIGHT" = "true" ]; then
-            PREPARE="bash deploy/vps/staging-gemini-preflight.sh && "
+            PREPARE="bash deploy/vps/staging-gemini-preflight.sh $GITHUB_SHA && "
           fi
           # Desacoplado con setsid para tolerar cortes breves de SSH.
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash deploy/vps/remote-deploy.sh $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
