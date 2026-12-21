@@ -9,19 +9,38 @@ expected=${1:-}
 [[ "$expected" == "" || "$expected" =~ ^[0-9a-f]{40}$ ]] || die 'se requiere una revisión Git completa'
 
 format='{{.Id}}|{{.Name}}|{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{.Image}}|{{.State.StartedAt}}'
-declare -A identities ids revisions images
+runtime_project=everprop-staging
+runtime_dir=/opt/everprop-staging
+suffix=""
+private_qa=${E2E_GEMINI_PRIVATE_QA:-0}
+if [[ $private_qa == 1 ]]; then
+  [[ -n $expected && ${E2E_GEMINI_VERIFY_FIXTURE_DB:-0} == 1 ]] || die 'QA privado requiere acreditar la revisión y la base'
+  runtime_project=everprop-staging-e2e-runtime
+  runtime_dir="${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}/runtime"
+  suffix=-1
+  format+='|{{.State.Health.Status}}|{{len .HostConfig.PortBindings}}'
+  qa_network=everprop-staging-e2e-data
+  [[ $(docker_local network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$qa_network") == "true|$qa_network" ]] ||
+    die 'la red de datos de QA no está aislada'
+elif [[ $private_qa != 0 ]]; then
+  die 'perfil de diagnóstico inválido'
+fi
+declare -A identities names ids revisions images
 for service in api worker panel; do
-  name="everprop-staging-$service"
+  name="$runtime_project-$service$suffix"
   identity=$(docker_local inspect --type container --format "$format" "$name") ||
     die "no se pudo verificar el contenedor $service"
-  IFS='|' read -r id container running project directory container_service revision image started <<<"$identity"
+  IFS='|' read -r id container running project directory container_service revision image started health ports <<<"$identity"
   [[ "$id" =~ ^[a-f0-9]{64}$ && "$container" == "/$name" && "$running" == true &&
-     "$project" == everprop-staging && "$directory" == /opt/everprop-staging && "$container_service" == "$service" &&
+     "$project" == "$runtime_project" && "$directory" == "$runtime_dir" && "$container_service" == "$service" &&
      "$revision" =~ ^[0-9a-f]{7,40}$ && "$image" =~ ^sha256:[a-f0-9]{64}$ && "$started" =~ ^[0-9T:.-]+Z$ ]] ||
     die "la identidad del contenedor $service no corresponde a staging"
+  [[ $private_qa == 0 || ( $health == healthy && $ports == 0 && $revision == "$expected" ) ]] ||
+    die "el contenedor $service no acredita salud, aislamiento y revisión en QA"
   image_revision=$(docker_local inspect --type image --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image") ||
     die "no se pudo verificar la revisión de la imagen $service"
   [[ "$image_revision" == "$revision" ]] || die "la revisión de la imagen $service difiere del contenedor"
+  names[$service]=$name
   identities[$service]=$identity
   ids[$service]=$id
   revisions[$service]=$revision
@@ -110,7 +129,7 @@ PHP
 done
 
 for service in api worker panel; do
-  current=$(docker_local inspect --type container --format "$format" "everprop-staging-$service") ||
+  current=$(docker_local inspect --type container --format "$format" "${names[$service]}") ||
     die "no se pudo confirmar el contenedor $service"
   [[ "$current" == "${identities[$service]}" ]] || die "el contenedor $service cambió durante la consulta"
 done
