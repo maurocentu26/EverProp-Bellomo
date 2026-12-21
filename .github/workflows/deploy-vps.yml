@@ -274,14 +274,7 @@ jobs:
           ssh "${SSH_OPTS[@]}" "$DEST" "rm -rf '$WORK' && mkdir -p '$WORK'"
           scp "${SCP_OPTS[@]}" /tmp/artifacts/kit.tar "$DEST:$WORK/kit.tar"
 
-          if [ "$ACTION" = "qa-data" ]; then
-            read -r schema_sha _ < <(sha256sum /tmp/artifacts/qa-schema.sql)
-            [[ "$schema_sha" =~ ^[a-f0-9]{64}$ ]] || exit 1
-            scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-schema.sql "$DEST:$WORK/qa-schema.sql"
-            ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && sudo env DEPLOY_ENV='$DEPLOY_ENV' bash deploy/vps/staging-gemini-data.sh '$WORK/qa-schema.sql' '$schema_sha'"
-            exit 0
-          fi
-
+          RUN_SCRIPT=deploy/vps/remote-deploy.sh
           case "$ACTION" in
             plan|deploy)
               scp "${SCP_OPTS[@]}" "/tmp/artifacts/code-${SHA}.tar" "$DEST:$WORK/code-${SHA}.tar"
@@ -292,6 +285,13 @@ jobs:
               ;;
             status)
               ARGS="status"
+              ;;
+            qa-data)
+              read -r schema_sha _ < <(sha256sum /tmp/artifacts/qa-schema.sql)
+              [[ "$schema_sha" =~ ^[a-f0-9]{64}$ ]] || exit 1
+              scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-schema.sql "$DEST:$WORK/qa-schema.sql"
+              RUN_SCRIPT=deploy/vps/staging-gemini-data.sh
+              ARGS="$WORK/qa-schema.sql $schema_sha"
               ;;
           esac
 
@@ -313,5 +313,5 @@ jobs:
             PREPARE="bash deploy/vps/staging-gemini-preflight.sh $GITHUB_SHA && "
           fi
           # Desacoplado con setsid para tolerar cortes breves de SSH.
-          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash deploy/vps/remote-deploy.sh $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
+          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash $RUN_SCRIPT $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tail -n +1 -f --pid=\$(cat run.pid) run.log && grep -qx EXIT=0 run.log"
