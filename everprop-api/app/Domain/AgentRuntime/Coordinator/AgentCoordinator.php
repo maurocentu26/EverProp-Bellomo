@@ -543,7 +543,7 @@ final class AgentCoordinator
             }
             foreach ($data[$group] as $summary) {
                 if (is_array($summary)) {
-                    $trace['facts'][] = array_intersect_key($summary, array_flip(['project', 'city', 'neighborhood', 'category'])) + ['summary_only' => true];
+                    $trace['facts'][] = array_intersect_key($summary, array_flip(['project', 'city', 'neighborhood', 'category', 'area_m2_min', 'area_m2_max'])) + ['summary_only' => true];
                 }
             }
         }
@@ -660,7 +660,9 @@ final class AgentCoordinator
         $candidates = $this->guard->codeCandidates($text);
         $codes = [...array_filter(array_map(fn (array $f): string => trim((string) ($f['code'] ?? '')), $facts)),
             ...($candidates === [] ? [] : DB::table('properties')->where('tenant_id', $context->tenantId)->whereIn('code', $candidates)->pluck('code')->all())];
-        if ($this->guard->namesUnitCode($text, array_map('strval', $codes), (string) (last($visitor) ?: ''))) {
+        $projectOverview = array_any($facts, fn (array $f): bool => array_key_exists('area_m2_min', $f));
+        $lastVisitorMessage = $projectOverview ? '' : (string) (last($visitor) ?: '');
+        if ($this->guard->namesUnitCode($text, array_map('strval', $codes), $lastVisitorMessage)) {
             $violations[] = 'UNIT_CODE';
         }
 

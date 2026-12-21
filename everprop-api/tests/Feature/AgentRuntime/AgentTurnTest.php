@@ -2304,7 +2304,14 @@ final class AgentTurnTest extends TestCase
         DB::table('properties')->insert([
             'tenant_id' => $t, 'project_id' => $colinas, 'public_id' => (string) Str::uuid(),
             'code' => '74-CP2-1', 'title' => 'Lote 74-CP2-1', 'operation' => 'SALE', 'category' => 'LOT',
-            'status' => 'AVAILABLE', 'price' => '14500000.00', 'currency_code' => 'ARS',
+            'status' => 'AVAILABLE', 'price' => '14500000.00', 'currency_code' => 'ARS', 'area_m2' => '300.00',
+            'city' => 'Palpalá', 'province' => 'Jujuy', 'neighborhood' => 'Alto Padilla',
+            'updated_at' => $older->format('Y-m-d H:i:s.v'),
+        ]);
+        DB::table('properties')->insert([
+            'tenant_id' => $t, 'project_id' => $colinas, 'public_id' => (string) Str::uuid(),
+            'code' => '74-CP2-2', 'title' => 'Lote 74-CP2-2', 'operation' => 'SALE', 'category' => 'LOT',
+            'status' => 'AVAILABLE', 'area_m2' => '412.00',
             'city' => 'Palpalá', 'province' => 'Jujuy', 'neighborhood' => 'Alto Padilla',
             'updated_at' => $older->format('Y-m-d H:i:s.v'),
         ]);
@@ -2316,7 +2323,7 @@ final class AgentTurnTest extends TestCase
             'updated_at' => $older->format('Y-m-d H:i:s.v'),
         ]);
 
-        $reply = 'Trabajamos lotes en Huasi Sintético (San Salvador de Jujuy, Reyes), Colinas Sintético (Palpalá, Alto Padilla) y en Yala (Lozano). Si querés, contame si preferís alguna zona o un presupuesto aproximado para orientarte mejor.';
+        $reply = 'Trabajamos lotes en Huasi Sintético (San Salvador de Jujuy, Reyes), Colinas Sintético (Palpalá, Alto Padilla) y en Yala (Lozano). En Colinas Sintético hay lotes de 300 a 412 m². Si querés, contame si preferís alguna zona o un presupuesto aproximado para orientarte mejor.';
         $llm = $this->llm([
             ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
             function (array $request) use ($reply) {
@@ -2325,6 +2332,9 @@ final class AgentTurnTest extends TestCase
                 $this->assertSame(['Huasi Sintético'], array_values(array_unique(array_column($data['items'], 'project'))));
                 $this->assertSame(['Colinas Sintético', 'Huasi Sintético', 'Yala'], array_column($data['projects'], 'project'));
                 $this->assertContains('Alto Padilla', array_column($data['zones'], 'neighborhood'));
+                $this->assertSame('300.00', $data['projects'][0]['area_m2_min']);
+                $this->assertSame('412.00', $data['projects'][0]['area_m2_max']);
+                $this->assertStringNotContainsString('73-AP1-', json_encode($data, JSON_THROW_ON_ERROR));
 
                 return ScriptedLlm::text($reply)($request);
             },
@@ -2337,13 +2347,14 @@ final class AgentTurnTest extends TestCase
         $this->assertSame([], $this->trace($f)['guard']);
         $this->assertCount(2, $llm->calls);
 
-        // An ungrounded unit code in a general reply is still blocked by OutputGuard.
+        // Project replies never repeat even a valid unit code the visitor named.
         $this->llm([
-            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
-            ScriptedLlm::text('Tenemos lotes en Colinas Sintético como el 99-FAKE.'),
+            ScriptedLlm::tool('buscar_propiedades', ['project' => 'Colinas Sintético', 'category' => 'LOT']),
+            ScriptedLlm::text('En Colinas Sintético hay lotes desde 300 m². El código es 74-CP2-1.'),
         ]);
-        $this->visitorSays($f, 'solo quería saber qué tienen');
-        $this->assertSame(['UNSUPPORTED_UNIT'], $this->trace($f)['guard']);
+        $this->visitorSays($f, '¿Cuánto miden los lotes de Colinas Sintético? Yo vi el 74-CP2-1.');
+        $trace = $this->trace($f);
+        $this->assertContains('UNIT_CODE', $trace['guard'], json_encode($trace, JSON_THROW_ON_ERROR));
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
     }
 

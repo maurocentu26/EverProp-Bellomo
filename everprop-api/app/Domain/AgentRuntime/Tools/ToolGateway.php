@@ -112,6 +112,10 @@ final class ToolGateway
         if ($message === null) {
             return $arguments;
         }
+        if (isset($arguments['project']) && ($arguments['category'] ?? null) === 'LOT'
+            && preg_match('/\b(?:superficies?|dimensiones?|medidas?|tamaños?|miden?|metros\s+cuadrados|m[²2])\b/iu', $message) === 1) {
+            return $arguments; // A project surface query must aggregate its visible lots, even if the visitor named one.
+        }
         if (preg_match('/(?<![\p{L}\p{N}])\d+[\p{L}]?\s+y\s+\d+[\p{L}]?(?![\p{L}\p{N}])/iu', $message)) {
             return $arguments; // A request naming two units must not be narrowed to one.
         }
