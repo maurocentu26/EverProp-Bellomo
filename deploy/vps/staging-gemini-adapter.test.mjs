@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const adapter = fileURLToPath(new URL("./staging-gemini-adapter.mjs", import.meta.url));
 
-function launch(t, { op = "prepare", environment = "staging", differentDb = false, oldSidecar = false, fixedClock = false, commitRecovery = false, workerCase = null, workerDigest = "", isolatedNetwork = true } = {}) {
+function launch(t, { op = "prepare", environment = "staging", differentDb = false, oldSidecar = false, fixedClock = false, commitRecovery = false, workerCase = null, workerDigest = "", isolatedNetwork = true, executor = "d" } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-staging-adapter-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const calls = path.join(dir, "docker-calls");
@@ -32,7 +32,7 @@ if (op === "inspect") {
   }
   const fixture = name === "everprop-staging-e2e-fixtures";
   const service = fixture ? "fixtures" : name.match(/^everprop-staging-e2e-runtime-(api|worker|panel)-1$/)?.[1];
-  const code = {api:"a",worker:"b",panel:"c",fixtures:"d"}[service];
+  const code = {api:"a",worker:"b",panel:"c",fixtures:process.env.EXECUTOR}[service];
   if (!code) process.exit(3);
   const rev = service === "fixtures" && process.env.STALE === "1" ? "9".repeat(40) : sha;
   const project = "everprop-staging-e2e-" + (fixture ? "fixtures" : "runtime");
@@ -46,7 +46,7 @@ if (op === "inspect") {
 }
 const input = fs.readFileSync(0,"utf8");
 if (op !== "exec") process.exit(4);
-if (args.includes("d".repeat(64))) {
+if (args.includes(process.env.EXECUTOR.repeat(64))) {
   const request = JSON.parse(input);
   fs.appendFileSync(process.env.CALLS,"fixture "+request.op+"\\n");
   console.log(JSON.stringify(request.op === "preflight" ? {
@@ -67,7 +67,7 @@ if (args.includes("d".repeat(64))) {
       ...(commitRecovery || workerCase ? { case: { id: workerCase ?? "FAIL-003", fixtures: {} } } : {}) }), encoding: "utf8",
     env: { ...process.env, DEPLOY_ENV: environment, E2E_GEMINI_RUNTIME_SHA: "2".repeat(40),
       PATH: dir + path.delimiter + process.env.PATH, CALLS: calls, DIFFERENT_DB: String(Number(differentDb)),
-      STALE: String(Number(oldSidecar)), WORKER_DIGEST: workerDigest, ISOLATED_NETWORK: String(Number(isolatedNetwork)) },
+      STALE: String(Number(oldSidecar)), WORKER_DIGEST: workerDigest, ISOLATED_NETWORK: String(Number(isolatedNetwork)), EXECUTOR: executor },
   });
   const observed = fs.existsSync(calls) ? fs.readFileSync(calls, "utf8") : "";
   return { result, payload: JSON.parse(result.stdout), observed };
@@ -104,6 +104,14 @@ test("production and a sidecar from a different revision cannot prepare fixtures
   assert.equal(stale.result.status, 1);
   assert.equal(stale.payload.error, "STAGING_FIXTURE_EXECUTOR_NOT_VERIFIED");
   assert.doesNotMatch(stale.observed, /fixture prepare/);
+});
+
+test("changing the fixture executor changes the generation even when the three application containers stay put", (t) => {
+  const current = launch(t, { op: "preflight" });
+  const rotated = launch(t, { op: "preflight", executor: "9" });
+  assert.equal(current.result.status, 0, current.result.stderr);
+  assert.equal(rotated.result.status, 0, rotated.result.stderr);
+  assert.notEqual(current.payload.runtime.generation, rotated.payload.runtime.generation);
 });
 
 test("a staging clock fixture requires a running worker with the evaluated clock code", (t) => {

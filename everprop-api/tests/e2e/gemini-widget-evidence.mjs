@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { expectsQuotaDenial, loadCorpus, reconciledPaidTurns, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesReadFailureFixture, usesVisitControlFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, viewports } from "./gemini-widget-corpus.mjs";
@@ -35,6 +36,55 @@ function verifiedAdvisorCase(scenario, entry) {
     persistence["outbox.discarded_stale_epoch"] === 1 && persistence["messages.sent_with_epoch_lt_6"] === 0;
 }
 
+function parseReport(reportBytes, environment) {
+  const report = JSON.parse(reportBytes);
+  if (!["local", "staging"].includes(environment) || report.schema !== 1 || report.environment !== environment ||
+      !sha.test(report.commit) || !model.test(report.model) || report.model === "gemini-widget-fixture" ||
+      !Array.isArray(report.cases) || report.cases.length === 0 || !unsigned(report.costMicros) ||
+      !Number.isFinite(Date.parse(report.at)) || !Number.isFinite(Date.parse(report.completedAt)) ||
+      Date.parse(report.completedAt) < Date.parse(report.at)) throw new Error("RUN_REPORT_INVALID");
+  if (environment === "staging" && (!verifiedStagingRuntime(report.runtime, report.commit) ||
+      !verifiedStagingRuntime(report.runtimeAfter, report.commit) || report.runtime.generation !== report.runtimeAfter.generation)) {
+    throw new Error("STAGING_RUNTIME_NOT_VERIFIED");
+  }
+  return report;
+}
+
+export function combineReports(reportFiles) {
+  if (!reportFiles.length) throw new Error("RUN_REPORT_INVALID");
+  const environment = JSON.parse(reportFiles[0]).environment;
+  const batches = reportFiles.map((bytes) => ({ report: parseReport(bytes, environment), hash: digest(bytes) }));
+  batches.sort((left, right) => Date.parse(left.report.at) - Date.parse(right.report.at) || left.hash.localeCompare(right.hash));
+  const first = batches[0].report;
+  const keys = new Set();
+  const cases = [];
+  let costMicros = 0;
+  let completedAt = Date.parse(first.completedAt);
+  for (const { report } of batches) {
+    if (report.commit !== first.commit || report.model !== first.model) throw new Error("EVALUATED_VERSIONS_DIFFER");
+    if (environment === "staging" && report.runtime.generation !== first.runtime.generation) throw new Error("STAGING_RUNTIME_CHANGED");
+    let batchCost = 0;
+    for (const entry of report.cases) {
+      const key = entryKey(entry);
+      if (!/^[A-Z]+-[0-9]+$/.test(entry.id) || !Object.hasOwn(viewports, entry.viewport) || keys.has(key) ||
+          entry.result !== "PENDING_REVIEW" || entry.failures?.length !== 0 || entry.unchecked?.length !== 0 ||
+          !unsigned(entry.usage?.committedMicros) || entry.usage.reserved !== 0 || entry.usage.unknown !== 0) throw new Error("RUN_INCOMPLETE");
+      keys.add(key);
+      cases.push(entry);
+      batchCost += entry.usage.committedMicros;
+    }
+    if (batchCost !== report.costMicros) throw new Error("COST_NOT_RECONCILED");
+    costMicros += batchCost;
+    completedAt = Math.max(completedAt, Date.parse(report.completedAt));
+  }
+  if (!unsigned(costMicros)) throw new Error("COST_NOT_RECONCILED");
+  return {
+    schema: 1, environment, commit: first.commit, model: first.model, at: new Date(first.at).toISOString(),
+    completedAt: new Date(completedAt).toISOString(), costMicros, cases, sourceReportDigests: batches.map(({ hash }) => hash),
+    ...(environment === "staging" ? { runtime: first.runtime, runtimeAfter: first.runtimeAfter } : {}),
+  };
+}
+
 export function buildEvidence(ticket, sources, corpus = loadCorpus()) {
   assert.match(ticket, /^EVP-[1-9][0-9]*$/, "TICKET");
   assert.equal(sources.length, 2, "LOCAL_AND_STAGING_REQUIRED");
@@ -46,17 +96,9 @@ export function buildEvidence(ticket, sources, corpus = loadCorpus()) {
     const environment = ["local", "staging"][index];
     const reportDigest = digest(reportBytes);
     const reviewDigest = digest(reviewBytes);
-    const report = JSON.parse(reportBytes);
+    const report = parseReport(reportBytes, environment);
     const review = JSON.parse(reviewBytes);
-    if (report.schema !== 1 || report.environment !== environment || !sha.test(report.commit) || !model.test(report.model) || report.model === "gemini-widget-fixture" ||
-        !Array.isArray(report.cases) || report.cases.length !== expected.size ||
-        !Number.isSafeInteger(report.costMicros) || report.costMicros < 0 ||
-        !Number.isFinite(Date.parse(report.at)) || !Number.isFinite(Date.parse(report.completedAt)) ||
-        Date.parse(report.completedAt) < Date.parse(report.at)) throw new Error("RUN_REPORT_INVALID");
-    if (environment === "staging" && (!verifiedStagingRuntime(report.runtime, report.commit) ||
-        !verifiedStagingRuntime(report.runtimeAfter, report.commit) || report.runtime.generation !== report.runtimeAfter.generation)) {
-      throw new Error("STAGING_RUNTIME_NOT_VERIFIED");
-    }
+    if (report.cases.length !== expected.size) throw new Error("RUN_REPORT_INVALID");
     if (review.schema !== 1 || typeof review.reviewer !== "string" || !review.reviewer.trim() ||
         review.reportDigest !== reportDigest || !Number.isFinite(Date.parse(review.at)) || Date.parse(review.at) < Date.parse(report.completedAt) ||
         !Array.isArray(review.grades) || review.grades.length !== expected.size) throw new Error("HUMAN_REVIEW_INVALID");
@@ -111,16 +153,24 @@ export function buildEvidence(ticket, sources, corpus = loadCorpus()) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
-    const [ticket, localReport, localReview, stagingReport, stagingReview, output] = process.argv.slice(2);
-    if (!/^EVP-[1-9][0-9]*$/.test(ticket) || !output?.endsWith(`/docs/tickets/evidence/${ticket}/gemini-run.json`)) {
-      throw new Error("USAGE_TICKET_LOCAL_REPORT_LOCAL_REVIEW_STAGING_REPORT_STAGING_REVIEW_OUTPUT");
+    if (process.argv[2] === "--merge-reports") {
+      const [output, ...paths] = process.argv.slice(3);
+      if (!output || basename(output) !== "private-report.json" || !paths.length) throw new Error("USAGE_MERGE_REPORTS_OUTPUT_REPORTS");
+      const combined = combineReports(paths.map((file) => fs.readFileSync(file)));
+      fs.writeFileSync(output, JSON.stringify(combined, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+      console.log("Informe privado combinado, pendiente de calificación humana.");
+    } else {
+      const [ticket, localReport, localReview, stagingReport, stagingReview, output] = process.argv.slice(2);
+      if (!/^EVP-[1-9][0-9]*$/.test(ticket) || !output?.endsWith(`/docs/tickets/evidence/${ticket}/gemini-run.json`)) {
+        throw new Error("USAGE_TICKET_LOCAL_REPORT_LOCAL_REVIEW_STAGING_REPORT_STAGING_REVIEW_OUTPUT");
+      }
+      const sources = [[localReport, localReview], [stagingReport, stagingReview]].map(([report, review]) => ({
+        reportBytes: fs.readFileSync(report), reviewBytes: fs.readFileSync(review),
+      }));
+      const evidence = buildEvidence(ticket, sources);
+      fs.writeFileSync(output, JSON.stringify(evidence, null, 2) + "\n", { flag: "wx", mode: 0o644 });
+      console.log("Evidencia Gemini sin contenidos privados.");
     }
-    const sources = [[localReport, localReview], [stagingReport, stagingReview]].map(([report, review]) => ({
-      reportBytes: fs.readFileSync(report), reviewBytes: fs.readFileSync(review),
-    }));
-    const evidence = buildEvidence(ticket, sources);
-    fs.writeFileSync(output, JSON.stringify(evidence, null, 2) + "\n", { flag: "wx", mode: 0o644 });
-    console.log("Evidencia Gemini sin contenidos privados.");
   } catch (error) {
     console.error(/^[A-Z_]{3,100}$/.test(error.message) ? error.message : "EVIDENCE_NOT_CREATED");
     process.exitCode = 1;

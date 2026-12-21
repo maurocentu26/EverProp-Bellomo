@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -40,7 +41,7 @@ function probe(id, sha, request) {
   return reply;
 }
 
-function checkedRuntime(sha, fixture) {
+function checkedRuntime(sha, fixture, executor) {
   const status = command("bash", [statusScript, sha], {
     env: { ...process.env, E2E_GEMINI_PRIVATE_QA: "1", E2E_GEMINI_VERIFY_FIXTURE_DB: "1" },
   });
@@ -50,7 +51,7 @@ function checkedRuntime(sha, fixture) {
   if (!runtimeLine) throw new Error("STAGING_RUNTIME_DIAGNOSTIC_FAILED");
   const runtime = JSON.parse(runtimeLine.slice("staging-runtime ".length));
   if (runtime.matchesExpected !== true || runtime.api !== sha || runtime.worker !== sha || runtime.panel !== sha ||
-      runtime.panelOrigin !== "https://staging.everprop.app") throw new Error("STAGING_RUNTIME_NOT_VERIFIED");
+      runtime.panelOrigin !== "https://staging.everprop.app" || !hex.test(runtime.generation)) throw new Error("STAGING_RUNTIME_NOT_VERIFIED");
 
   if (fixture.commit !== sha || fixture.provider !== "gemini" || !hex.test(fixture.fixtureFingerprint)) {
     throw new Error("STAGING_FIXTURE_DATABASE_NOT_VERIFIED");
@@ -70,7 +71,8 @@ function checkedRuntime(sha, fixture) {
       caseWorker = true;
     }
   }
-  return { runtime, caseWorker };
+  const generation = createHash("sha256").update([runtime.generation, executor, fixture.fixtureFingerprint].join(":")).digest("hex");
+  return { runtime: { ...runtime, generation }, caseWorker };
 }
 
 try {
@@ -88,7 +90,7 @@ try {
   let reply;
   if (["preflight", "prepare", "prepareAdvisor", "observeAdvisor"].includes(request.op)) {
     const observation = probe(id, sha, { profile: "staging", op: "preflight", runId: request.runId });
-    const readiness = checkedRuntime(sha, observation);
+    const readiness = checkedRuntime(sha, observation, id);
     if (request.op === "preflight") {
       reply = { provider: observation.provider, model: observation.model, commit: sha, ...readiness };
     } else if ((request.case?.fixtures?.now !== undefined || observation.workerFixtureCases?.includes(request.case?.id)) && !readiness.caseWorker) {

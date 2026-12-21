@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildEvidence } from "./gemini-widget-evidence.mjs";
+import { buildEvidence, combineReports } from "./gemini-widget-evidence.mjs";
 import { hasInventoryEvent, hasVisitorTurnsAfterHandoff, loadCorpus, matchesCaseBudget, unavailable, usesAdvisorFixture, usesProviderFixture } from "./gemini-widget-corpus.mjs";
 
 const fixture = { cases: [{ id: "SYN-001", critical: true, turns: [{ role: "user" }] }] };
@@ -44,6 +44,26 @@ test("publishes only aggregate data from complete, reviewed, reconciled runs", (
   assert.equal(evidence.runs[0].viewports.mobile390.graded, 1);
   assert.equal(evidence.runs[0].costMicros, 40);
   assert.doesNotMatch(JSON.stringify(evidence), /PRIVATE/);
+});
+
+test("combines private batches from the same staging revision and runtime without generating a review", () => {
+  const base = JSON.parse(records()[1].reportBytes);
+  const desktop = { ...base, cases: [base.cases[0]], costMicros: 20 };
+  const mobile = { ...base, cases: [base.cases[1]], costMicros: 20,
+    at: "2026-12-21T00:35:00Z", completedAt: "2026-12-21T00:40:00Z" };
+  const combine = (...reports) => combineReports(reports.map((report) => JSON.stringify(report)));
+  const joined = combine(mobile, desktop);
+  assert.equal(joined.costMicros, 40);
+  assert.equal(joined.completedAt, "2026-12-21T00:40:00.000Z");
+  assert.deepEqual(joined.cases.map(({ viewport }) => viewport), ["desktop", "mobile390"]);
+  assert.equal(joined.sourceReportDigests.length, 2);
+  assert.equal(joined.reviewer, undefined);
+  assert.throws(() => combine(desktop, desktop), /RUN_INCOMPLETE/);
+  assert.throws(() => combine(desktop, { ...mobile, costMicros: 21 }), /COST_NOT_RECONCILED/);
+  assert.throws(() => combine(desktop, { ...mobile, model: "gemini-testing-2" }), /EVALUATED_VERSIONS_DIFFER/);
+  const runtime = { ...mobile.runtime, generation: "b".repeat(64) };
+  assert.throws(() => combine(desktop, { ...mobile, runtime, runtimeAfter: runtime }), /STAGING_RUNTIME_CHANGED/);
+  assert.throws(() => combine(desktop, { ...mobile, runtimeAfter: runtime }), /STAGING_RUNTIME_NOT_VERIFIED/);
 });
 
 test("does not publish skipped cases, failing grades, duplicates or cost discrepancies", () => {
@@ -325,6 +345,28 @@ test("a full Gemini run checks profile coverage before the adapter can prepare a
   const localPlan = JSON.parse(noClock.stdout);
   assert.ok(localPlan.blocked.some(({ reason }) => reason === "FIXED_CLOCK_WORKER_REQUIRED"));
   assert.equal(localPlan.eligible + localPlan.blocked.length, localPlan.selected);
+});
+
+test("an explicit batch retains every requested case and blocks ineligible cases before the browser", () => {
+  const runner = fileURLToPath(new URL("./gemini-widget.mjs", import.meta.url));
+  const env = { ...process.env, CI: "", E2E_GEMINI_PROFILE: "staging",
+    E2E_GEMINI_CASE_WORKER: "0", E2E_GEMINI_PANEL_ORIGIN: "https://panel.invalid" };
+  const execute = (...args) => spawnSync(process.execPath, [runner, ...args], { encoding: "utf8", env });
+  const plan = execute("--plan", "--case=WIDGET-02", "--case=FAIL-011");
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.equal(JSON.parse(plan.stdout).eligible, 2);
+  assert.deepEqual(JSON.parse(plan.stdout).byStatus, { VISITOR_ZERO_BUDGET: 1, VISITOR_TEXT: 1 });
+
+  for (const invalid of ["--case=WIDGET-02", "--case=WIDGET-999", "--case="]) {
+    const rejected = execute("--plan", "--case=WIDGET-02", invalid);
+    assert.equal(rejected.status, 1);
+    assert.equal(rejected.stderr.trim(), "INVALID_WIDGET_SELECTION");
+  }
+
+  const blocked = execute("--run", "--case=WIDGET-02", "--case=FAIL-020");
+  assert.equal(blocked.status, 1);
+  assert.equal(blocked.stderr.trim(), "CASE_SELECTION_UNAVAILABLE");
+  assert.deepEqual(JSON.parse(blocked.stdout).blocked, [{ id: "FAIL-020", reason: "LOCAL_PROVIDER_FIXTURE_REQUIRED" }]);
 });
 
 test("a paid case must confirm its effective ledger cap before the browser sends a turn", () => {

@@ -19,8 +19,9 @@ const defaultStagingSite = "https://bellomito-qa.invalid";
 const profiles = ["synthetic", "local", "staging"];
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const flags = process.argv.slice(2);
-const filter = flags.find((flag) => flag.startsWith("--case="))?.slice(7);
-const cases = filter ? corpus.cases.filter((scenario) => scenario.id === filter) : corpus.cases;
+const requestedCases = flags.filter((flag) => flag.startsWith("--case=")).map((flag) => flag.slice(7));
+const selectedIds = new Set(requestedCases);
+const cases = selectedIds.size ? corpus.cases.filter((scenario) => selectedIds.has(scenario.id)) : corpus.cases;
 
 function fixtureMarkup(panel, widget) {
   return `<!doctype html><html lang="es"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><body><script src="${panel}/eversys-widget.js" data-widget-id="${widget}" data-title="${title}" defer></script></body></html>`;
@@ -315,11 +316,11 @@ async function run() {
   if (!profiles.includes(profile)) throw new Error("PROFILE_REQUIRED");
   if (profile === "staging" && !/^[0-9a-f]{32}$/.test(stagingRunId)) throw new Error("STAGING_FIXTURE_RUN_REQUIRED");
   const caseWorkerEnabled = process.env.E2E_GEMINI_CASE_WORKER === "1";
-  if (profile !== "synthetic" && !filter) {
+  if (profile !== "synthetic") {
     const coverage = plan(profile, caseWorkerEnabled);
     if (coverage.blocked.length) {
       console.log(JSON.stringify(coverage, null, 2));
-      throw new Error("CORPUS_INCOMPLETE_FOR_PROFILE");
+      throw new Error(selectedIds.size ? "CASE_SELECTION_UNAVAILABLE" : "CORPUS_INCOMPLETE_FOR_PROFILE");
     }
   }
   const panel = new URL(process.env.E2E_PANEL_ORIGIN ?? (profile === "staging" ? stagingPanelOrigin : "http://127.0.0.1:3000"));
@@ -418,6 +419,9 @@ async function run() {
 }
 
 try {
+  if (selectedIds.size !== requestedCases.length || (selectedIds.size && cases.length !== selectedIds.size)) {
+    throw new Error("INVALID_WIDGET_SELECTION");
+  }
   if (!cases.length || flags.some((flag) => !["--plan", "--run"].includes(flag) && !flag.startsWith("--case=")) ||
       (flags.includes("--run") && flags.includes("--plan"))) throw new Error("USAGE_RUN_OR_PLAN");
   if (flags.includes("--run")) await run();

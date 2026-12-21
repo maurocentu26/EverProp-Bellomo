@@ -10,11 +10,10 @@ die() { printf 'ERROR [staging QA report]: %s\n' "$*" >&2; exit 1; }
 revision=$1
 destination=$2
 case_id=${3:-WIDGET-01}
-case "$case_id" in
-    WIDGET-01) marker_name="paid-attempt-$revision" ;;
-    FAIL-011|FAIL-020|WIDGET-02) marker_name="case-attempt-$case_id-$revision" ;;
-    *) die 'caso no admitido' ;;
-esac
+kit=$(cd "$(dirname "$0")" && pwd)
+source "$kit/staging-gemini-widget-selection.sh"
+qa_widget_selection "$case_id" "$revision" || die 'caso o lote no admitido'
+marker_name=$qa_marker
 state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
 work="$state/widget-runs"
 [[ $destination == /tmp/everprop-staging-qa-widget-report && -d $destination && ! -L $destination ]] ||
@@ -32,16 +31,24 @@ marker="$work/$marker_name"
 attempt=$(cat "$marker")
 [[ $attempt == "$work"/attempt.* && ${attempt#"$work"/} =~ ^attempt\.[A-Za-z0-9]{8}$ && -d $attempt &&
     ! -L $attempt && -O $attempt && $(stat -c %a -- "$attempt") == 700 ]] || die 'el intento no corresponde a QA privado'
+if [[ -e $attempt/selected-cases || $qa_batch == true ]]; then
+    [[ -f $attempt/selected-cases && ! -L $attempt/selected-cases && -O $attempt/selected-cases ]] ||
+        die 'falta la selección acreditada del lote'
+    [[ $(printf '%s\n' "${qa_cases[@]}" | LC_ALL=C sort) == "$(cat "$attempt/selected-cases")" ]] ||
+        die 'solicitar el informe con la misma selección del lote'
+fi
 reports=("$attempt"/everprop-widget-eval-*/private-report.json)
 [[ ${#reports[@]} == 1 ]] || die 'no se encontró exactamente un informe'
 report=${reports[0]}
 report_dir=$(dirname "$report")
 [[ -f $report && ! -L $report && -O $report && ! -L $report_dir ]] || die 'el informe no corresponde al directorio privado'
 files=(private-report.json)
-for screenshot in "$case_id-desktop.png" "$case_id-mobile390.png"; do
-    if [[ -f $report_dir/$screenshot && ! -L $report_dir/$screenshot && -O $report_dir/$screenshot ]]; then
-        files+=("$screenshot")
-    fi
+for selected in "${qa_cases[@]}"; do
+    for screenshot in "$selected-desktop.png" "$selected-mobile390.png" "$selected-desktop-takeover.png" "$selected-mobile390-takeover.png"; do
+        if [[ -f $report_dir/$screenshot && ! -L $report_dir/$screenshot && -O $report_dir/$screenshot ]]; then
+            files+=("$screenshot")
+        fi
+    done
 done
 
 archive=$(mktemp "$work/.review.XXXXXXXX")

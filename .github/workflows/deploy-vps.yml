@@ -69,6 +69,11 @@ on:
           - FAIL-020
           - WIDGET-01
           - WIDGET-02
+      qa_widget_batch:
+        description: "Hasta seis casos separados por comas (opcional)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -103,6 +108,7 @@ jobs:
           STAGING_GEMINI_PREFLIGHT: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_gemini_preflight }}
           QA_WIDGET_REVISION: ${{ inputs.qa_widget_revision }}
           QA_WIDGET_CASE: ${{ inputs.qa_widget_case }}
+          QA_WIDGET_BATCH: ${{ inputs.qa_widget_batch }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             ENV="$INPUT_ENVIRONMENT"
@@ -152,10 +158,21 @@ jobs:
             exit 1
           fi
           if [[ "$ACTION" == qa-widget || "$ACTION" == qa-widget-report ]]; then
-            if [[ "${QA_WIDGET_CASE:-auto}" == auto ]]; then
+            if [[ -n "$QA_WIDGET_BATCH" ]]; then
+              if [[ "${QA_WIDGET_CASE:-auto}" != auto || ! "$QA_WIDGET_BATCH" =~ ^[A-Z]+-[0-9]+(,[A-Z]+-[0-9]+){0,5}$ ]]; then
+                echo '::error::Ingresá IDs separados por comas y usá la opción auto al seleccionar un lote.'
+                exit 1
+              fi
+              if [[ "$QA_WIDGET_BATCH" =~ (^|,)(FAIL-011|FAIL-020)(,|$) ]]; then
+                echo '::error::Ejecutá FAIL-011 y FAIL-020 por separado para comprobar cero llamadas.'
+                exit 1
+              fi
+              QA_WIDGET_CASE="batch:$QA_WIDGET_BATCH"
+            elif [[ "${QA_WIDGET_CASE:-auto}" == auto ]]; then
               if [[ "$ACTION" == qa-widget ]]; then QA_WIDGET_CASE=FAIL-011; else QA_WIDGET_CASE=WIDGET-01; fi
             fi
-            if [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ || ! "$QA_WIDGET_CASE" =~ ^(FAIL-011|FAIL-020|WIDGET-01|WIDGET-02)$ ]]; then
+            if [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ ||
+                  ( "$QA_WIDGET_CASE" != batch:* && ! "$QA_WIDGET_CASE" =~ ^(FAIL-011|FAIL-020|WIDGET-01|WIDGET-02)$ ) ]]; then
               echo '::error::La prueba privada requiere una revisión completa y un caso admitido.'
               exit 1
             fi

@@ -10,13 +10,13 @@ docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 revision=$1
 case_id=$2
 pack=$3
-case "$case_id" in
-    FAIL-011|FAIL-020) budget=1 ;;
-    WIDGET-01|WIDGET-02) budget=100000 ;;
-    *) die 'caso no admitido' ;;
-esac
-
 kit=$(cd "$(dirname "$0")" && pwd)
+source "$kit/staging-gemini-widget-selection.sh"
+qa_widget_selection "$case_id" "$revision" || die 'caso o lote no admitido'
+budget=100000
+run_timeout=360
+if [[ $case_id == FAIL-011 || $case_id == FAIL-020 ]]; then budget=1; fi
+if [[ $qa_batch == true ]]; then run_timeout=900; fi
 state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
 web_network=everprop-staging-e2e-web
 runtime_project=everprop-staging-e2e-runtime
@@ -31,7 +31,8 @@ flock -n 9 || die 'hay otra operación de QA'
 [[ $(docker_local network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$web_network") == "true|$runtime_project" ]] ||
     die 'la red web de QA no está aislada'
 
-work="$state/widget-runs"
+run_root="$state/widget-runs"
+work="$run_root"
 if [[ -f $state/database-active && ! -L $state/database-active && $(cat "$state/database-active") == "$revision" ]]; then
     work="$work/$revision"
 fi
@@ -124,7 +125,7 @@ export E2E_GEMINI_RUN_ID E2E_GEMINI_RUNTIME_SHA="$revision"
 export E2E_GEMINI_ADAPTER="$kit/staging-gemini-adapter.mjs" E2E_GEMINI_PROFILE=staging
 export E2E_PANEL_ORIGIN=https://staging.everprop.app E2E_GEMINI_MAX_COST_MICROS="$budget"
 export PLAYWRIGHT_PATH="$attempt/host/browser.mjs" TMPDIR="$attempt"
-if [[ $case_id == FAIL-020 ]]; then export E2E_GEMINI_CASE_WORKER=1; fi
+if [[ $case_id == FAIL-020 || $qa_batch == true ]]; then export E2E_GEMINI_CASE_WORKER=1; fi
 
 generation() {
     printf '%s\n' '{"profile":"staging","op":"preflight"}' | "$node" "$E2E_GEMINI_ADAPTER" |
@@ -155,41 +156,66 @@ git -C "$checkout" checkout -q --detach "$revision"
 [[ $(git -C "$checkout" rev-parse HEAD) == "$revision" && -z $(git -C "$checkout" status --porcelain) ]] ||
     die 'el código no corresponde al SHA acreditado'
 
-marker="$work/case-attempt-$case_id-$revision"
-if [[ $case_id == WIDGET-01 ]]; then marker="$work/paid-attempt-$revision"; fi
+runner="$checkout/everprop-api/tests/e2e/gemini-widget.mjs"
+case_args=()
+for selected in "${qa_cases[@]}"; do case_args+=("--case=$selected"); done
+marker="$work/$qa_marker"
+if [[ $qa_batch == true ]]; then
+    plan=$("$node" "$runner" --plan "${case_args[@]}") || die 'el runner rechazó la selección del lote'
+    "$node" --input-type=module -e '
+        const plan = JSON.parse(process.argv[1]);
+        if (plan.profile !== "staging" || !plan.selected || plan.eligible !== plan.selected) {
+            console.error(JSON.stringify(plan.blocked));
+            process.exit(1);
+        }
+    ' "$plan" || die 'el lote incluye un caso sin fixture verificado'
+    printf '%s\n' "${qa_cases[@]}" | LC_ALL=C sort > "$attempt/selected-cases"
+fi
 if [[ $case_id == FAIL-011 ]]; then
     [[ ! -L $quota_proof && ! -L $marker ]] || die 'la evidencia de cuota debe ser privada'
     : > "$quota_proof"
     printf '%s\n' "$attempt" > "$marker"
 else
+    for selected in "${qa_cases[@]}"; do
+        if qa_case_reserved "$run_root" "$revision" "$selected"; then
+            die "$selected ya tiene un intento previo o sin conciliar"
+        fi
+    done
     (set -o noclobber; printf '%s\n' "$attempt" > "$marker") ||
         die 'este caso ya tiene un intento para la revisión. Revisar su informe y consumo antes de repetir.'
 fi
 result=0
-timeout 360s "$node" "$checkout/everprop-api/tests/e2e/gemini-widget.mjs" --run "--case=$case_id" || result=$?
+timeout "$run_timeout" "$node" "$runner" --run "${case_args[@]}" || result=$?
 after=$(generation) || die 'no se pudo verificar el runtime al finalizar'
 [[ $before == "$after" ]] || die 'el runtime de QA cambió durante la corrida'
 
-"$node" --input-type=module - "$attempt" "$case_id" "$revision" <<'JS'
+"$node" --input-type=module - "$attempt" "$revision" "$qa_batch" "${qa_cases[@]}" <<'JS'
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [attempt, caseId, revision] = process.argv.slice(2);
+const [attempt, revision, batch, ...caseIds] = process.argv.slice(2);
 const directories = readdirSync(attempt).filter((name) => name.startsWith("everprop-widget-eval-"));
 assert.equal(directories.length, 1, "Falta el informe privado");
 const report = JSON.parse(readFileSync(join(attempt, directories[0], "private-report.json"), "utf8"));
 assert.equal(report.commit, revision);
 assert.equal(report.environment, "staging");
-assert.deepEqual(report.cases.map((entry) => entry.viewport).sort(), ["desktop", "mobile390"]);
+const expected = caseIds.flatMap((id) => ["desktop", "mobile390"].map((viewport) => `${id}:${viewport}`));
+assert.deepEqual(report.cases.map(({ id, viewport }) => `${id}:${viewport}`).sort(), expected.sort());
+if (batch === "true") {
+  const unstarted = caseIds.filter((id) => report.cases.filter((entry) => entry.id === id).every((entry) =>
+    entry.result === "NOT_RUN" && ["BUDGET_REACHED", "UNRECONCILED_RUN"].includes(entry.reason) &&
+    entry.usage === undefined && entry.runs === undefined && entry.screenshot === undefined));
+  if (unstarted.length) writeFileSync(join(attempt, "unstarted-cases"), unstarted.join("\n") + "\n", { mode: 0o600, flag: "wx" });
+}
 for (const entry of report.cases) {
+  const caseId = entry.id;
   if (entry.result !== "PENDING_REVIEW") {
     console.log(`staging-qa-widget case=${caseId} viewport=${entry.viewport} result=${entry.result}`);
     for (const reason of [entry.reason, ...(entry.failures ?? [])]) {
       if (/^[A-Z_]{3,75}$/.test(reason ?? "")) console.log(`staging-qa-widget failure=${reason}`);
     }
   }
-  assert.equal(entry.id, caseId);
   assert.equal(entry.result, "PENDING_REVIEW");
   const usage = entry.usage;
   assert.ok(usage);
@@ -198,7 +224,7 @@ for (const entry of report.cases) {
   if (caseId === "FAIL-011" || caseId === "FAIL-020") {
     assert.equal(usage.calls, 0);
     assert.equal(usage.committedMicros, 0);
-  } else {
+  } else if (batch === "false") {
     assert.ok(usage.calls > 0 && usage.committedMicros > 0);
   }
   console.log(`staging-qa-widget case=${caseId} viewport=${entry.viewport} result=${entry.result} calls=${usage.calls} cost_micro_usd=${usage.committedMicros}`);
