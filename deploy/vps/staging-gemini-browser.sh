@@ -24,27 +24,8 @@ IFS='|' read -r running project dir ports networks ip <<< "$gateway_info"
 [[ $running == true && $project == "$gateway" && $dir == "$state/ingress" && $ports == 0 && $networks == 1 &&
     $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die 'el ingreso no corresponde al proxy privado de QA'
 
-digest=$(sha256sum "$kit/staging-gemini-browser.Dockerfile")
-digest=${digest%% *}
-image="everprop-staging-e2e-browser:${digest:0:16}"
-if ! docker_local image inspect "$image" >/dev/null 2>&1; then
-    timeout 300s docker --host unix:///var/run/docker.sock build \
-        --label "everprop.qa.browser.dockerfile=$digest" -t "$image" - < "$kit/staging-gemini-browser.Dockerfile"
-fi
-[[ $(docker_local image inspect --format '{{index .Config.Labels "everprop.qa.browser.dockerfile"}}|{{.Config.User}}' "$image") == "$digest|node" ]] ||
-    die 'la imagen del navegador no coincide con la configuración de QA'
-
-timeout 90s docker --host unix:///var/run/docker.sock run --rm --init --pull never \
-    --network "$web_network" --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --memory 448m --pids-limit 160 --shm-size 128m \
-    --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
-    --tmpfs /home/node:rw,nosuid,nodev,noexec,uid=1000,gid=1000,mode=0700 \
-    --mount "type=bind,source=$ca,target=/qa/ca.pem,readonly" \
+source "$kit/staging-gemini-chromium.sh"
+configure_staging_qa_chromium "$kit" "$web_network" "$ca"
+timeout 90s docker --host unix:///var/run/docker.sock run "${qa_browser_options[@]}" \
     --mount "type=bind,source=$kit/staging-gemini-browser.mjs,target=/qa/smoke.mjs,readonly" \
-    --env "QA_INGRESS_IP=$ip" "$image" sh -ec '
-        db="$HOME/.pki/nssdb"
-        mkdir -p "$db"
-        certutil -N --empty-password -d "sql:$db"
-        certutil -A -d "sql:$db" -n "EverProp QA" -t "C,," -i /qa/ca.pem
-        exec node /qa/smoke.mjs
-    '
+    --env "QA_INGRESS_IP=$ip" "$qa_browser_image" sh -ec "$qa_browser_entry" chromium node /qa/smoke.mjs

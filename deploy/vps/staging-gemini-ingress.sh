@@ -25,6 +25,7 @@ done
 
 source "$kit/staging-gemini-tls.sh"
 prepare_staging_qa_tls "$ingress_dir"
+prepare_staging_qa_tls "$ingress_dir/fixture" fixture
 
 compose_attempted=false
 verified=false
@@ -37,7 +38,7 @@ compose_file="$ingress_dir/staging-gemini-ingress.compose.yaml"
 install -m 0600 -- "$kit/staging-gemini-ingress.compose.yaml" "$compose_file"
 install -m 0644 -- "$kit/staging-gemini-ingress.conf" "$ingress_dir/nginx.conf"
 export E2E_GEMINI_INGRESS_CONFIG
-E2E_GEMINI_INGRESS_CONFIG=$(sha256sum "$ingress_dir/nginx.conf" "$ingress_dir/server.pem" | sha256sum | cut -d' ' -f1)
+E2E_GEMINI_INGRESS_CONFIG=$(sha256sum "$ingress_dir/nginx.conf" "$ingress_dir/server.pem" "$ingress_dir/fixture/server.pem" | sha256sum | cut -d' ' -f1)
 compose() { docker_local compose -f "$compose_file" "$@"; }
 compose_attempted=true
 compose up -d --pull missing --wait --wait-timeout 60

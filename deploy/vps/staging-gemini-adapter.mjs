@@ -76,6 +76,10 @@ function checkedRuntime(sha, fixture) {
 try {
   const request = JSON.parse(readFileSync(0, "utf8"));
   const sha = process.env.E2E_GEMINI_RUNTIME_SHA;
+  const operatorRun = process.env.E2E_GEMINI_RUN_ID;
+  if (operatorRun && request?.runId === undefined && request?.profile === "staging") {
+    request.runId = operatorRun;
+  }
   if (process.env.DEPLOY_ENV !== "staging" || !/^[0-9a-f]{40}$/.test(sha ?? "") ||
       request?.profile !== "staging" || !operations.has(request.op) || !/^[0-9a-f]{32}$/.test(request.runId ?? "")) {
     throw new Error("STAGING_FIXTURE_ADAPTER_INPUT_REJECTED");

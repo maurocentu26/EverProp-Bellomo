@@ -29,9 +29,19 @@ services:
         target: /qa/server-key.pem
         read_only: true
         bind: { create_host_path: false }
+      - type: bind
+        source: ./fixture/server.pem
+        target: /qa/fixture.pem
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./fixture/server-key.pem
+        target: /qa/fixture-key.pem
+        read_only: true
+        bind: { create_host_path: false }
     networks:
       web:
-        aliases: [staging.everprop.app, api-staging.everprop.app]
+        aliases: [staging.everprop.app, api-staging.everprop.app, bellomito-qa.invalid]
 
 networks:
   web:

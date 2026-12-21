@@ -32,6 +32,7 @@ on:
           - qa-ingress
           - qa-fixtures
           - qa-browser
+          - qa-widget
       target:
         description: "Servicios a operar"
         required: true
@@ -51,6 +52,18 @@ on:
         required: false
         type: boolean
         default: false
+      qa_widget_revision:
+        description: "SHA completo de la aplicación privada para qa-widget"
+        required: false
+        type: string
+      qa_widget_case:
+        description: "Caso inicial por el widget privado"
+        required: false
+        type: choice
+        default: FAIL-011
+        options:
+          - FAIL-011
+          - WIDGET-01
 
 permissions:
   contents: read
@@ -82,6 +95,8 @@ jobs:
           INPUT_TARGET: ${{ inputs.target }}
           STAGING_VISIT_FORWARD: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_visit_forward }}
           STAGING_GEMINI_PREFLIGHT: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_gemini_preflight }}
+          QA_WIDGET_REVISION: ${{ inputs.qa_widget_revision }}
+          QA_WIDGET_CASE: ${{ inputs.qa_widget_case }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             ENV="$INPUT_ENVIRONMENT"
@@ -102,7 +117,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -128,6 +143,11 @@ jobs:
           if [[ "$ACTION" == qa-* ]] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
               [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ] || [ "$TARGET" != "all" ]; }; then
             echo '::error::Las acciones de QA requieren la rama candidata, staging y destino all.'
+            exit 1
+          fi
+          if [ "$ACTION" = "qa-widget" ] && { [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ ]] ||
+              [[ "$QA_WIDGET_CASE" != "FAIL-011" && "$QA_WIDGET_CASE" != "WIDGET-01" ]]; }; then
+            echo '::error::qa-widget requiere una revisión completa y un caso admitido.'
             exit 1
           fi
 
@@ -174,6 +194,8 @@ jobs:
       STAGING_VISIT_FORWARD: ${{ needs.resolve.outputs.staging_visit_forward }}
       STAGING_GEMINI_PREFLIGHT: ${{ needs.resolve.outputs.staging_gemini_preflight }}
       WIDGET_FRAME_ANCESTORS: ${{ needs.resolve.outputs.widget_frame_ancestors }}
+      QA_WIDGET_REVISION: ${{ inputs.qa_widget_revision }}
+      QA_WIDGET_CASE: ${{ inputs.qa_widget_case }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -250,6 +272,10 @@ jobs:
           if [ "$ACTION" = "qa-data" ]; then
             bash deploy/vps/staging-gemini-schema.sh > /tmp/artifacts/qa-schema.sql
           fi
+          if [ "$ACTION" = "qa-widget" ]; then
+            git fetch --no-tags --depth=1 origin "$QA_WIDGET_REVISION"
+            printf '%s\n' "$QA_WIDGET_REVISION" | git pack-objects --stdout --revs > /tmp/artifacts/qa-source.pack
+          fi
           if [ "$ACTION" = "deploy" ]; then
             if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then
               docker save "${IMAGE_PREFIX}-api:${SHA}" | gzip -1 > "/tmp/artifacts/img-api-${SHA}.tar.gz"
@@ -280,7 +306,7 @@ jobs:
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
-            qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser) WORK="/tmp/everprop-staging-${ACTION}" ;;
+            qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget) WORK="/tmp/everprop-staging-${ACTION}" ;;
           esac
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
@@ -323,6 +349,11 @@ jobs:
             qa-browser)
               RUN_SCRIPT=deploy/vps/staging-gemini-browser.sh
               ARGS=""
+              ;;
+            qa-widget)
+              scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-source.pack "$DEST:$WORK/qa-source.pack"
+              RUN_SCRIPT=deploy/vps/staging-gemini-widget.sh
+              ARGS="$QA_WIDGET_REVISION $QA_WIDGET_CASE $WORK/qa-source.pack"
               ;;
           esac
 

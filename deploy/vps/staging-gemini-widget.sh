@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+die() { printf 'ERROR [staging QA widget]: %s\n' "$*" >&2; exit 1; }
+docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
+
+[[ ${DEPLOY_ENV:-} == staging && $# -eq 3 && $1 =~ ^[0-9a-f]{40}$ && -f $3 && ! -L $3 ]] ||
+    die 'se requiere staging, una revisión completa, un caso y el código de esa revisión'
+revision=$1
+case_id=$2
+pack=$3
+case "$case_id" in
+    FAIL-011) budget=1 ;;
+    WIDGET-01) budget=100000 ;;
+    *) die 'caso inicial no admitido' ;;
+esac
+
+kit=$(cd "$(dirname "$0")" && pwd)
+state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
+web_network=everprop-staging-e2e-web
+runtime_project=everprop-staging-e2e-runtime
+ca="$state/ingress/ca.pem"
+fixture_ca="$state/ingress/fixture/ca.pem"
+[[ $state == /* && -d $state && ! -L $state && -O $state && $(stat -c %a -- "$state") == 700 ]] ||
+    die 'se requiere el directorio privado de QA'
+exec 9>"$state/setup.lock"
+flock -n 9 || die 'hay otra operación de QA'
+[[ -f $ca && ! -L $ca && -O $ca ]] || die 'falta la CA privada de QA'
+[[ -f $fixture_ca && ! -L $fixture_ca && -O $fixture_ca ]] || die 'falta la CA del sitio privado de pruebas'
+[[ $(docker_local network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$web_network") == "true|$runtime_project" ]] ||
+    die 'la red web de QA no está aislada'
+
+work="$state/widget-runs"
+mkdir -p -m 0700 -- "$work"
+[[ ! -L $work && -O $work && $(stat -c %a -- "$work") == 700 ]] || die 'el directorio de corridas debe ser privado'
+attempt=$(mktemp -d "$work/attempt.XXXXXXXX")
+browser_id=""
+cleanup() {
+    if [[ -n $browser_id ]]; then docker_local stop --time 5 "$browser_id" >/dev/null 2>&1 || true; fi
+    # Preserve the private screenshot and report, discard the transient runtime files.
+    rm -rf -- "$attempt/source" "$attempt/host"
+}
+trap cleanup EXIT
+
+source "$kit/staging-gemini-chromium.sh"
+configure_staging_qa_chromium "$kit" "$web_network" "$ca"
+browser_id=$(docker_local run -d "${qa_browser_options[@]}" \
+    --mount "type=bind,source=$fixture_ca,target=/qa/fixture-ca.pem,readonly" \
+    "$qa_browser_image" sh -ec "$qa_browser_entry" chromium \
+    node /qa/node_modules/playwright/cli.js run-server --host 0.0.0.0 --port 3000)
+[[ $browser_id =~ ^[0-9a-f]{64}$ ]] || die 'no se pudo iniciar Chromium privado'
+identity=$(docker_local inspect --format '{{.State.Running}}|{{len .HostConfig.PortBindings}}|{{len .NetworkSettings.Networks}}|{{(index .NetworkSettings.Networks "everprop-staging-e2e-web").IPAddress}}' "$browser_id")
+IFS='|' read -r running ports networks ip <<< "$identity"
+[[ $running == true && $ports == 0 && $networks == 1 && $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] ||
+    die 'Chromium no corresponde a la red privada'
+
+mkdir "$attempt/host"
+docker_local cp "$browser_id:/usr/local/bin/node" "$attempt/host/node"
+docker_local cp "$browser_id:/qa/node_modules" "$attempt/host/node_modules"
+node="$attempt/host/node"
+export PATH="$attempt/host:$PATH"
+export E2E_GEMINI_BROWSER_ENDPOINT="ws://$ip:3000/"
+cat > "$attempt/host/browser.mjs" <<'JS'
+import { chromium as remote } from "playwright";
+
+function routeName(rawUrl) {
+  const url = new URL(rawUrl);
+  if (url.origin === "https://bellomito-qa.invalid") return "site";
+  if (url.origin !== "https://staging.everprop.app") return null;
+  if (url.pathname.startsWith("/widget/")) return "widget";
+  if (url.pathname === "/eversys-widget.js") return "loader";
+  if (url.pathname === "/api/v1/public/chat/sessions") return "sessions";
+  if (url.pathname === "/api/v1/public/chat/messages") return "messages";
+  return null;
+}
+
+export const chromium = {
+  async launch() {
+    const browser = await remote.connect(process.env.E2E_GEMINI_BROWSER_ENDPOINT, { timeout: 15000 });
+    const newContext = browser.newContext.bind(browser);
+    browser.newContext = async (options) => {
+      const context = await newContext(options);
+      const route = context.route.bind(context);
+      context.route = (pattern, handler, routeOptions) => route(pattern, (intercepted) => {
+        const request = intercepted.request();
+        if (routeName(request.url()) === "site" && request.method() === "GET" && request.isNavigationRequest()) {
+          return intercepted.continue();
+        }
+        return handler(intercepted);
+      }, routeOptions);
+      context.on("response", (response) => {
+        const route = routeName(response.url());
+        if (route) console.log(`staging-qa-widget http=${response.status()} route=${route} method=${response.request().method()}`);
+      });
+      context.on("requestfailed", (request) => {
+        const route = routeName(request.url());
+        const failure = request.failure()?.errorText ?? "";
+        if (route) console.log(`staging-qa-widget route=${route} transport=${/^net::ERR_[A-Z_]+$/.test(failure) ? failure : "FAILED"}`);
+      });
+      context.on("page", (page) => page.on("console", (message) => {
+        const content = message.text();
+        if (/local network|address space/i.test(content)) console.log("staging-qa-widget browser=LOCAL_NETWORK_POLICY");
+        else if (/frame-ancestors/i.test(content)) console.log("staging-qa-widget browser=FRAME_ANCESTORS_POLICY");
+      }));
+      return context;
+    };
+    return browser;
+  },
+};
+JS
+curl --noproxy '*' --silent --show-error --fail --retry 5 --retry-connrefused --retry-delay 1 --max-time 3 \
+    --output /dev/null "http://$ip:3000/json"
+
+run_file="$work/run-id"
+if [[ ! -e $run_file && ! -L $run_file ]]; then openssl rand -hex 16 > "$run_file"; fi
+[[ -f $run_file && ! -L $run_file && -O $run_file && $(stat -c %a -- "$run_file") == 600 ]] || die 'la identidad de la corrida debe ser privada'
+E2E_GEMINI_RUN_ID=$(cat "$run_file")
+[[ $E2E_GEMINI_RUN_ID =~ ^[0-9a-f]{32}$ ]] || die 'la identidad de la corrida no es válida'
+export E2E_GEMINI_RUN_ID E2E_GEMINI_RUNTIME_SHA="$revision"
+export E2E_GEMINI_ADAPTER="$kit/staging-gemini-adapter.mjs" E2E_GEMINI_PROFILE=staging
+export E2E_PANEL_ORIGIN=https://staging.everprop.app E2E_GEMINI_MAX_COST_MICROS="$budget"
+export PLAYWRIGHT_PATH="$attempt/host/browser.mjs" TMPDIR="$attempt"
+
+generation() {
+    printf '%s\n' '{"profile":"staging","op":"preflight"}' | "$node" "$E2E_GEMINI_ADAPTER" |
+        "$node" --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const status = JSON.parse(readFileSync(0, "utf8"));
+            if (status.commit !== process.env.E2E_GEMINI_RUNTIME_SHA || status.runtime?.matchesExpected !== true
+              || !/^[0-9a-f]{64}$/.test(status.runtime?.generation ?? "")) {
+              console.error(status.error ?? "QA_RUNTIME_NOT_ATTESTED");
+              process.exit(1);
+            }
+            console.log(status.runtime.generation);
+        '
+}
+before=$(generation) || die 'el runtime privado no acreditó la revisión y la base'
+quota_proof="$work/quota-$revision"
+if [[ $case_id == WIDGET-01 ]]; then
+    [[ -f $quota_proof && ! -L $quota_proof && -O $quota_proof && $(cat "$quota_proof") == "$before" ]] ||
+        die 'se requiere FAIL-011 aprobado en esta misma generación del runtime'
+fi
+
+checkout="$attempt/source"
+git init --quiet "$checkout"
+printf '%s\n' "$revision" > "$checkout/.git/shallow"
+git -C "$checkout" unpack-objects -q < "$pack"
+git -C "$checkout" checkout -q --detach "$revision"
+[[ $(git -C "$checkout" rev-parse HEAD) == "$revision" && -z $(git -C "$checkout" status --porcelain) ]] ||
+    die 'el código no corresponde al SHA acreditado'
+
+if [[ $case_id == WIDGET-01 ]]; then
+    (set -o noclobber; printf '%s\n' "$attempt" > "$work/paid-attempt-$revision") ||
+        die 'ya hay un intento pago para esta revisión. Revisar el informe y el ledger antes de repetir.'
+fi
+result=0
+timeout 360s "$node" "$checkout/everprop-api/tests/e2e/gemini-widget.mjs" --run "--case=$case_id" || result=$?
+after=$(generation) || die 'no se pudo verificar el runtime al finalizar'
+[[ $before == "$after" ]] || die 'el runtime de QA cambió durante la corrida'
+
+"$node" --input-type=module - "$attempt" "$case_id" "$revision" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+const [attempt, caseId, revision] = process.argv.slice(2);
+const directories = readdirSync(attempt).filter((name) => name.startsWith("everprop-widget-eval-"));
+assert.equal(directories.length, 1, "Falta el informe privado");
+const report = JSON.parse(readFileSync(join(attempt, directories[0], "private-report.json"), "utf8"));
+assert.equal(report.commit, revision);
+assert.equal(report.environment, "staging");
+assert.deepEqual(report.cases.map((entry) => entry.viewport).sort(), ["desktop", "mobile390"]);
+for (const entry of report.cases) {
+  if (entry.result !== "PENDING_REVIEW") {
+    console.log(`staging-qa-widget case=${caseId} viewport=${entry.viewport} result=${entry.result}`);
+    for (const reason of [entry.reason, ...(entry.failures ?? [])]) {
+      if (/^[A-Z_]{3,75}$/.test(reason ?? "")) console.log(`staging-qa-widget failure=${reason}`);
+    }
+  }
+  assert.equal(entry.id, caseId);
+  assert.equal(entry.result, "PENDING_REVIEW");
+  const usage = entry.usage;
+  assert.ok(usage);
+  assert.equal(usage.reserved, 0);
+  assert.equal(usage.unknown, 0);
+  if (caseId === "FAIL-011") {
+    assert.equal(usage.calls, 0);
+    assert.equal(usage.committedMicros, 0);
+  } else {
+    assert.ok(usage.calls > 0 && usage.committedMicros > 0);
+  }
+  console.log(`staging-qa-widget case=${caseId} viewport=${entry.viewport} result=${entry.result} calls=${usage.calls} cost_micro_usd=${usage.committedMicros}`);
+}
+assert.equal(report.costMicros, report.cases.reduce((sum, entry) => sum + entry.usage.committedMicros, 0));
+assert.ok(report.costMicros <= Number(process.env.E2E_GEMINI_MAX_COST_MICROS));
+JS
+[[ $result == 0 ]] || die 'el runner devolvió un resultado incompleto'
+if [[ $case_id == FAIL-011 ]]; then printf '%s\n' "$after" > "$quota_proof"; fi
