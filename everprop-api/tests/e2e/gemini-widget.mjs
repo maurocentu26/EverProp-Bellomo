@@ -7,22 +7,28 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { hasInventoryEvent, loadCorpus, unavailable, usesAdvisorFixture, usesProviderFixture, viewports } from "./gemini-widget-corpus.mjs";
+import { expectsQuotaDenial, hasInventoryEvent, loadCorpus, unavailable, usesAdvisorFixture, usesProviderFixture, verifiedQuotaDenial, viewports } from "./gemini-widget-corpus.mjs";
 
 import { runAdvisorFixture } from "./gemini-widget-advisor.mjs";
 
 const corpus = loadCorpus();
 const apiDir = fileURLToPath(new URL("../../", import.meta.url));
 const title = "Chat sintético de evaluación";
+const defaultStagingSite = "https://bellomito-qa.invalid";
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const flags = process.argv.slice(2);
 const filter = flags.find((flag) => flag.startsWith("--case="))?.slice(7);
 const cases = filter ? corpus.cases.filter((scenario) => scenario.id === filter) : corpus.cases;
 
+function fixtureMarkup(panel, widget) {
+  return `<!doctype html><html lang="es"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><body><script src="${panel}/eversys-widget.js" data-widget-id="${widget}" data-title="${title}" defer></script></body></html>`;
+}
+
 function plan() {
   const byStatus = {};
   for (const scenario of cases) {
-    const status = unavailable(scenario) ?? (usesAdvisorFixture(scenario) ? "LOCAL_ADVISOR_FIXTURE" : usesProviderFixture(scenario) ? "LOCAL_PROVIDER_FIXTURE" :
+    const status = unavailable(scenario) ?? (usesAdvisorFixture(scenario) ? "LOCAL_ADVISOR_FIXTURE" :
+      expectsQuotaDenial(scenario) ? "VISITOR_ZERO_BUDGET" : usesProviderFixture(scenario) ? "LOCAL_PROVIDER_FIXTURE" :
       scenario.fixtures.now ? "VISITOR_FIXED_CLOCK" : hasInventoryEvent(scenario) ? "VISITOR_INVENTORY_EVENT" : "VISITOR_TEXT");
     byStatus[status] = (byStatus[status] ?? 0) + 1;
   }
@@ -75,7 +81,8 @@ async function runCase(browser, target, profile, scenario, viewport) {
   if (reason) return { result: "NOT_RUN", reason };
   const advisorFixture = usesAdvisorFixture(scenario);
   if (advisorFixture && profile !== "synthetic") return { result: "NOT_RUN", reason: "LOCAL_ADVISOR_FIXTURE_REQUIRED" };
-  const providerFixture = usesProviderFixture(scenario);
+  const quotaDenial = profile !== "synthetic" && expectsQuotaDenial(scenario);
+  const providerFixture = !quotaDenial && usesProviderFixture(scenario);
   if (providerFixture && (profile !== "synthetic" || !target.fixedClock)) {
     return { result: "NOT_RUN", reason: "LOCAL_PROVIDER_FIXTURE_REQUIRED" };
   }
@@ -86,7 +93,9 @@ async function runCase(browser, target, profile, scenario, viewport) {
   }
   const slug = `e2e-gemini-${randomBytes(10).toString("hex")}`;
   const fixture = useProbe(profile, "prepare", { slug, case: scenario, origin: target.panel, site: target.site });
-  if (!UUID.test(fixture.widget) || (profile === "staging" && fixture.localSelector)) throw new Error("INVALID_WIDGET_FIXTURE");
+  if (!UUID.test(fixture.widget) || (profile === "staging" && fixture.localSelector !== false)) throw new Error("INVALID_WIDGET_FIXTURE");
+  if (quotaDenial && fixture.monthlyCapMicros !== 0) throw new Error("ZERO_BUDGET_NOT_CONFIGURED");
+  const fixturePage = `${target.site}/${fixture.widget}`;
   const context = await browser.newContext({ viewport, serviceWorkers: "block", httpCredentials: target.credentials });
   const replies = [];
   const stored = [];
@@ -101,8 +110,15 @@ async function runCase(browser, target, profile, scenario, viewport) {
   };
   try {
     await context.route("**/*", (route) => {
-      const url = new URL(route.request().url());
-      if (![target.site, target.panel].includes(url.origin)) return route.abort();
+      const request = route.request();
+      const url = new URL(request.url());
+      if (target.inlineFixture && url.href === fixturePage && request.method() === "GET" && request.isNavigationRequest()) {
+        return route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: fixtureMarkup(target.panel, fixture.widget),
+        });
+      }
+      if (url.origin !== target.panel && !(url.href === fixturePage && request.method() === "GET")) return route.abort();
       if (fixture.localSelector && url.origin === target.panel && url.pathname.startsWith("/api/v1/public/chat/")) {
         return route.continue({ headers: { ...route.request().headers(), "x-everprop-tenant": slug } });
       }
@@ -118,7 +134,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
       const screenshot = await capture().catch(() => null);
       return screenshot ? { ...details, screenshot } : { result: "FAIL", reason: "SCREENSHOT_NOT_CAPTURED" };
     }
-    await visitor.goto(`${target.site}/${fixture.widget}`);
+    await visitor.goto(fixturePage);
     await visitor.getByRole("button", { name: title }).click();
     const chat = visitor.frameLocator("#eversys-widget-frame");
     const input = chat.getByPlaceholder("Escribí tu consulta…");
@@ -129,7 +145,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
       response.request().method() === "POST" && response.url() === `${target.panel}/api/v1/public/chat/${endpoint}`);
     let session;
     for (const [index, turn] of scenario.turns.entries()) {
-      if (turn.role === "system_event" && providerFixture) {
+      if (turn.role === "system_event" && (providerFixture || quotaDenial)) {
         replies[index] = [];
         stored[index] = false;
         continue;
@@ -186,8 +202,12 @@ async function runCase(browser, target, profile, scenario, viewport) {
     if (runCost !== snapshot.usage.committedMicros || snapshot.usage.reserved > 0 || snapshot.usage.unknown > 0) {
       failures.push("USAGE_NOT_RECONCILED");
     }
-    if (profile !== "synthetic" && (!snapshot.runs.some((run) => run.gemini && run.inputTokens > 0) ||
-        snapshot.runs.some((run) => !run.gemini || run.status === "STARTED"))) failures.push("GEMINI_RUN_NOT_VERIFIED");
+    if (quotaDenial) {
+      if (!verifiedQuotaDenial({ ...snapshot, persistence: snapshot.facts })) failures.push("QUOTA_DENIAL_NOT_VERIFIED");
+    } else if (profile !== "synthetic" && (!snapshot.runs.some((run) => run.gemini && run.inputTokens > 0) ||
+        snapshot.runs.some((run) => !run.gemini || run.providerFixture !== false || run.status === "STARTED"))) {
+      failures.push("GEMINI_RUN_NOT_VERIFIED");
+    }
     if (profile !== "synthetic" && expectedClock &&
         (!snapshot.runs.length || snapshot.runs.some((run) => run.clockMatched !== true))) failures.push("FIXED_CLOCK_NOT_VERIFIED");
     if (transportOnly && (snapshot.runs.length || snapshot.usage.calls)) failures.push("UNEXPECTED_MODEL_CALL");
@@ -226,7 +246,12 @@ async function run() {
   } : undefined;
   const port = Number(process.env.E2E_GEMINI_SITE_PORT ?? 4000);
   if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw new Error("INVALID_HOST_PORT");
-  const site = `http://127.0.0.1:${port}`;
+  const inlineSiteOrigin = profile === "staging" ? process.env.E2E_GEMINI_SITE_ORIGIN ?? defaultStagingSite : undefined;
+  if (profile !== "staging" && process.env.E2E_GEMINI_SITE_ORIGIN !== undefined) throw new Error("FIXTURE_SITE_ORIGIN_REJECTED");
+  const site = new URL(inlineSiteOrigin ?? `http://127.0.0.1:${port}`);
+  if (site.origin === panel.origin || (inlineSiteOrigin !== undefined &&
+      (site.protocol !== "https:" || site.href !== `${site.origin}/` ||
+        ["127.0.0.1", "localhost", "[::1]"].includes(site.hostname)))) throw new Error("FIXTURE_SITE_ORIGIN_REJECTED");
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: apiDir, encoding: "utf8" }).trim();
   if (profile !== "synthetic" && execFileSync("git", ["status", "--porcelain"], { cwd: apiDir, encoding: "utf8" }).trim()) {
     throw new Error("CLEAN_EVALUATED_CHECKOUT_REQUIRED");
@@ -234,20 +259,20 @@ async function run() {
   const budget = Number(process.env.E2E_GEMINI_MAX_COST_MICROS);
   if (profile !== "synthetic" && (!Number.isSafeInteger(budget) || budget < 1)) throw new Error("POSITIVE_BUDGET_REQUIRED");
   const boot = useProbe(profile, "preflight");
+  if (boot.provider !== (profile === "synthetic" ? "disabled" : "gemini")) throw new Error("PROVIDER_PROFILE_MISMATCH");
   if (profile !== "synthetic" && (boot.commit !== sha || !/^gemini-[a-z0-9.-]+$/.test(boot.model) || boot.model === "gemini-widget-fixture")) {
     throw new Error("RUNTIME_COMMIT_OR_MODEL_MISMATCH");
   }
   if (!process.env.PLAYWRIGHT_PATH) throw new Error("PLAYWRIGHT_PATH_REQUIRED");
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
-  const server = http.createServer((request, response) => {
+  // A real loopback response gives the local fixture the address space Chromium needs to reach the loopback panel.
+  const server = inlineSiteOrigin === undefined ? http.createServer((request, response) => {
     const widget = request.url.slice(1);
-    if (!UUID.test(widget)) return response.writeHead(404).end();
-    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
-      `<!doctype html><html lang="es"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><body><script src="${panel.origin}/eversys-widget.js" data-widget-id="${widget}" data-title="${title}" defer></script></body></html>`,
-    );
-  }).listen(port, "127.0.0.1");
-  await once(server, "listening");
-  const browser = await chromium.launch().catch((error) => { server.close(); throw error; });
+    if (request.method !== "GET" || !UUID.test(widget)) return response.writeHead(404).end();
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(fixtureMarkup(panel.origin, widget));
+  }).listen(port, "127.0.0.1") : null;
+  if (server) await once(server, "listening");
+  const browser = await chromium.launch().catch((error) => { server?.close(); throw error; });
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-widget-eval-"));
   fs.chmodSync(directory, 0o700);
   const output = path.join(directory, "private-report.json");
@@ -264,7 +289,7 @@ async function run() {
         else {
           const screenshot = path.join(directory, `${scenario.id}-${viewport}.png`);
           try {
-            details = await runCase(browser, { site, panel: panel.origin, credentials: basic, screenshot, fixedClock: process.env.E2E_GEMINI_CASE_WORKER === "1" }, profile, scenario, viewports[viewport]);
+            details = await runCase(browser, { site: site.origin, inlineFixture: !server, panel: panel.origin, credentials: basic, screenshot, fixedClock: process.env.E2E_GEMINI_CASE_WORKER === "1" }, profile, scenario, viewports[viewport]);
           } catch (error) {
             const reason = /^[A-Z_]{3,60}$/.test(error.message) ? error.message : "WIDGET_OR_OBSERVER_FAILED";
             details = { result: "FAIL", reason, screenshot: fs.existsSync(screenshot) ? path.basename(screenshot) : null };
@@ -273,7 +298,8 @@ async function run() {
           }
         }
         cost += details.usage?.committedMicros ?? 0;
-        if (profile !== "synthetic" && (details.usage?.unknown || details.usage?.reserved || details.failures?.includes("USAGE_NOT_RECONCILED"))) {
+        if (profile !== "synthetic" && (details.usage?.unknown || details.usage?.reserved ||
+            details.failures?.some((failure) => ["USAGE_NOT_RECONCILED", "QUOTA_DENIAL_NOT_VERIFIED"].includes(failure)))) {
           stopPaidCases = true;
         }
         report.cases.push({ id: scenario.id, viewport, critical: Boolean(scenario.critical), ...details });
@@ -283,7 +309,7 @@ async function run() {
   } finally {
     fs.writeFileSync(output, JSON.stringify({ ...report, completedAt: new Date().toISOString(), costMicros: cost }, null, 2), { mode: 0o600, flag: "wx" });
     await browser.close();
-    server.close();
+    server?.close();
     console.log(`Informe privado: ${output}`);
   }
   if (report.cases.some((scenario) => !["SYNTHETIC_PASS", "DETERMINISTIC_PASS", "PENDING_REVIEW"].includes(scenario.result))) process.exitCode = 1;

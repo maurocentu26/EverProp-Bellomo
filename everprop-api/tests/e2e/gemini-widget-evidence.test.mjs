@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { buildEvidence } from "./gemini-widget-evidence.mjs";
 import { hasInventoryEvent, loadCorpus, unavailable, usesAdvisorFixture, usesProviderFixture } from "./gemini-widget-corpus.mjs";
 
@@ -51,6 +53,21 @@ test("the plan retains non-widget events and unscheduled cases with a visible re
   assert.equal(unavailable(corpus.cases.find((scenario) => scenario.id === "SEC-006")), "REQUIRES_NON_WIDGET_EVENT");
   assert.equal(unavailable(corpus.cases.find((scenario) => scenario.id === "SEC-021")), "SECURITY_FIXTURE_NOT_SCHEDULED");
   assert.equal(unavailable(corpus.cases.find((scenario) => scenario.id === "WIDGET-01")), null);
+});
+
+test("the browser runner schedules quota denial and rejects a loopback fixture in staging", () => {
+  const runner = fileURLToPath(new URL("./gemini-widget.mjs", import.meta.url));
+  const plan = spawnSync(process.execPath, [runner, "--plan", "--case=FAIL-011"], { encoding: "utf8" });
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.deepEqual(JSON.parse(plan.stdout).byStatus, { VISITOR_ZERO_BUDGET: 1 });
+
+  const rejected = spawnSync(process.execPath, [runner, "--run", "--case=WIDGET-01"], {
+    encoding: "utf8",
+    env: { ...process.env, CI: "", E2E_GEMINI_PROFILE: "staging", E2E_PANEL_ORIGIN: "https://panel.invalid",
+      E2E_GEMINI_SITE_ORIGIN: "http://127.0.0.1:4000", E2E_GEMINI_SITE_PORT: "4000" },
+  });
+  assert.equal(rejected.status, 1);
+  assert.equal(rejected.stderr.trim(), "FIXTURE_SITE_ORIGIN_REJECTED");
 });
 
 test("explicit fixture modes cover clock, dialect, inventory, provider and advisor cases without upgrading unsupported events", () => {

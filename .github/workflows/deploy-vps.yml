@@ -110,7 +110,7 @@ jobs:
 
           WIDGET_FRAME_ANCESTORS="'self'"
           if [ "$GITHUB_REF" = "refs/heads/ticket/EVP-331-candidata-staging" ]; then
-            WIDGET_FRAME_ANCESTORS="'self' http://127.0.0.1:4000"
+            WIDGET_FRAME_ANCESTORS="'self' https://bellomito-qa.invalid"
           fi
 
           if [ "$ENV" = "production" ]; then
