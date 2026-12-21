@@ -68,18 +68,22 @@ fi
 [[ $app_key =~ ^base64:[A-Za-z0-9+/]{43}=$ ]] || die 'la clave de aplicación de QA no tiene el formato esperado'
 
 private_config=$(mktemp "$runtime_dir/.runtime-env.XXXXXXXX")
+provider_diagnostic=$(mktemp "$runtime_dir/.provider-diagnostic.XXXXXXXX")
 compose_attempted=false
 runtime_verified=false
 cleanup() {
-    rm -f -- "$private_config"
+    rm -f -- "$private_config" "$provider_diagnostic"
     if [[ $compose_attempted == true && $runtime_verified != true ]]; then
         compose stop >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT
 printf 'APP_KEY=%s\nDB_PASSWORD=%s\n' "$app_key" "$db_password" > "$private_config"
-docker_local exec -i -e E2E_GEMINI_RUNTIME_OPERATION=provider --workdir /var/www/html "$source_api" php -d display_errors=0 \
-    < "$kit/staging-gemini-runtime-config.php" >> "$private_config" 2>/dev/null || die 'la configuración autorizada de Gemini en staging no está disponible'
+if ! docker_local exec -i -e E2E_GEMINI_RUNTIME_OPERATION=provider --workdir /var/www/html "$source_api" php -d display_errors=0 \
+    < "$kit/staging-gemini-runtime-config.php" >> "$private_config" 2> "$provider_diagnostic"; then
+    reason=$(grep -m1 -E '^QA_RUNTIME_[A-Z_]+$' "$provider_diagnostic" || true)
+    die "la configuración autorizada de Gemini en staging no está disponible${reason:+ ($reason)}"
+fi
 unset app_key db_password
 config_fields=$(cut -d= -f1 "$private_config" | paste -sd, -)
 [[ $config_fields == 'APP_KEY,DB_PASSWORD,GEMINI_API_KEY,AGENT_LLM_MODEL,GEMINI_INPUT_MICROS_PER_TOKEN,GEMINI_OUTPUT_MICROS_PER_TOKEN,GEMINI_BUDGET_USD' ]] ||
