@@ -304,6 +304,7 @@ final class WidgetEvalProbe
                 'costMicros' => (int) round((float) $row->estimated_cost * 1_000_000),
                 'gemini' => $row->model_provider === 'gemini' && $row->model_name === $model,
                 'providerFixture' => $row->model_provider === 'gemini' && $row->model_name === WidgetEvalProviderFixtures::MODEL,
+                'knowledgeUnavailable' => ($trace['knowledge_unavailable'] ?? false) === true,
                 'retryWaitMs' => $trace['retry_wait_ms'] ?? null,
                 'clockMatched' => $expectedClock === null ? null : CarbonImmutable::parse($row->started_at, 'UTC')->equalTo($expectedClock),
                 'tools' => $tools, 'guard' => array_values(array_filter(array_map($this->code(...), $trace['guard'] ?? []))),
@@ -324,8 +325,7 @@ final class WidgetEvalProbe
             $expectedHashes = array_map(fn ($candidate) => hash('sha256', app(ToolExecutions::class)->canonical($candidate), true),
                 $check['candidates']);
             $run = $rows->firstWhere('input_sequence', $check['sequence']);
-            $match = $run !== null && $executions->contains(fn ($execution) =>
-                $execution->tool_name === $check['tool'] && $execution->status === 'SUCCEEDED' &&
+            $match = $run !== null && $executions->contains(fn ($execution) => $execution->tool_name === $check['tool'] && $execution->status === 'SUCCEEDED' &&
                 (string) $execution->run_id === (string) $run->id &&
                 in_array($execution->arguments_sha256, $expectedHashes, true));
             $argumentChecks[] = ['tool' => $check['tool'], 'check' => $check['check'], 'passed' => $match];

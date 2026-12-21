@@ -20,6 +20,7 @@ use App\Domain\Conversations\Services\InboundMessageService;
 use App\Domain\Usage\QuotaExceeded;
 use App\Domain\Usage\UsageLedger;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Sleep;
@@ -262,7 +263,19 @@ final class AgentCoordinator
         $history = $this->history($context);
         // The client's newest message, and the one before for follow-ups ("¿y en cuotas?"); search weighs them apart.
         [$query, $previous] = $this->clientMessages($context) + ['', ''];
-        $sources = $this->knowledge->search($context->tenantId, $query, ['PUBLIC'], (int) config('agent.knowledge_top_k'), $previous);
+        try {
+            $sources = $this->knowledge->search($context->tenantId, $query, ['PUBLIC'], (int) config('agent.knowledge_top_k'), $previous);
+        } catch (QueryException $error) {
+            if ($copilot || $channelType !== 'WEB_CHAT') {
+                throw $error;
+            }
+
+            report($error);
+            $trace['knowledge_unavailable'] = true;
+            $context->handoff = ['reason' => 'NO_EVIDENCE', 'summary' => 'No se pudieron consultar las fuentes aprobadas.'];
+
+            return $this->prompts->guardedNotice($this->back($context->tenantId));
+        }
         $trace['sources'] = array_column($sources, 'source_id');
         // Evidence is what the model saw of each approved source: its heading and its excerpt (EVP-113).
         $trace['knowledge'] = array_map(fn (array $s): string => $s['title'].': '.$s['excerpt'], $sources);

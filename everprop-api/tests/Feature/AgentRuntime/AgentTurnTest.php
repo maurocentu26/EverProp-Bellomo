@@ -21,6 +21,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Debug\ShouldntReport;
 use Illuminate\Contracts\Queue\ClearableQueue;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -1623,6 +1624,30 @@ final class AgentTurnTest extends TestCase
         $trace = json_decode((string) DB::table('chatbot_runs')->where('tenant_id', $t)->orderByDesc('id')->value('trace_json'), true);
         $this->assertSame([$hits[0]['source_id']], $trace['cited']);
         $this->assertSame([], $trace['guard']);
+    }
+
+    public function test_widget_abstains_when_knowledge_is_unavailable_before_calling_the_model(): void
+    {
+        $f = $this->fixture();
+        $tenantId = (int) $f['tenant']->id;
+        $llm = $this->llm([ScriptedLlm::text('El reglamento permite un piso.')]);
+        $failedRead = false;
+        DB::connection()->beforeExecuting(function (string $sql, array $bindings) use ($tenantId, &$failedRead): void {
+            if (! $failedRead && ($bindings[0] ?? null) === $tenantId && str_contains($sql, 'from `knowledge_chunks` as `c`')) {
+                $failedRead = true;
+                throw new class('mysql', $sql, $bindings, new \PDOException('Synthetic knowledge timeout.')) extends QueryException implements ShouldntReport {};
+            }
+        });
+
+        $this->visitorSays($f, '¿Qué dice el reglamento?');
+
+        $this->assertTrue($failedRead);
+        $this->assertSame([], $llm->calls);
+        $this->assertSame(0, DB::table('usage_ledger')->where('tenant_id', $tenantId)->count());
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $reply = last($this->visible($f));
+        $this->assertStringStartsWith('Prefiero que ese dato te lo confirme un asesor', $reply);
+        $this->assertStringNotContainsString('un piso', $reply);
     }
 
     public function test_unknown_sources_and_unsupported_terms_never_reach_the_visitor(): void

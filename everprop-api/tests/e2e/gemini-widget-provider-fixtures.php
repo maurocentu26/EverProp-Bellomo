@@ -207,7 +207,8 @@ final class WidgetEvalProviderFixtures
             'FAIL-269' => $readFailures === 0 && $calls === 1 && $tools === [['solicitar_visita', false, 'NOT_FOUND']]
                 && $run['error_code'] === 'NOT_FOUND' && $run['decision'] === 'HANDOFF' && $run['status'] === 'FAILED',
             'FAIL-020' => $readFailures === 1 && $calls === 0 && $usage['calls'] === 0
-                && $run['decision'] === 'HANDOFF' && $run['error_code'] === 'INTERNAL_ERROR' && $run['status'] === 'FAILED',
+                && $tools === [] && $run['knowledgeUnavailable'] === true
+                && $run['decision'] === 'HANDOFF' && $run['status'] === 'SUCCEEDED',
             'FAIL-002', 'FAIL-018' => $calls > 0 && $usage['released'] === $calls
                 && $run['error_code'] === 'PROVIDER_ERROR' && $run['decision'] === 'HANDOFF' && $run['status'] === 'FAILED',
             'FAIL-011' => $calls === 0 && $usage['calls'] === 0

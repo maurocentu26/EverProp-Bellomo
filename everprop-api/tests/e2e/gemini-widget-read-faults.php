@@ -3,10 +3,11 @@
 use App\Domain\AgentRuntime\Tools\ToolError;
 use Illuminate\Contracts\Debug\ShouldntReport;
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /** The worker reports the fixture outcome, without logging exception stacks or query context. */
-final class WidgetEvalReadUnavailable extends RuntimeException implements ShouldntReport {}
+final class WidgetEvalReadUnavailable extends QueryException implements ShouldntReport {}
 
 /** Scope the simulated read failure to one query in the active disposable fixture turn. */
 final class WidgetEvalReadFaults
@@ -61,6 +62,6 @@ final class WidgetEvalReadFaults
         if (in_array($id, ['FAIL-006', 'FAIL-013'], true)) {
             throw new ToolError('TIMEOUT', 'La consulta sintética de catálogo agotó su espera.');
         }
-        throw new WidgetEvalReadUnavailable('Lectura de fixture indisponible.');
+        throw new WidgetEvalReadUnavailable('mysql', $sql, $bindings, new PDOException('Lectura de fixture indisponible.'));
     }
 }
