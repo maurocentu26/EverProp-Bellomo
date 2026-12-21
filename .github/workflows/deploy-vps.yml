@@ -59,13 +59,16 @@ on:
         required: false
         type: string
       qa_widget_case:
-        description: "Caso inicial por el widget privado"
+        description: "Caso del widget privado o informe para recuperar"
         required: false
         type: choice
-        default: FAIL-011
+        default: auto
         options:
+          - auto
           - FAIL-011
+          - FAIL-020
           - WIDGET-01
+          - WIDGET-02
 
 permissions:
   contents: read
@@ -89,6 +92,7 @@ jobs:
       staging_visit_forward: ${{ steps.meta.outputs.staging_visit_forward }}
       staging_gemini_preflight: ${{ steps.meta.outputs.staging_gemini_preflight }}
       widget_frame_ancestors: ${{ steps.meta.outputs.widget_frame_ancestors }}
+      qa_widget_case: ${{ steps.meta.outputs.qa_widget_case }}
     steps:
       - id: meta
         env:
@@ -147,14 +151,14 @@ jobs:
             echo '::error::Las acciones de QA requieren la rama candidata, staging y destino all.'
             exit 1
           fi
-          if [ "$ACTION" = "qa-widget" ] && { [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ ]] ||
-              [[ "$QA_WIDGET_CASE" != "FAIL-011" && "$QA_WIDGET_CASE" != "WIDGET-01" ]]; }; then
-            echo '::error::qa-widget requiere una revisión completa y un caso admitido.'
-            exit 1
-          fi
-          if [ "$ACTION" = "qa-widget-report" ] && [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
-            echo '::error::qa-widget-report requiere una revisión completa.'
-            exit 1
+          if [[ "$ACTION" == qa-widget || "$ACTION" == qa-widget-report ]]; then
+            if [[ "${QA_WIDGET_CASE:-auto}" == auto ]]; then
+              if [[ "$ACTION" == qa-widget ]]; then QA_WIDGET_CASE=FAIL-011; else QA_WIDGET_CASE=WIDGET-01; fi
+            fi
+            if [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ || ! "$QA_WIDGET_CASE" =~ ^(FAIL-011|FAIL-020|WIDGET-01|WIDGET-02)$ ]]; then
+              echo '::error::La prueba privada requiere una revisión completa y un caso admitido.'
+              exit 1
+            fi
           fi
 
           WIDGET_FRAME_ANCESTORS="'self'"
@@ -184,6 +188,7 @@ jobs:
             echo "staging_visit_forward=$STAGING_VISIT_FORWARD"
             echo "staging_gemini_preflight=$STAGING_GEMINI_PREFLIGHT"
             echo "widget_frame_ancestors=$WIDGET_FRAME_ANCESTORS"
+            echo "qa_widget_case=$QA_WIDGET_CASE"
           } >> "$GITHUB_OUTPUT"
 
   deploy:
@@ -204,7 +209,7 @@ jobs:
       STAGING_GEMINI_PREFLIGHT: ${{ needs.resolve.outputs.staging_gemini_preflight }}
       WIDGET_FRAME_ANCESTORS: ${{ needs.resolve.outputs.widget_frame_ancestors }}
       QA_WIDGET_REVISION: ${{ inputs.qa_widget_revision }}
-      QA_WIDGET_CASE: ${{ inputs.qa_widget_case }}
+      QA_WIDGET_CASE: ${{ needs.resolve.outputs.qa_widget_case }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -263,7 +268,7 @@ jobs:
       - name: Empaquetar kit, código e imágenes precompiladas
         run: |
           mkdir -p /tmp/artifacts
-          if [ "$ACTION" = "qa-fixtures" ]; then
+          if [[ "$ACTION" == qa-fixtures || "$ACTION" == qa-release ]]; then
             git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps \
               everprop-api/tests/e2e/gemini-widget-probe.php \
               everprop-api/tests/e2e/gemini-widget-provider-fixtures.php \
@@ -374,7 +379,7 @@ jobs:
               ;;
             qa-widget-report)
               RUN_SCRIPT=deploy/vps/staging-gemini-widget-report.sh
-              ARGS="$QA_WIDGET_REVISION $WORK"
+              ARGS="$QA_WIDGET_REVISION $WORK $QA_WIDGET_CASE"
               ;;
           esac
 

@@ -5,10 +5,16 @@ shopt -s nullglob
 
 die() { printf 'ERROR [staging QA report]: %s\n' "$*" >&2; exit 1; }
 
-[[ ${DEPLOY_ENV:-} == staging && $# -eq 2 && $1 =~ ^[0-9a-f]{40}$ ]] ||
+[[ ${DEPLOY_ENV:-} == staging && ( $# -eq 2 || $# -eq 3 ) && $1 =~ ^[0-9a-f]{40}$ ]] ||
     die 'se requiere staging y la revisión completa de la corrida'
 revision=$1
 destination=$2
+case_id=${3:-WIDGET-01}
+case "$case_id" in
+    WIDGET-01) marker_name="paid-attempt-$revision" ;;
+    FAIL-011|FAIL-020|WIDGET-02) marker_name="case-attempt-$case_id-$revision" ;;
+    *) die 'caso no admitido' ;;
+esac
 state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
 work="$state/widget-runs"
 [[ $destination == /tmp/everprop-staging-qa-widget-report && -d $destination && ! -L $destination ]] ||
@@ -17,13 +23,12 @@ work="$state/widget-runs"
     die 'el estado de QA debe ser privado'
 exec 9>"$state/setup.lock"
 flock -n 9 || die 'hay otra operación de QA'
-marker="$work/paid-attempt-$revision"
-if [[ -f $work/$revision/paid-attempt-$revision ]]; then
+if [[ -f $work/$revision/$marker_name ]]; then
     work="$work/$revision"
-    marker="$work/paid-attempt-$revision"
 fi
+marker="$work/$marker_name"
 [[ -f $marker && ! -L $marker && -O $marker && $(stat -c %a -- "$marker") == 600 ]] ||
-    die 'no se encontró el intento pago'
+    die 'no se encontró el intento de este caso'
 attempt=$(cat "$marker")
 [[ $attempt == "$work"/attempt.* && ${attempt#"$work"/} =~ ^attempt\.[A-Za-z0-9]{8}$ && -d $attempt &&
     ! -L $attempt && -O $attempt && $(stat -c %a -- "$attempt") == 700 ]] || die 'el intento no corresponde a QA privado'
@@ -33,7 +38,7 @@ report=${reports[0]}
 report_dir=$(dirname "$report")
 [[ -f $report && ! -L $report && -O $report && ! -L $report_dir ]] || die 'el informe no corresponde al directorio privado'
 files=(private-report.json)
-for screenshot in WIDGET-01-desktop.png WIDGET-01-mobile390.png; do
+for screenshot in "$case_id-desktop.png" "$case_id-mobile390.png"; do
     if [[ -f $report_dir/$screenshot && ! -L $report_dir/$screenshot && -O $report_dir/$screenshot ]]; then
         files+=("$screenshot")
     fi
@@ -46,4 +51,4 @@ owner=$(stat -c %u -- "$destination")
 group=$(stat -c %g -- "$destination")
 [[ ! -e $destination/review.tar.gz && ! -L $destination/review.tar.gz ]] || die 'ya existe un archivo en el destino'
 install -o "$owner" -g "$group" -m 0600 -- "$archive" "$destination/review.tar.gz"
-printf 'staging-qa-review ready revision=%s files=%s\n' "$revision" "${#files[@]}"
+printf 'staging-qa-review ready revision=%s files=%s case=%s\n' "$revision" "${#files[@]}" "$case_id"

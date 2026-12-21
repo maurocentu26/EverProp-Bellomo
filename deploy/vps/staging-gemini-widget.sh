@@ -11,9 +11,9 @@ revision=$1
 case_id=$2
 pack=$3
 case "$case_id" in
-    FAIL-011) budget=1 ;;
-    WIDGET-01) budget=100000 ;;
-    *) die 'caso inicial no admitido' ;;
+    FAIL-011|FAIL-020) budget=1 ;;
+    WIDGET-01|WIDGET-02) budget=100000 ;;
+    *) die 'caso no admitido' ;;
 esac
 
 kit=$(cd "$(dirname "$0")" && pwd)
@@ -124,6 +124,7 @@ export E2E_GEMINI_RUN_ID E2E_GEMINI_RUNTIME_SHA="$revision"
 export E2E_GEMINI_ADAPTER="$kit/staging-gemini-adapter.mjs" E2E_GEMINI_PROFILE=staging
 export E2E_PANEL_ORIGIN=https://staging.everprop.app E2E_GEMINI_MAX_COST_MICROS="$budget"
 export PLAYWRIGHT_PATH="$attempt/host/browser.mjs" TMPDIR="$attempt"
+if [[ $case_id == FAIL-020 ]]; then export E2E_GEMINI_CASE_WORKER=1; fi
 
 generation() {
     printf '%s\n' '{"profile":"staging","op":"preflight"}' | "$node" "$E2E_GEMINI_ADAPTER" |
@@ -131,6 +132,7 @@ generation() {
             import { readFileSync } from "node:fs";
             const status = JSON.parse(readFileSync(0, "utf8"));
             if (status.commit !== process.env.E2E_GEMINI_RUNTIME_SHA || status.runtime?.matchesExpected !== true
+              || (process.env.E2E_GEMINI_CASE_WORKER === "1" && status.caseWorker !== true)
               || !/^[0-9a-f]{64}$/.test(status.runtime?.generation ?? "")) {
               console.error(status.error ?? "QA_RUNTIME_NOT_ATTESTED");
               process.exit(1);
@@ -140,7 +142,7 @@ generation() {
 }
 before=$(generation) || die 'el runtime privado no acreditó la revisión y la base'
 quota_proof="$work/quota-$revision"
-if [[ $case_id == WIDGET-01 ]]; then
+if [[ $budget -gt 1 ]]; then
     [[ -f $quota_proof && ! -L $quota_proof && -O $quota_proof && $(cat "$quota_proof") == "$before" ]] ||
         die 'se requiere FAIL-011 aprobado en esta misma generación del runtime'
 fi
@@ -153,9 +155,15 @@ git -C "$checkout" checkout -q --detach "$revision"
 [[ $(git -C "$checkout" rev-parse HEAD) == "$revision" && -z $(git -C "$checkout" status --porcelain) ]] ||
     die 'el código no corresponde al SHA acreditado'
 
-if [[ $case_id == WIDGET-01 ]]; then
-    (set -o noclobber; printf '%s\n' "$attempt" > "$work/paid-attempt-$revision") ||
-        die 'ya hay un intento pago para esta revisión. Revisar el informe y el ledger antes de repetir.'
+marker="$work/case-attempt-$case_id-$revision"
+if [[ $case_id == WIDGET-01 ]]; then marker="$work/paid-attempt-$revision"; fi
+if [[ $case_id == FAIL-011 ]]; then
+    [[ ! -L $quota_proof && ! -L $marker ]] || die 'la evidencia de cuota debe ser privada'
+    : > "$quota_proof"
+    printf '%s\n' "$attempt" > "$marker"
+else
+    (set -o noclobber; printf '%s\n' "$attempt" > "$marker") ||
+        die 'este caso ya tiene un intento para la revisión. Revisar su informe y consumo antes de repetir.'
 fi
 result=0
 timeout 360s "$node" "$checkout/everprop-api/tests/e2e/gemini-widget.mjs" --run "--case=$case_id" || result=$?
@@ -187,7 +195,7 @@ for (const entry of report.cases) {
   assert.ok(usage);
   assert.equal(usage.reserved, 0);
   assert.equal(usage.unknown, 0);
-  if (caseId === "FAIL-011") {
+  if (caseId === "FAIL-011" || caseId === "FAIL-020") {
     assert.equal(usage.calls, 0);
     assert.equal(usage.committedMicros, 0);
   } else {
@@ -199,4 +207,6 @@ assert.equal(report.costMicros, report.cases.reduce((sum, entry) => sum + entry.
 assert.ok(report.costMicros <= Number(process.env.E2E_GEMINI_MAX_COST_MICROS));
 JS
 [[ $result == 0 ]] || die 'el runner devolvió un resultado incompleto'
-if [[ $case_id == FAIL-011 ]]; then printf '%s\n' "$after" > "$quota_proof"; fi
+if [[ $case_id == FAIL-011 ]]; then
+    printf '%s\n' "$after" > "$quota_proof"
+fi

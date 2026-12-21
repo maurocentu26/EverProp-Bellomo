@@ -119,7 +119,28 @@ fi
 source "$kit/staging-gemini-tls.sh"
 prepare_staging_qa_tls "$state/ingress"
 install -m 0600 -- "$kit/staging-gemini-runtime.compose.yaml" "$compose_file"
-compose() { docker_local compose --project-name "$project" -f "$compose_file" "$@"; }
+worker_overlay=()
+if [[ -n $release ]]; then
+    source_dir="$(dirname "$(dirname "$kit")")/everprop-api/tests/e2e"
+    export E2E_GEMINI_RELEASE="$runtime_dir/case-worker-$release"
+    install -d -m 0700 -- "$E2E_GEMINI_RELEASE/everprop-api/tests/e2e"
+    worker_sources="$E2E_GEMINI_RELEASE/everprop-api/tests/e2e"
+    worker_files=(gemini-widget-staging-fixtures.php gemini-widget-case-worker.php gemini-widget-database-faults.php
+        gemini-widget-provider-failures.php gemini-widget-provider-fixtures.php)
+    for file in "${worker_files[@]}"; do
+        [[ -f $source_dir/$file && ! -L $source_dir/$file && ! -L $worker_sources/$file ]] ||
+            die "falta el archivo del worker de casos $file"
+        if [[ -e $worker_sources/$file ]]; then
+            cmp -s -- "$source_dir/$file" "$worker_sources/$file" || die "cambió el archivo del worker de casos $file"
+        else
+            install -m 0644 -- "$source_dir/$file" "$worker_sources/$file"
+        fi
+    done
+    worker_digest=$(cd "$source_dir" && sha256sum "${worker_files[@]}" | cut -d ' ' -f1 | tr -d '\n' | sha256sum)
+    worker_overlay=(-f "$runtime_dir/staging-gemini-case-worker.compose.yaml")
+    install -m 0600 -- "$kit/staging-gemini-case-worker.compose.yaml" "${worker_overlay[1]}"
+fi
+compose() { docker_local compose --project-name "$project" -f "$compose_file" "${worker_overlay[@]}" "$@"; }
 compose_attempted=true
 compose up -d --no-build --pull never --wait --wait-timeout 150
 
@@ -146,5 +167,13 @@ for service in api worker panel; do
         [[ $db == "$expected_db" ]] || die "el servicio $service no está conectado a la base aislada"
     fi
 done
+case_worker=false
+if [[ -n $release ]]; then
+    private_status=$(E2E_GEMINI_PRIVATE_QA=1 E2E_GEMINI_VERIFY_FIXTURE_DB=1 bash "$kit/staging-gemini-preflight.sh" "$revision") ||
+        die 'falló la comprobación del entorno privado'
+    grep -Eq "^worker revision=$revision .*\"fixture_case_worker\":\"${worker_digest%% *}\"" <<< "$private_status" ||
+        die 'el worker de casos no acreditó sus archivos y su proceso'
+    case_worker=true
+fi
 runtime_verified=true
-printf 'staging-qa-runtime ready revision=%s api=true worker=true panel=true db_isolated=true published_ports=0\n' "$revision"
+printf 'staging-qa-runtime ready revision=%s api=true worker=true panel=true db_isolated=true published_ports=0 case_worker=%s\n' "$revision" "$case_worker"
