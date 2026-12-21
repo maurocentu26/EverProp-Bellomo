@@ -807,6 +807,33 @@ final class OutputGuardTest extends TestCase
         $this->assertSame($expected, (new OutputGuard)->check($reply, [], $knowledge, visitorMessages: $visitor, financingAllowed: true));
     }
 
+    public function test_project_surface_accepts_only_its_reported_bounds(): void
+    {
+        $facts = [
+            ['project' => 'Valle Verde', 'category' => 'LOT', 'area_m2_min' => '300.00', 'area_m2_max' => '412.50', 'summary_only' => true],
+            ['project' => 'Santa Emilia', 'category' => 'LOT', 'area_m2_min' => '250.00', 'area_m2_max' => '350.00', 'summary_only' => true],
+            ['project' => 'Valle Verde', 'category' => 'GARAGE', 'area_m2_min' => '12.00', 'area_m2_max' => '25.00', 'summary_only' => true],
+            ['project' => 'Colinas', 'category' => 'LOT', 'summary_only' => true],
+        ];
+        $guard = new OutputGuard;
+        $visitor = ['¿Qué superficies tienen los lotes de Valle Verde?'];
+
+        $this->assertSame([], $guard->check('Valle Verde cuenta con lotes desde 300 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertSame([], $guard->check('En Valle Verde hay lotes de 300 a 412,5 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde tiene lotes desde 350 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde tiene lotes desde 412,5 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('En Valle Verde hay lotes de 300 a 400 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde tiene lotes desde 12 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Colinas cuenta con lotes desde 300 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde y Colinas tienen lotes desde 300 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde tiene lotes desde 300 m² y casas de 412,5 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Ese lote de Valle Verde mide 300 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde tiene casas desde 300 m².', [], [], visitorMessages: $visitor, facts: $facts));
+        $lot = ['project' => 'Valle Verde', 'code' => 'A-12', 'area_m2' => '412.50'];
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde cuenta con lotes desde 412,5 m².', [], [], facts: [$lot]));
+        $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde cuenta con lotes que van desde 412,5 m².', [], [], facts: [$lot]));
+    }
+
     private const LOCATIONS = ['Nueva Córdoba', 'Córdoba', 'Villa Allende', 'San Salvador de Jujuy', 'Jujuy'];
 
     /** @return array<string, array{string, list<array<string, mixed>>, bool, list<string>, list<string>, list<string>}> */

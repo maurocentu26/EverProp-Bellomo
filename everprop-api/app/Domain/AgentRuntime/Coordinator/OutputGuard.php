@@ -1051,7 +1051,20 @@ final class OutputGuard
     private function unsupportedFacts(string $text, array $facts, bool $inventoryChecked, array $notFound, array $locations, array $evidence, array $visitorMessages, array $allowed, bool $requestedAmounts = false, bool $financingAllowed = false): array
     {
         $records = [];
+        $projectNames = [];
+        $projectAreas = [];
         foreach ($facts as $f) {
+            $project = trim($this->fold((string) ($f['project'] ?? '')));
+            if ($project !== '') {
+                $projectNames[$project] = true;
+            }
+            if (($f['summary_only'] ?? false) && $project !== '' && ($f['category'] ?? null) === 'LOT'
+                && is_numeric($f['area_m2_min'] ?? null) && is_numeric($f['area_m2_max'] ?? null)) {
+                $projectAreas[$project][] = [
+                    $this->numberValue((string) $f['area_m2_min']),
+                    $this->numberValue((string) $f['area_m2_max']),
+                ];
+            }
             $listing = implode("\n", array_filter([$f['description'] ?? null, $f['city'] ?? null, $f['province'] ?? null, $f['neighborhood'] ?? null,
                 $f['project'] ?? null, ($f['category'] ?? null) === 'GARAGE' ? 'cochera' : null], fn (mixed $v): bool => is_string($v) && $v !== ''));
             $code = mb_strtolower(trim((string) ($f['code'] ?? '')));
@@ -1059,7 +1072,7 @@ final class OutputGuard
                 'code' => $code,
                 'codeFold' => $this->fold($code),
                 'price' => $f['price'] ?? null,
-                'project' => trim($this->fold((string) ($f['project'] ?? ''))),
+                'project' => $project,
                 'available' => ! ($f['summary_only'] ?? false),
                 'fields' => array_map(fn (string $field): ?string => isset($f[$field]) && is_numeric($f[$field]) ? $this->numberValue((string) $f[$field]) : null,
                     ['dorm' => 'bedrooms', 'bano' => 'bathrooms', 'm2' => 'area_m2']),
@@ -1253,6 +1266,12 @@ final class OutputGuard
             $segClaims = $this->claims($segment, $delivers, $mentions, $asked, $question, $wasFinancing);
             $segTypedClaims = [];
             $claimedForUnit = [];
+            $lotBounds = $this->lotSurfaceBounds($segment);
+            $matchingProjects = $lotBounds === [] ? [] : array_keys(array_filter(
+                $projectNames, fn (string $project): bool => $this->hasWord($fold, $project), ARRAY_FILTER_USE_KEY,
+            ));
+            $ranges = count($matchingProjects) === 1 ? array_unique($projectAreas[$matchingProjects[0]] ?? [], SORT_REGULAR) : [];
+            $projectArea = count($ranges) === 1 ? reset($ranges) : null;
             foreach ($segClaims as [$value, $kind, $offset, $when]) {
                 $before = array_values(array_filter($mentions, fn (array $m): bool => $m[1] < $offset));
                 $claimEvery = $every;
@@ -1305,6 +1324,12 @@ final class OutputGuard
                     null => $catalogueCount || in_array($value, [...(($units === null || $when) ? $base : []), ...$unitProof['numbers'], ...$this->recordValues($unitProof['records'])], true),
                     default => ($echoAt($offset) && in_array($value.'|'.$kind, $visitorTyped, true)) || $this->typedBacked($value, $kind, $unitProof, $claimEvery),
                 };
+                if ($kind === 'm2' && isset($lotBounds[$offset])) {
+                    if ($mentions !== []) {
+                        $found['UNIT_CODE'] = true;
+                    }
+                    $ok = $mentions === [] && $projectArea !== null && $value === $projectArea[$lotBounds[$offset]];
+                }
                 if (! $ok) {
                     $found['UNSUPPORTED_FACT'] = true;
                 }
@@ -1544,6 +1569,26 @@ final class OutputGuard
         }
 
         return array_map(fn (array $c): array => [$c[0], $c[1], $c[2], $c[4]], $claims);
+    }
+
+    /** @return array<int, 0|1> Byte offset of an asserted project bound; 0 = minimum, 1 = maximum. */
+    private function lotSurfaceBounds(string $segment): array
+    {
+        $number = '\d++(?:[.,]\d++)*+';
+        $pattern = '/\b(?:lotes|terrenos|parcelas)\s+(?:(?:con\s+superficies?|de\s+superficie|que\s+(?:van|parten|arrancan))\s+)?'
+            .'(?:(desde|hasta)\s+('.$number.')|(?:entre|de)\s+('.$number.')\s*(?:a|y|-)\s*('.$number.'))'
+            .'\s*(?:m2|metros\s+cuadrados)\b/iu';
+        $bounds = [];
+        foreach ($this->matches($pattern, $segment) as $match) {
+            if (($match[2][1] ?? -1) >= 0) {
+                $bounds[$match[2][1]] = mb_strtolower($match[1][0]) === 'hasta' ? 1 : 0;
+            } else {
+                $bounds[$match[3][1]] = 0;
+                $bounds[$match[4][1]] = 1;
+            }
+        }
+
+        return $bounds;
     }
 
     /**
