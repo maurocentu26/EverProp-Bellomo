@@ -33,6 +33,7 @@ on:
           - qa-fixtures
           - qa-browser
           - qa-widget
+          - qa-widget-report
       target:
         description: "Servicios a operar"
         required: true
@@ -117,7 +118,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -148,6 +149,10 @@ jobs:
           if [ "$ACTION" = "qa-widget" ] && { [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ ]] ||
               [[ "$QA_WIDGET_CASE" != "FAIL-011" && "$QA_WIDGET_CASE" != "WIDGET-01" ]]; }; then
             echo '::error::qa-widget requiere una revisión completa y un caso admitido.'
+            exit 1
+          fi
+          if [ "$ACTION" = "qa-widget-report" ] && [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
+            echo '::error::qa-widget-report requiere una revisión completa.'
             exit 1
           fi
 
@@ -306,7 +311,7 @@ jobs:
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
-            qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget) WORK="/tmp/everprop-staging-${ACTION}" ;;
+            qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report) WORK="/tmp/everprop-staging-${ACTION}" ;;
           esac
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
@@ -355,6 +360,10 @@ jobs:
               RUN_SCRIPT=deploy/vps/staging-gemini-widget.sh
               ARGS="$QA_WIDGET_REVISION $QA_WIDGET_CASE $WORK/qa-source.pack"
               ;;
+            qa-widget-report)
+              RUN_SCRIPT=deploy/vps/staging-gemini-widget-report.sh
+              ARGS="$QA_WIDGET_REVISION $WORK"
+              ;;
           esac
 
           if [ "$ACTION" = "deploy" ]; then
@@ -377,3 +386,16 @@ jobs:
           # Desacoplado con setsid para tolerar cortes breves de SSH.
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash $RUN_SCRIPT $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tail -n +1 -f --pid=\$(cat run.pid) run.log && grep -qx EXIT=0 run.log"
+          if [ "$ACTION" = "qa-widget-report" ]; then
+            scp "${SCP_OPTS[@]}" "$DEST:$WORK/review.tar.gz" /tmp/artifacts/review.tar.gz
+            ssh "${SSH_OPTS[@]}" "$DEST" "rm -f '$WORK/review.tar.gz'"
+          fi
+
+      - name: Conservar el informe sintético para revisión
+        if: env.ACTION == 'qa-widget-report'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bellomito-staging-widget-review
+          path: /tmp/artifacts/review.tar.gz
+          if-no-files-found: error
+          retention-days: 14
