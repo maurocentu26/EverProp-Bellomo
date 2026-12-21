@@ -1,13 +1,15 @@
-# Deploy de producción en el VPS Hostinger (EVP-300)
+# Deploy en el VPS Hostinger — Producción y Staging (EVP-300 / EVP-324)
 
-Producción corre en `/opt/everprop` del VPS:
-- `everprop.app` sirve el panel y `api.everprop.app` la API.
+Stacks en el VPS:
+- **Producción (`DEPLOY_ENV=production`):** `/opt/everprop` · `everprop.app` (panel) y `api.everprop.app` (API).
+- **Staging (`DEPLOY_ENV=staging`):** `/opt/everprop-staging` · `staging.everprop.app` (panel) y `api-staging.everprop.app` (API).
 - El TLS y los puertos 80/443 los maneja el nginx de borde compartido con otros clientes (`arcometal_nginx`). Este kit no toca nginx.
 
 | Archivo | Para qué |
 |---|---|
+| `.github/workflows/deploy-vps.yml` | Pipeline automático en GitHub Actions: compila las imágenes en el runner (protege al VPS de 0 swap), las sube por SSH y ejecuta `remote-deploy.sh`. |
 | `deploy.ps1` / `deploy.sh` | Se corren en tu máquina. Empaquetan el código de un ref (`git archive`), lo suben y llaman al script remoto. |
-| `remote-deploy.sh` | Corre en el VPS con sudo. Compila, hace backup, cambia de versión, verifica y vuelve atrás solo si algo falla. |
+| `remote-deploy.sh` | Corre en el VPS con sudo. Soporta `DEPLOY_ENV=production\|staging`, omite compilar si recibe imágenes precompiladas (`SKIP_BUILD=1`), verifica forwards, hace backup, cambia de versión, valida salud y vuelve atrás solo si falla. |
 | `panel.Dockerfile` | Imagen del panel Next.js. La URL de la API queda fija en el build. |
 | `compose.yaml` | Copia de `/opt/everprop/compose.yaml`. El script no la sobrescribe: si difiere, solo avisa. |
 
@@ -59,6 +61,36 @@ El script **nunca aplica forwards**. Pasos:
 - No cambia `api.env` ni secretos. Para rotarlos, editar `/opt/everprop/api.env` y correr
   `docker compose --profile backend up -d --force-recreate api worker`.
 - No copia los backups fuera del VPS (EVP-187).
+
+## Deploy automático con GitHub Actions (EVP-324)
+
+El workflow `.github/workflows/deploy-vps.yml` opera ambos entornos con concurrencia global (`group: deploy-vps`):
+
+- **Staging (`develop`):** cada `push` a `develop` que toque `everprop-api/**`, `everprop-public/**` o `deploy/vps/**` compila las imágenes en GitHub Actions y despliega automáticamente en `/opt/everprop-staging`.
+- **Producción (`main`):** cada `push` a `main` entra al environment `production` y **espera aprobación manual** (Required Reviewers) antes de tocar `/opt/everprop`.
+- **Manual (`workflow_dispatch`):** permite correr `plan`, `deploy`, `rollback` o `status` sobre `staging` o `production` (`all` / `api` / `panel`).
+
+### Configuración única (fuera de Git)
+
+1. **En el VPS** (crear usuario SSH dedicado `deploy-ci` con llave Ed25519):
+   ```bash
+   sudo adduser --disabled-password --gecos "GitHub Actions Deploy" deploy-ci
+   sudo mkdir -p /home/deploy-ci/.ssh
+   # Pegar la clave pública en /home/deploy-ci/.ssh/authorized_keys (permisos 700 / 600)
+   ```
+   Agregar en `/etc/sudoers.d/everprop-deploy-ci` (permisos `0440`, validado con `visudo -cf`):
+   ```text
+   deploy-ci ALL=(root) NOPASSWD: /usr/bin/docker load, /usr/bin/setsid *
+   ```
+2. **En GitHub (`Settings → Environments`):**
+   - Crear los environments `staging` y `production`.
+   - En `production`, activar **Required reviewers** con los aprobadores de despliegue.
+   - Cargar en ambos environments (o a nivel repositorio si comparten acceso) los secrets:
+     - `VPS_HOST`: IP o hostname del VPS Hostinger.
+     - `VPS_PORT`: puerto SSH (opcional, por defecto `22`).
+     - `VPS_USER`: `deploy-ci`.
+     - `VPS_SSH_KEY`: clave privada Ed25519 correspondiente a `deploy-ci`.
+     - `VPS_HOST_KEY`: salida de `ssh-keyscan -p <puerto> <VPS_HOST>` (host key fijada, sin `StrictHostKeyChecking=no`).
 
 ## Railway y Vercel
 
