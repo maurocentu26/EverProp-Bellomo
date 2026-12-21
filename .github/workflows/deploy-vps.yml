@@ -29,6 +29,7 @@ on:
           - status
           - qa-data
           - qa-runtime
+          - qa-ingress
       target:
         description: "Servicios a operar"
         required: true
@@ -99,7 +100,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -122,7 +123,7 @@ jobs:
             exit 1
           fi
 
-          if { [ "$ACTION" = "qa-data" ] || [ "$ACTION" = "qa-runtime" ]; } && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
+          if [[ "$ACTION" == qa-* ]] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
               [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ] || [ "$TARGET" != "all" ]; }; then
             echo '::error::Las acciones de QA requieren la rama candidata, staging y destino all.'
             exit 1
@@ -266,7 +267,7 @@ jobs:
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
-            qa-data|qa-runtime) WORK="/tmp/everprop-staging-${ACTION}" ;;
+            qa-data|qa-runtime|qa-ingress) WORK="/tmp/everprop-staging-${ACTION}" ;;
           esac
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
@@ -296,6 +297,10 @@ jobs:
               ;;
             qa-runtime)
               RUN_SCRIPT=deploy/vps/staging-gemini-runtime.sh
+              ARGS=""
+              ;;
+            qa-ingress)
+              RUN_SCRIPT=deploy/vps/staging-gemini-ingress.sh
               ARGS=""
               ;;
           esac

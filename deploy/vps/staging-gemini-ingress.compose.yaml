@@ -1,0 +1,39 @@
+name: everprop-staging-e2e-ingress
+
+services:
+  ingress:
+    image: nginxinc/nginx-unprivileged:1.28-alpine
+    labels:
+      everprop.qa.ingress.config: ${E2E_GEMINI_INGRESS_CONFIG:-unconfigured}
+    entrypoint: ["nginx", "-g", "daemon off;", "-c", "/qa/nginx.conf"]
+    mem_limit: 64m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "443"
+    tmpfs: [/tmp]
+    volumes:
+      - type: bind
+        source: ./nginx.conf
+        target: /qa/nginx.conf
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./server.pem
+        target: /qa/server.pem
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./server-key.pem
+        target: /qa/server-key.pem
+        read_only: true
+        bind: { create_host_path: false }
+    networks:
+      web:
+        aliases: [staging.everprop.app, api-staging.everprop.app]
+
+networks:
+  web:
+    name: everprop-staging-e2e-web
+    external: true
