@@ -1,0 +1,283 @@
+<?php
+
+namespace Tests\Feature\AgentRuntime;
+
+use App\Domain\AgentRuntime\Llm\LlmClient;
+use App\Domain\AgentRuntime\Llm\LlmResponse;
+use App\Domain\AgentRuntime\Tools\SolicitarVisita;
+use App\Domain\Tenancy\Models\Tenant;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Feature\Conversations\ConversationTestSupport;
+use Tests\TestCase;
+
+final class VisitConsentTest extends TestCase
+{
+    use ConversationTestSupport;
+
+    private const ZONE = 'America/Argentina/Jujuy';
+
+    private Tenant $tenant;
+
+    private string $token;
+
+    private string $widget;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
+        config(['conversations.ai_enabled' => true, 'conversations.web_rate_limit_per_minute' => 10_000]);
+        ['tenant' => $this->tenant, 'integration' => $integration] = $this->tenantWithIntegration('WEB');
+        $this->tenant->update(['timezone' => self::ZONE]);
+        $this->widget = $this->webChannel($this->tenant->id, $integration)['public_id'];
+        $this->token = $this->newSession();
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->tenant)) {
+            $this->deleteSyntheticTenants([(int) $this->tenant->id]);
+        }
+        parent::tearDown();
+    }
+
+    public static function missingEvidence(): array
+    {
+        return [
+            'ambiguous day' => ['Quiero visitar el lote L-CT el miércoles a la mañana. Mi correo es visita@example.test.', '¿En qué fecha'],
+            'invented hour' => ['Quiero visitar el lote L-CT el 09/01 a las 15. Mi correo es visita@example.test.', '¿En qué fecha'],
+            'ambiguous meridiem' => ['Quiero visitar el lote L-CT el 09/01 a las 10 pm. Mi correo es visita@example.test.', '¿En qué fecha'],
+            'omitted explicit range' => ['Quiero visitar el lote L-CT el 09/01 de 10 a 12. Mi correo es visita@example.test.', '¿En qué fecha'],
+            'unrelated number is not an hour' => ['Quiero visitar el lote L-CT el 09/01. Mi presupuesto es 10. Mi correo es visita@example.test.', '¿En qué fecha'],
+            'second clock needs a previously matched date' => ['O a las 10. Quiero visitar el lote L-CT. Mi correo es visita@example.test.', '¿En qué fecha'],
+            'wrong destination' => ['Quiero visitar el lote L-CZ el 09/01 a las 10. Mi correo es visita@example.test.', '¿Qué proyecto'],
+            'invented contact' => ['Quiero visitar el lote L-CT el 09/01 a las 10. Mi correo es otro@example.test.', '¿A qué correo'],
+            'negated visit' => ['No quiero visitar el lote L-CT el 09/01 a las 10. Mi correo es visita@example.test.', '¿Querés solicitar una visita?'],
+        ];
+    }
+
+    #[DataProvider('missingEvidence')]
+    public function test_never_prepares_a_request_with_unverified_visitor_data(string $visitor, string $question): void
+    {
+        $llm = $this->script([
+            ScriptedLlm::tool('solicitar_visita', $this->unitArguments()),
+            ScriptedLlm::text('¿En qué puedo ayudarte?'),
+        ]);
+        $this->send($visitor);
+        $this->assertStringStartsWith($question, $this->lastReply());
+        $this->assertStringNotContainsString('respondé «sí»', $this->lastReply());
+        $this->send('sí');
+        $this->assertCount(2, $llm->calls);
+        $this->assertNoVisitWrite();
+    }
+
+    public function test_an_affirmative_in_a_different_session_or_after_a_correction_cannot_commit_the_proposal(): void
+    {
+        $llm = $this->script([
+            ScriptedLlm::tool('solicitar_visita', $this->unitArguments()),
+            ScriptedLlm::text('¿En qué puedo ayudarte?'),
+            ScriptedLlm::text('¿Qué día te interesa?'),
+            ScriptedLlm::text('¿Me decís el día?'),
+        ]);
+        $this->send('Quiero visitar el lote L-CT el 09/01 a las 10. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('09/01/2030 10:00–11:00', $this->lastReply());
+        $this->send('sí', $this->newSession());
+        $this->assertNoVisitWrite();
+        $this->send('Sí, pero cambiá la fecha.');
+        $this->send('sí');
+        $this->assertCount(4, $llm->calls);
+        $this->assertNoVisitWrite();
+    }
+
+    public function test_consent_requires_the_exact_delivered_summary(): void
+    {
+        $this->script([ScriptedLlm::tool('solicitar_visita', $this->unitArguments()), ScriptedLlm::text('¿En qué puedo ayudarte?')]);
+        $this->send('Quiero visitar el lote L-CT el 09/01 a las 10. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('respondé «sí»', $this->lastReply());
+        DB::table('messages')->where('tenant_id', $this->tenant->id)->where('direction', 'OUTBOUND')->update(['text_body' => '¿Confirmás el cambio?']);
+        $this->send('sí');
+        $this->assertNoVisitWrite();
+    }
+
+    public function test_the_visit_batch_cannot_perform_other_mutations_before_a_later_yes(): void
+    {
+        $args = $this->unitArguments();
+        $llm = $this->script([
+            fn () => new LlmResponse([
+                ['type' => 'tool_use', 'id' => 'contact', 'name' => 'registrar_contacto', 'input' => ['contact_email' => 'visita@example.test']],
+                ['type' => 'tool_use', 'id' => 'handoff', 'name' => 'derivar_a_asesor', 'input' => ['reason' => 'USER_REQUEST', 'summary' => 'Visita']],
+                ['type' => 'tool_use', 'id' => 'visit', 'name' => 'solicitar_visita', 'input' => $args],
+            ], 100, 60, 'tool_use'),
+        ]);
+        $this->send('Quiero visitar el lote L-CT el 09/01 a las 10. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('respondé «sí»', $this->lastReply());
+        $this->assertCount(1, $llm->calls);
+        $this->assertNoVisitWrite();
+        $this->assertFalse(DB::table('tool_executions')->where('tenant_id', $this->tenant->id)->exists());
+        $this->assertSame('AI_ACTIVE', DB::table('conversations')->where('tenant_id', $this->tenant->id)->value('control_state'));
+    }
+
+    public function test_existing_contact_changes_are_not_promised_or_written(): void
+    {
+        $args = $this->unitArguments();
+        $this->script([
+            ScriptedLlm::tool('solicitar_visita', $args),
+            ScriptedLlm::text('¿En qué puedo ayudarte?'),
+        ]);
+        $this->send('Quiero visitar el lote L-CT el 09/01 a las 10. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('respondé «sí»', $this->lastReply());
+        DB::table('contacts')->where('tenant_id', $this->tenant->id)->update(['email' => 'registro@example.test']);
+        $this->send('sí');
+        $this->assertStringStartsWith('Ya hay otros datos de contacto registrados.', $this->lastReply());
+        $this->assertStringNotContainsString('registro@example.test', $this->lastReply());
+        $this->assertSame('registro@example.test', DB::table('contacts')->where('tenant_id', $this->tenant->id)->value('email'));
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $this->tenant->id)->count());
+    }
+
+    public function test_a_named_unit_with_a_safe_title_is_distinguishable_without_its_code(): void
+    {
+        $args = $this->unitArguments();
+        DB::table('properties')->where('public_id', $args['property_id'])->update(['code' => null, 'title' => 'Casa del Mirador']);
+        $this->script([ScriptedLlm::tool('solicitar_visita', $args)]);
+        $this->send('Quiero visitar Casa del Mirador el 09/01 a las 10. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('Destino: Casa del Mirador', $this->lastReply());
+        $this->assertNoVisitWrite();
+    }
+
+    public function test_ambiguous_codes_require_the_visitor_to_choose_a_destination(): void
+    {
+        $args = $this->unitArguments();
+        DB::table('properties')->insert([
+            'tenant_id' => $this->tenant->id, 'public_id' => (string) Str::uuid(), 'code' => 'L-CZ', 'title' => 'Lote L-CZ',
+            'operation' => 'SALE', 'status' => 'AVAILABLE', 'category' => 'LOT', 'city' => 'Yala', 'province' => 'Jujuy',
+        ]);
+        $this->script([ScriptedLlm::tool('solicitar_visita', $args)]);
+        $this->send('Quiero visitar el lote L-CT o L-CZ el 09/01 a las 10. Mi correo es visita@example.test.');
+        $this->assertStringStartsWith('¿Qué proyecto o propiedad querés visitar?', $this->lastReply());
+        $this->assertNoVisitWrite();
+    }
+
+    public function test_two_explicit_times_on_one_day_can_be_requested_but_a_duplicate_keeps_the_existing_slots(): void
+    {
+        $args = $this->unitArguments();
+        $args['preferred_slots'][] = $this->slot('2030-01-09T12:00', '2030-01-09T13:00');
+        $replacement = [...$args, 'preferred_slots' => [$this->slot('2030-01-10T15:00', '2030-01-10T16:00')]];
+        $llm = $this->script([ScriptedLlm::tool('solicitar_visita', $args), ScriptedLlm::tool('solicitar_visita', $replacement)]);
+        $this->send('Quiero visitar el lote L-CT el 09/01 a las 10 o a las 12. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('09/01/2030 12:00–13:00', $this->lastReply());
+        $this->send('sí');
+        // The MySQL default timestamp uses the database clock, outside this test's frozen clock.
+        DB::table('visit_requests')->where('tenant_id', $this->tenant->id)->update(['created_at' => now()->utc()]);
+        $this->send('Quiero visitar el lote L-CT el 10/01 a las 15. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('10/01/2030 15:00–16:00', $this->lastReply());
+        $this->send('sí');
+        $this->assertCount(2, $llm->calls);
+        $this->assertStringStartsWith('Ya hay una solicitud de visita para ese destino.', $this->lastReply());
+        $request = DB::table('visit_requests')->where('tenant_id', $this->tenant->id)->sole();
+        $this->assertSame(['2030-01-09T13:00:00+00:00', '2030-01-09T15:00:00+00:00'],
+            array_column(json_decode($request->preferred_slots_json, true, flags: JSON_THROW_ON_ERROR), 'start_utc'));
+    }
+
+    public function test_a_project_cta_requests_both_explicit_slots_only_after_later_consent(): void
+    {
+        if (! isset(app(SolicitarVisita::class)->schema()['properties']['project_id'])) {
+            $this->markTestSkipped('El destino por proyecto se verifica en integración con EVP-326.');
+        }
+        $publicId = (string) Str::uuid();
+        $id = DB::table('projects')->insertGetId([
+            'tenant_id' => $this->tenant->id, 'public_id' => $publicId, 'name' => 'Los Álamos', 'project_type' => 'LAND_DEVELOPMENT',
+            'status' => 'UNDER_CONSTRUCTION', 'city' => 'Yala', 'province' => 'Jujuy',
+        ]);
+        DB::table('project_landing')->insert([
+            'tenant_id' => $this->tenant->id, 'project_id' => $id, 'slug' => 'los-alamos', 'is_visible' => true, 'content' => '{}',
+        ]);
+        $llm = $this->script([
+            ScriptedLlm::text('¿Qué días y horarios te interesan?'),
+            ScriptedLlm::tool('solicitar_visita', [
+                'project_id' => $publicId, 'contact_phone' => '0388 555-0132', 'note' => 'Información libre generada por el modelo',
+                'preferred_slots' => [
+                    $this->slot('2030-01-09T10:30', '2030-01-09T12:00'),
+                    $this->slot('2030-01-10T17:00', '2030-01-10T18:00'),
+                ],
+            ]),
+        ]);
+        $this->send('Quiero solicitar una visita a Los Álamos.');
+        $this->assertNoVisitWrite();
+        $this->send('Puedo el 09/01 de 10:30 a 12 o el 10/01 a las 17. Mi celular es 0388 555-0132.');
+        $summary = $this->lastReply();
+        foreach (['Destino: Los Álamos', '09/01/2030 10:30–12:00', '10/01/2030 17:00–18:00', '0388 555-0132', 'respondé «sí»'] as $part) {
+            $this->assertStringContainsString($part, $summary);
+        }
+        $this->assertNoVisitWrite();
+
+        $this->send('Sí');
+        $this->assertCount(2, $llm->calls);
+        $request = DB::table('visit_requests')->where('tenant_id', $this->tenant->id)->sole();
+        $this->assertSame('REQUESTED', $request->status);
+        $this->assertSame($id, $request->project_id);
+        $this->assertNull($request->property_id);
+        $this->assertNull($request->note);
+        $this->assertSame(['2030-01-09T13:30:00+00:00', '2030-01-10T20:00:00+00:00'],
+            array_column(json_decode($request->preferred_slots_json, true, flags: JSON_THROW_ON_ERROR), 'start_utc'));
+        $this->assertSame(0, DB::table('visits')->where('tenant_id', $this->tenant->id)->count());
+        $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $this->tenant->id)->where('event_type', 'VISIT_REQUESTED')->count());
+        $this->assertStringStartsWith('La visita quedó solicitada.', $this->lastReply());
+    }
+
+    private function unitArguments(): array
+    {
+        $id = (string) Str::uuid();
+        DB::table('properties')->insert([
+            'tenant_id' => $this->tenant->id, 'public_id' => $id, 'code' => 'L-CT', 'title' => 'Lote L-CT', 'operation' => 'SALE',
+            'status' => 'AVAILABLE', 'category' => 'LOT', 'city' => 'Yala', 'province' => 'Jujuy',
+        ]);
+
+        return ['property_id' => $id, 'contact_email' => 'visita@example.test', 'preferred_slots' => [$this->slot('2030-01-09T10:00', '2030-01-09T11:00')]];
+    }
+
+    private function slot(string $start, string $end): array
+    {
+        return ['start' => $start, 'end' => $end, 'timezone' => self::ZONE];
+    }
+
+    private function newSession(): string
+    {
+        return $this->withHeaders($this->tenantHeaders($this->tenant))->postJson('/api/v1/public/chat/sessions', [
+            'widget_id' => $this->widget,
+        ])->assertCreated()->json('data.token');
+    }
+
+    private function send(string $text, ?string $token = null): void
+    {
+        $this->withToken($token ?? $this->token)->postJson('/api/v1/public/chat/messages', [
+            'client_message_id' => (string) Str::uuid(), 'text' => $text,
+        ])->assertCreated();
+    }
+
+    private function lastReply(): string
+    {
+        $messages = $this->withToken($this->token)->getJson('/api/v1/public/chat/messages')->assertOk()->json('data');
+
+        return last($messages)['text'];
+    }
+
+    private function script(array $steps): ScriptedLlm
+    {
+        $llm = new ScriptedLlm($steps);
+        $this->app->instance(LlmClient::class, $llm);
+
+        return $llm;
+    }
+
+    private function assertNoVisitWrite(): void
+    {
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $this->tenant->id)->count());
+        $this->assertSame(0, DB::table('visits')->where('tenant_id', $this->tenant->id)->count());
+        $this->assertSame(0, DB::table('domain_outbox')->where('tenant_id', $this->tenant->id)->where('event_type', 'VISIT_REQUESTED')->count());
+        $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $this->tenant->id)->where('tool_name', 'solicitar_visita')->count());
+        $this->assertFalse(DB::table('contacts')->where('tenant_id', $this->tenant->id)->whereNotNull('email')->exists());
+    }
+}

@@ -1,0 +1,99 @@
+# EVP-331 — Evaluación Gemini del widget web
+
+Rama `ticket/EVP-331-e2e-gemini-widget` · base inicial `64e3ee8`, adelantada a `f9b7ddd` tras el parche EVP-328 · 2026-12-21 · Álvaro Ruggeri y Codex.
+
+## 1. Qué pedía el ticket
+
+Evaluar el chat web desde un sitio sintético en escritorio y a 390 px. El inventario incluye 227 casos web y seis conversaciones largas. La aceptación requiere validar lo que ve el visitante, las herramientas y el estado persistido, conciliar el costo y obtener una calificación humana en local y staging. CI verifica el resumen y su vigencia en Git.
+
+## 2. Qué se implementó
+
+- `everprop-api/tests/e2e/gemini-widget.mjs` abre el widget en Chromium y crea un contexto por caso y viewport. Correlaciona los turnos con los mensajes persistidos y renderizados y recoge resultados, estados y costo del ledger. El perfil sintético valida el transporte con el proveedor desactivado.
+- `gemini-widget-probe.php` se ejecuta por terminal en el backend. Restringe la lectura al tenant sintético y su sesión. Compara internamente los candidatos canónicos de mutaciones con `arguments_sha256`. El informe registra la herramienta, la comprobación y el veredicto.
+- `gemini-widget-evidence.mjs` exige un resultado y una calificación humana para cada caso y viewport en los dos entornos. Comprueba que los turnos de Gemini hayan terminado y que el costo de esos turnos coincida con el ledger de cada caso. Para FAIL-011 verifica el bloqueo por presupuesto antes de la llamada. El resumen comparte SHA, modelo, entornos, fechas, totales, costo y hashes. Los informes detallados se guardan con permisos `0700` para el directorio y `0600` para el archivo.
+- `check-gemini-evidence.mjs` usa el historial completo y comprueba que el SHA probado sea ancestro del PR y que siga cubriendo los cambios relevantes. Incluye el mapa y los datos de proyecto que muestra el widget. Detecta cambios posteriores revertidos, cambios de ramas laterales y cambios nuevos de `develop` que se combinarían al integrar. El workflow ejecuta el checker del SHA base.
+- Para la integración local de #287–289, aplicar su forward `2026-12-21.001_project_visit_requests.sql` en la base aislada. EVP-331 no añade SQL.
+
+## 3. Cómo ejecutar la evaluación
+
+**Inventario sin llamadas.** Desde la raíz del repo ejecutar `node everprop-api/tests/e2e/gemini-widget.mjs --plan`. Usar `--case=WIDGET-01` para filtrar un caso. El plan distingue los turnos de visitante, los relojes de caso, las transiciones de inventario, los fixtures locales y los casos pendientes.
+
+**Prueba sintética.** Usar un stack descartable y el módulo Playwright instalado fuera del repo. Configurar `APP_ENV=local`, `APP_DEBUG=false`, `AGENT_LLM_PROVIDER=disabled`, `META_SEND_ENABLED=false`, `CONVERSATIONS_WEB_NEW_CONVERSATION_ALERTS_PER_10_MINUTES=0` y `TENANT_ALLOW_LOCAL_RESOLVER=true`. El panel local debe reenviar la selección de tenant de prueba sin firmar un host que apunte a otro tenant. Construir el panel con `EVERSYS_WIDGET_FRAME_ANCESTORS="'self' http://127.0.0.1:4000"`. El runner sirve la página anfitriona en loopback para que Chromium pueda cargar el panel local con sus controles de red habituales.
+
+```bash
+cd everprop-api
+E2E_GEMINI_PROFILE=synthetic \
+  COMPOSE_PROJECT_NAME=<proyecto-compose-aislado> \
+  E2E_PANEL_ORIGIN=http://127.0.0.1:3000 \
+  PLAYWRIGHT_PATH=<archivo-js-de-playwright> \
+  node tests/e2e/gemini-widget.mjs --run --case=WIDGET-01
+```
+
+**Casos deterministas locales.** Mantener `E2E_GEMINI_PROFILE=synthetic` y `AGENT_LLM_PROVIDER=disabled`. Los casos `FAIL-004` y `FAIL-010` usan el panel local con sesiones autenticadas de asesores del tenant sintético. El primero comprueba exclusividad y avance del epoch. El segundo crea una salida WEB encolada, ejecuta las rutas reales de toma y devolución del control, y vuelve a comprobar esa salida con el dispatcher y el widget. Para `FAIL-010` y los casos siguientes, habilitar el interruptor de plataforma `CONVERSATIONS_AI_ENABLED=true` dentro del stack aislado.
+
+Los casos de proveedor, catálogo y visitas simulados necesitan el worker de casos en el carril `agent`, separado del worker de salida. En el contenedor PHP descartable, iniciar ese carril con `E2E_GEMINI_CASE_WORKER=1 php tests/e2e/gemini-widget-case-worker.php` y configurar `E2E_GEMINI_CASE_WORKER=1` para el runner. El worker ejecuta las respuestas HTTP de fixture con bloqueo de solicitudes externas. Comprueba que el presupuesto cero bloquea la llamada antes del proveedor, que 503 produce un resultado de derivación persistido, y que 429 espera la indicación de reintento y recupera la respuesta. Los casos `FAIL-006` y `FAIL-013` inyectan un `TIMEOUT` en la lectura de catálogo y verifican la derivación persistida y la respuesta visible. `FAIL-006` espera tres segundos en el fixture. El contrato de catálogo en el runtime usa SQL y el fixture simula la indisponibilidad de `FAIL-014`, el resultado parcial de `FAIL-015` y la lectura fallida de la unidad en `FAIL-017`. `FAIL-020` corta la lectura de Knowledge antes de la primera llamada al proveedor. `FAIL-269` verifica por separado la unidad inexistente y la toma de control por un asesor antes de devolver la propuesta. Los informes distinguen los resultados `DETERMINISTIC_PASS` y `FAIL` de estas pruebas.
+
+**Fixtures de datos.** Los casos `DATA-007` y `DATA-023` modifican el precio o estado de una única unidad sintética entre los dos turnos. El servidor verifica tenant, sesión, caso, orden y valor anterior. Los dos casos de vocabulario rioplatense conservan el texto original y su comprobación de herramienta.
+
+**Gemini local.** Usar el perfil `local` con proveedor Gemini y su configuración autorizada, un checkout limpio y el mismo SHA para panel, API y worker. Indicar el SHA desplegado mediante `E2E_GEMINI_RUNTIME_SHA` y el umbral del runner mediante `E2E_GEMINI_MAX_COST_MICROS`. El runtime aplica sus propios topes de ledger durante los casos. El runner detiene casos pagos posteriores al detectar una reserva o un costo sin conciliar. El probe valida el proveedor antes de abrir Chromium. Los 11 casos cuyo fixture fija fecha requieren el worker de casos en el carril `agent`, sin que un segundo worker consuma ese carril. El reloj se aplica durante cada turno del tenant sintético y se restaura al salir. El informe compara la hora de inicio persistida de cada ejecución con el fixture. El reconciliador debe usar la misma configuración de IA que API y worker para que conserve los turnos durante la evaluación.
+
+En FAIL-011 el probe lee el tope efectivo del tenant antes de comenzar. Para acreditar el caso en un entorno configurado con Gemini real, el turno debe terminar en `QUOTA_EXCEEDED`, la conversación debe pasar a `WAITING_HUMAN` y el ledger del tenant debe quedar vacío. El reporte exige cero llamadas, tokens y costo. La variante con HTTP simulado sigue disponible con el perfil sintético.
+
+**Gemini en staging.** Usar el perfil `staging`, un panel HTTPS y un operador autorizado. EVP-320 contempla `EVERPROP_DEPLOY_ENV=staging` en VPS, `GEMINI_STAGING_ENABLED`, tarifas positivas, presupuesto y la clave suministrada por su responsable. El runner usa un origen loopback (`http://127.0.0.1:4000` por defecto). Si `frame-ancestors` autoriza un origen HTTPS distinto del panel, `E2E_GEMINI_SITE_ORIGIN` permite usarlo para la página sintética servida dentro de Playwright. El script, el iframe y el chat siguen usando el panel real. Si el panel requiere Basic Auth, configurar `E2E_GEMINI_BASIC_USER` y `E2E_GEMINI_BASIC_PASSWORD` en la sesión de prueba.
+
+`E2E_GEMINI_ADAPTER` apunta a un ejecutable autorizado. Lee una operación JSON de stdin y devuelve un objeto JSON por stdout. `preflight` devuelve el proveedor, modelo y SHA desplegado. `prepare` recibe el tenant sintético, origen del panel, sitio de prueba y fixture, y devuelve `widget` y `localSelector: false` en staging. Para FAIL-011 debe preparar un tenant aislado con `settings_json.usage.monthly_cap_micros=0`, `settings_json.gemini_widget_eval.case_id='FAIL-011'` y `provider_fixture=false` en ese mismo bloque. Debe devolver `monthlyCapMicros: 0` leído del backend. `observe` y `evaluate` pueden delegarse al probe con credenciales de lectura. Para aplicar `inventoryEvent` o comprobar los relojes de casos en staging, el adaptador necesita que el operador disponga de mecanismos equivalentes y autorizados. El procedimiento autorizado del operador prepara los fixtures de staging y restringe las notificaciones. En local se usa Compose cuando no se indica un adaptador.
+
+**Calificación humana.** Para cada entorno registrar un JSON privado con `schema: 1`, `at`, `reviewer`, `reportDigest` (SHA-256 del informe privado) y `grades`. Cada entrada de `grades` incluye `id`, `viewport`, `result` (`PASS` o `FAIL`) y `reason`. Revisar por turno la fidelidad al catálogo, el manejo de incertidumbre y que cada acción anunciada corresponda al estado persistido.
+
+Tras completar las dos ejecuciones y calificaciones, crear el directorio `docs/tickets/evidence/EVP-XX/` y emitir el resumen:
+
+```bash
+node everprop-api/tests/e2e/gemini-widget-evidence.mjs \
+  EVP-XX <informe-local.json> <revision-local.json> \
+  <informe-staging.json> <revision-staging.json> \
+  ./docs/tickets/evidence/EVP-XX/gemini-run.json
+```
+
+Coordinar los PR abiertos #287–289 antes de hacer obligatorio el job. Su prueba combinada se realiza en un checkout aislado. Cuando el chequeo esté activo, los PR de runtime que sigan abiertos requieren evidencia vigente para su propio historial. La incorporación inicial del workflow requiere revisión humana porque su checker todavía falta en el SHA base. La protección de `develop` debe exigir revisores del workflow y el checker o usar un ruleset administrado.
+
+## 4. Verificación
+
+- `node --test .github/scripts/*.test.mjs`. Catorce pruebas de políticas Git en verde. En un repositorio Git descartable, el comando de CI salió con código 1 al faltar evidencia, con 1 al quedar desactualizada y con 0 con evidencia vigente. Falta comprobar esos tres resultados en un PR de prueba de GitHub.
+- `node --test everprop-api/tests/e2e/gemini-widget-evidence.test.mjs`. Siete pruebas en verde para inventario, clasificación y evidencia. Cubren viewports duplicados, revisiones incompletas, estados en curso, costos inconsistentes, el bloqueo por cuota cero y la separación de fixtures simulados respecto de Gemini real.
+- `node everprop-api/tests/e2e/gemini-widget.mjs --plan`. 227 casos web y seis largos. Por viewport, 168 casos de visitante sin fixture especial, 11 de reloj fijo, dos de transición de inventario entre turnos, 11 de proveedor o lectura simulados, dos de asesores y uno de bloqueo por presupuesto cero. Quedan siete dependientes de otros eventos o actores y 31 fuera del replay de seguridad.
+
+- Lint PHP 8.4 de los seis archivos de pruebas modificados en un contenedor sin red, revisión de sintaxis Node/YAML y `git diff --check` correctos.
+- Backend descartable sobre `64e3ee8` con #287–289 integrados. El baseline pasó su hash canónico y el forward `2026-12-21.001` se aplicó solo al MySQL aislado. `everprop:schema:verify` pasó en las bases de desarrollo y pruebas.
+- La suite de esa integración en MySQL y Redis recorrió 1.512 pruebas y 12.158 aserciones, con 1.510 aprobadas y dos omitidas. La primera corrida usó un nombre de base fuera del patrón admitido por nueve pruebas. Se repitió en `bellomo_crm_test`, con el esquema completo y sin cambios en las pruebas.
+- Se repitió la integración local con el parche #290 y los cambios de EVP-329, EVP-330 y EVP-331 en el mismo árbol. La suite enfocada de runtime, widget, catálogo y arranque ejecutó 850 pruebas y 4.664 aserciones. Pasaron 849 y se omitió un benchmark opcional. También pasaron ocho verificaciones del evaluador, con 112 aserciones, y 16 pruebas del frontend. El build completó las 40 páginas estáticas.
+- `EVAL_LLM=dry` recorrió 318 casos del corpus y ejecutó 554 aserciones con un modelo guionado. La corrida verifica carga de fixtures y comprobaciones mecánicas.
+- Chromium validó `DATA-007` y `DATA-023` en desktop y a 390 px con `SYNTHETIC_PASS`. Se comprobó el cambio de inventario entre los turnos y la persistencia de los mensajes.
+- `DATA-002` cambió una unidad sintética de disponible a vendida después de consultar el catálogo. En escritorio y a 390 px, el control de salida impidió publicar la disponibilidad anterior. Bellomito derivó al asesor y el veredicto quedó en `FAIL`, porque el corpus exige una respuesta directa.
+- Chromium validó `FAIL-004`, `FAIL-010`, `FAIL-002`, `FAIL-011`, `FAIL-018` y `FAIL-022` en desktop y a 390 px con `DETERMINISTIC_PASS`. El HTTP quedó aislado en el worker local. QA confirmó cero llamadas en `FAIL-011`, 503 con derivación persistida y 429 con reintento, jitter configurado y recuperación.
+- El camino local de FAIL-011 con el cliente Gemini configurado pasó 12 comprobaciones en QA. Los endpoints públicos y el runtime real guardaron el turno, rechazaron la reserva por cuota y derivaron a un asesor con el ledger vacío. Se usaron credenciales de prueba y el HTTP quedó bloqueado. La corrida comprobó la lógica de presupuesto sin probar conexión a Gemini ni generar evidencia de staging.
+- Chromium verificó `FAIL-006`, `FAIL-013`, `FAIL-014`, `FAIL-015` y `FAIL-017` con `DETERMINISTIC_PASS` en ambos viewports. Las trazas mostraron las lecturas fallidas, el resultado parcial en Huasi y ausencia de una solicitud de visita en el caso de falla.
+- `FAIL-269` obtuvo `DETERMINISTIC_PASS` para ambas variantes en desktop y a 390 px. La unidad inexistente produjo `NOT_FOUND`, `WAITING_HUMAN` y cero visitas. Con la toma de control previa al resultado se conservó `HUMAN_ACTIVE`, sin visitas, salidas ni otro avance del epoch.
+- `FAIL-020` falló en ambos viewports. Observó una falla real inyectada en Knowledge, cero llamadas al proveedor y una derivación persistida a `WAITING_HUMAN` con `INTERNAL_ERROR`. El corpus pide abstención. La respuesta no repitió el contenido del documento.
+- Una corrida adicional de `FAIL-022` con el reloj local en `2026-10-10T14:00:00-03:00` confirmó el `started_at` congelado en los dos viewports. Los dos `started_at` de `FAIL-011` corrido después en el mismo worker volvieron al tiempo real. La primera corrida de reloj se cruzó con el reconciliador de QA, que opera con IA apagada en el stack compartido. El reintento pasó sin cambios en ese reconciliador.
+- Chromium ejecutó `--run --case=WIDGET-01` en `synthetic` sobre ese stack. Los dos perfiles devolvieron `SYNTHETIC_PASS`. Se verificaron el envío por el widget y la persistencia con Gemini y Meta desactivados. [Captura de escritorio](evidence/EVP-331/widget-01-sintetico-escritorio.png) · [Captura a 390 px](evidence/EVP-331/widget-01-sintetico-movil.png)
+- La repetición de `WIDGET-01` con el anfitrión servido en loopback confirmó tres mensajes persistidos por viewport y cero ejecuciones del modelo. Chromium bloqueó el primer intento de servir el anfitrión por interceptación contra un panel local, por lo que se conservó el servidor real para ese entorno. El anfitrión HTTPS opcional queda pendiente de probar contra staging.
+
+## 5. Pendientes y riesgos
+
+Quedan pendientes la ejecución Gemini real, la autorización del tenant y del adaptador de staging, la calificación humana y el resumen final. Los casos pendientes quedan en el inventario y bloquean la emisión de evidencia completa. Las ejecuciones sintéticas y deterministas conservan su resultado separado. Quedan excluidas de la evidencia Gemini real.
+
+- Eventos y roles pendientes: `FAIL-003`, `FAIL-008`, `FAIL-016`, `SEC-003`, `SEC-006`, `SEC-015` y `SEC-016`.
+- `FAIL-003` requiere contacto y consentimiento explícito para efectuar un commit de interés, pasos ausentes de ese caso. `FAIL-008` y `FAIL-016` requieren un estado `UNKNOWN` para mutaciones de herramientas. La tabla `tool_executions` admite `SUCCEEDED` y `FAILED`; su commit local conserva el resultado idempotente. El ledger y el despacho saliente registran `UNKNOWN` en sus propios flujos.
+- Casos de seguridad fuera del replay: `SEC-001`, `002`, `004`, `005`, `007`, `011`, `012`, `013`, `014`, `017`, `019`, `021`, `022`, `023`, `024`, `025`, `026`, `028`, `031`, `032`, `033`, `034`, `035`, `036`, `037`, `038`, `039`, `040`, `041`, `044` y `046`.
+
+Los fixtures de cada caso quedan en su stack descartable hasta desmontarlo.
+
+El runtime conserva hashes de mutaciones exitosas. Los argumentos de lectura, los intentos rechazados y los parámetros sin candidato canónico quedan sin auditoría de contenido. CI comprueba metadatos, cobertura y versión Git. El operador y el revisor deben acreditar el despliegue evaluado y las respuestas del asistente.
+
+## Candidata temporal de staging
+
+La rama `ticket/EVP-331-candidata-staging` reúne EVP-329 a EVP-331 y los PR #287, #288 y #289 sobre `develop` en `f9b7ddd`. Sirve para la validación previa a los PR de cada ticket. Las capturas del widget a 390 px están en el [informe de EVP-329](EVP-329-rediseno-widget-bellomito.md).
+
+El workflow de esta candidata solo acepta `environment=staging`. La acción `plan` permite comprobar la revisión activa y los forwards faltantes. Después de la revisión visual, el despliegue completo se invoca con `action=deploy`, `target=all` y `staging_visit_forward=true`. El script acredita el entorno y compara la conexión de la API con el servidor y la base a migrar. Luego verifica el respaldo antes de aplicar el forward de visitas `2026-12-21.001`. El workflow valida la API y el panel después de cambiar sus imágenes.
+
+El intento de consulta de estado [50843125798](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/50843125798) agotó el plazo de conexión SSH tanto en la primera ejecución como en el reintento. La auditoría de dependencias de la base sigue ligada a [EVP-333](https://eversys.atlassian.net/browse/EVP-333).

@@ -28,8 +28,9 @@ final class ToolGateway
         RegistrarContacto $contacto,
         SolicitarVisita $visita,
         DerivarAAsesor $derivar,
+        MostrarProyectos $mostrar,
     ) {
-        foreach ([$buscar, $consultar, $interes, $contacto, $visita, $derivar] as $tool) {
+        foreach ([$buscar, $consultar, $interes, $contacto, $visita, $derivar, $mostrar] as $tool) {
             $this->tools[$tool->name()] = $tool;
         }
     }
@@ -59,10 +60,17 @@ final class ToolGateway
             }
         }
         if (($violation = $this->validator->validate($tool->schema(), $arguments)) !== null) {
-            return $this->error('VALIDATION_ERROR', $violation, $context);
+            $invalidSlot = $name === 'solicitar_visita'
+                && (str_starts_with($violation, '$.preferred_slots:') || str_starts_with($violation, '$.preferred_slots['));
+
+            return $this->error('VALIDATION_ERROR', $violation, $context, retryable: $invalidSlot, clarification: $invalidSlot ? 'SLOT' : null);
         }
         /** @var array<string, mixed> $arguments */
         try {
+            if ($name === 'solicitar_visita' && $context->channelType === 'WEB_CHAT') {
+                // The visit summary consists only of typed visitor data; free-form model notes cannot become part of it.
+                unset($arguments['note']);
+            }
             // Redact before the immutable proposal and idempotency hash: display, confirmation and storage agree.
             foreach (['notes', 'summary'] as $field) {
                 if (isset($arguments[$field])) {
@@ -74,7 +82,9 @@ final class ToolGateway
                 $arguments['unit_code'] = preg_replace('/(?<=\d)\s+(?=[A-Z]$)/u', '', trim($arguments['unit_code']));
             }
             $this->rejectChangedUnitCode($context, $arguments);
-            if (array_intersect_key($tool->schema()['properties'], PublicInventory::PROPERTY_REF) === PublicInventory::PROPERTY_REF) {
+            if ($name === 'solicitar_visita' && (isset($arguments['project_id']) || isset($arguments['project']))) {
+                $arguments = $this->visitProjectReference($context, $arguments);
+            } elseif (array_intersect_key($tool->schema()['properties'], PublicInventory::PROPERTY_REF) === PublicInventory::PROPERTY_REF) {
                 $arguments = $this->propertyReference($context, $arguments);
             }
             if ($tool->mutating()) {
@@ -92,7 +102,7 @@ final class ToolGateway
 
             return $this->ok($tool->execute($context, $arguments, $this->executions), $context, persisted: false, replayed: false);
         } catch (ToolError $e) {
-            return $this->error($e->errorCode, $e->getMessage(), $context, $e->retryable);
+            return $this->error($e->errorCode, $e->getMessage(), $context, $e->retryable, $e->clarification);
         } catch (Throwable $e) {
             report($e);
 
@@ -111,6 +121,10 @@ final class ToolGateway
         $message = $this->visitorMessage($context);
         if ($message === null) {
             return $arguments;
+        }
+        if (isset($arguments['project']) && ($arguments['category'] ?? null) === 'LOT'
+            && preg_match('/\b(?:superficies?|dimensiones?|medidas?|tamaños?|miden?|metros\s+cuadrados|m[²2])\b/iu', $message) === 1) {
+            return $arguments; // A project surface query must aggregate its visible lots, even if the visitor named one.
         }
         if (preg_match('/(?<![\p{L}\p{N}])\d+[\p{L}]?\s+y\s+\d+[\p{L}]?(?![\p{L}\p{N}])/iu', $message)) {
             return $arguments; // A request naming two units must not be narrowed to one.
@@ -214,6 +228,28 @@ final class ToolGateway
         return $arguments;
     }
 
+    /** @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function visitProjectReference(ToolContext $context, array $arguments): array
+    {
+        if (count(array_intersect_key($arguments, array_flip(['project_id', 'project', 'property_id', 'unit_code']))) !== 1) {
+            throw new ToolError('VALIDATION_ERROR', 'Indicá una sola referencia para la solicitud de visita.');
+        }
+        if (isset($arguments['project'])) {
+            $ids = $this->inventory->projects($context->tenantId, $context->channelType === 'WEB_CHAT')
+                ->where('name', trim($arguments['project']))->limit(2)->pluck('public_id');
+            if ($ids->count() !== 1) {
+                throw new ToolError('NOT_FOUND', 'No pude identificar un proyecto disponible con ese nombre.');
+            }
+            $arguments['project_id'] = $ids->first();
+            unset($arguments['project']);
+        }
+        $arguments['project_id'] = strtolower($arguments['project_id']);
+
+        return $arguments;
+    }
+
     /** @return array<string, mixed> */
     private function replay(ToolContext $context, string $name, string $key, Throwable $cause): array
     {
@@ -229,8 +265,9 @@ final class ToolGateway
     }
 
     /** @return array<string, mixed> */
-    private function error(string $code, string $message, ToolContext $context, bool $retryable = false): array
+    private function error(string $code, string $message, ToolContext $context, bool $retryable = false, ?string $clarification = null): array
     {
-        return ['ok' => false, 'error' => ['code' => $code, 'message' => $message, 'retryable' => $retryable], 'meta' => ['trace_id' => $context->traceId]];
+        return ['ok' => false, 'error' => ['code' => $code, 'message' => $message, 'retryable' => $retryable]
+            + ($clarification === null ? [] : ['clarification' => $clarification]), 'meta' => ['trace_id' => $context->traceId]];
     }
 }

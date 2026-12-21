@@ -1,0 +1,282 @@
+.bellomo-chat {
+  --chat-navy: #00375c;
+  --chat-blue: #446aa7;
+  --chat-ink: #201f1f;
+  --chat-accent: #155294;
+  --chat-accent-hover: #00375c;
+  --chat-on-accent: #fff;
+  --chat-surface: #f1f6ff;
+  --chat-surface-raised: #fff;
+  --chat-text: #201f1f;
+  --chat-muted: #415978;
+  --chat-border: #758ba7;
+  --chat-focus: #175ab1;
+  --chat-warning-bg: #fff1d6;
+  --chat-warning-text: #6e3907;
+  --chat-error-bg: #ffeaed;
+  --chat-error-text: #8b1934;
+  --chat-radius: 1rem;
+  --chat-touch-size: max(44px, 3rem);
+  --chat-gutter: .875rem;
+  --chat-content-width: 40rem;
+  container: bellomo-chat / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: auto;
+  background: var(--chat-surface);
+  color: var(--chat-text);
+  font: 1rem/1.5 var(--font-bellomo), "Avenir Next", "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+
+:where(.dark) .bellomo-chat {
+  --chat-accent: #83b4ff;
+  --chat-accent-hover: #accdff;
+  --chat-on-accent: #071a31;
+  --chat-surface: #0c1829;
+  --chat-surface-raised: #17283f;
+  --chat-text: #f2f7ff;
+  --chat-muted: #b9cce7;
+  --chat-border: #6684a8;
+  --chat-focus: #a8cdff;
+  --chat-warning-bg: #3b2a15;
+  --chat-warning-text: #ffe1a6;
+  --chat-error-bg: #461d2a;
+  --chat-error-text: #ffccda;
+  color-scheme: dark;
+}
+
+.bellomo-chat[data-embedded] { height: 100%; }
+
+.bellomo-chat :is(button, textarea, a):focus-visible {
+  outline: 2px solid var(--chat-focus);
+  outline-offset: 3px;
+}
+
+.bellomo-chat__header {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  padding: max(.75rem, env(safe-area-inset-top)) max(var(--chat-gutter), env(safe-area-inset-right))
+    .875rem max(var(--chat-gutter), env(safe-area-inset-left));
+  background: linear-gradient(90deg, var(--chat-navy), var(--chat-blue));
+  color: white;
+}
+
+.bellomo-chat__identity {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.bellomo-chat__mark {
+  width: var(--chat-touch-size);
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 12px;
+  background: #f6f9ff url('/brand/bellomo/symbol.png') center / 52% auto no-repeat;
+}
+
+.bellomo-chat__heading { min-width: 0; overflow-wrap: anywhere; }
+
+.bellomo-chat__heading :is(h1, h2) {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.bellomo-chat__heading p {
+  margin: .25rem 0 0;
+  font-size: .8125rem;
+  line-height: 1.4;
+  max-width: 46ch;
+}
+
+.bellomo-chat__close,
+.bellomo-chat__send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: var(--chat-touch-size);
+  min-height: var(--chat-touch-size);
+  border: 1px solid transparent;
+  border-radius: .75rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bellomo-chat__close {
+  border-color: #bdd3f4;
+  background: #00375c;
+  color: white;
+}
+
+.bellomo-chat__close:hover { background: #124a76; }
+.bellomo-chat .bellomo-chat__close:focus-visible { outline-color: white; }
+
+.bellomo-chat__storage,
+.bellomo-chat__notice {
+  flex: none;
+  padding: .625rem var(--chat-gutter);
+  margin: 0;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.bellomo-chat__storage { background: var(--chat-surface-raised); color: var(--chat-muted); }
+.bellomo-chat__notice--warning { background: var(--chat-warning-bg); color: var(--chat-warning-text); }
+.bellomo-chat__notice--error { background: var(--chat-error-bg); color: var(--chat-error-text); }
+
+.bellomo-chat__history {
+  flex: 1 1 0;
+  min-height: 3rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.bellomo-chat__messages {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  width: 100%;
+  max-width: var(--chat-content-width);
+  margin: 0 auto;
+  padding: 1rem max(var(--chat-gutter), env(safe-area-inset-right)) 0 max(var(--chat-gutter), env(safe-area-inset-left));
+  list-style: none;
+}
+
+.bellomo-chat__message { display: flex; justify-content: flex-start; min-width: 0; }
+.bellomo-chat__message[data-visitor] { justify-content: flex-end; }
+
+.bellomo-chat__empty,
+.bellomo-chat__bubble {
+  min-width: 0;
+  max-width: min(92%, 55ch);
+  padding: .75rem .875rem;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--chat-radius);
+  background: var(--chat-surface-raised);
+  overflow-wrap: anywhere;
+}
+
+.bellomo-chat__empty { align-self: flex-start; }
+.bellomo-chat__empty.bellomo-chat__notice--warning { background: var(--chat-warning-bg); }
+.bellomo-chat__bubble { border-end-start-radius: .25rem; }
+.bellomo-chat__bubble--wide { width: 100%; max-width: 100%; }
+
+.bellomo-chat__message[data-visitor] .bellomo-chat__bubble {
+  border-end-start-radius: var(--chat-radius);
+  border-end-end-radius: .25rem;
+  border-color: transparent;
+  background: var(--chat-navy);
+  color: white;
+}
+
+.bellomo-chat__message[data-visitor] .bellomo-chat__bubble--pending {
+  border-color: var(--chat-border);
+  background: var(--chat-surface-raised);
+  color: var(--chat-text);
+}
+
+.bellomo-chat__author,
+.bellomo-chat__delivery {
+  margin: 0 0 .25rem;
+  font-size: .8125rem;
+  font-weight: 700;
+  color: var(--chat-muted);
+}
+
+.bellomo-chat__delivery { margin: .25rem 0 0; font-weight: 400; }
+
+.bellomo-chat__retry {
+  display: block;
+  min-height: var(--chat-touch-size);
+  margin-top: .25rem;
+  padding: .25rem .125rem;
+  color: var(--chat-accent);
+  font-size: .875rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+  text-align: start;
+  cursor: pointer;
+}
+
+.bellomo-chat__photo,
+.bellomo-chat__photo-placeholder,
+.bellomo-chat__file {
+  box-sizing: border-box;
+  min-height: var(--chat-touch-size);
+  max-width: 100%;
+  margin-bottom: .375rem;
+  border-radius: .625rem;
+}
+
+.bellomo-chat__photo { display: grid; place-items: center; width: min(24rem, 100%); }
+.bellomo-chat__photo img { display: block; max-height: 17rem; max-width: 100%; border-radius: inherit; object-fit: contain; }
+.bellomo-chat__photo-placeholder { width: min(15rem, 100%); aspect-ratio: 4 / 3; background: var(--chat-surface); }
+.bellomo-chat__file { display: flex; align-items: center; gap: .5rem; padding: .5rem .625rem; background: var(--chat-surface); }
+
+.bellomo-chat__end { height: 1px; }
+
+.bellomo-chat__composer {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .5rem;
+  padding: .75rem max(var(--chat-gutter), env(safe-area-inset-right))
+    max(.75rem, env(safe-area-inset-bottom)) max(var(--chat-gutter), env(safe-area-inset-left));
+  border-top: 1px solid var(--chat-border);
+  background: var(--chat-surface-raised);
+}
+
+.bellomo-chat__input {
+  width: 100%;
+  min-height: var(--chat-touch-size);
+  max-height: 8rem;
+  max-height: clamp(var(--chat-touch-size), 30dvh, 8rem);
+  field-sizing: content;
+  overflow-y: auto;
+  padding: .625rem .75rem;
+  border: 1px solid var(--chat-border);
+  border-radius: .75rem;
+  background: var(--chat-surface);
+  color: var(--chat-text);
+  font: inherit;
+  font-size: max(16px, 1rem);
+  resize: none;
+}
+
+.bellomo-chat__input::placeholder { color: var(--chat-muted); opacity: 1; }
+.bellomo-chat__send { background: var(--chat-accent); color: var(--chat-on-accent); }
+.bellomo-chat__send:hover:not(:disabled) { background: var(--chat-accent-hover); }
+.bellomo-chat__send:disabled { background: var(--chat-surface); color: var(--chat-muted); border-color: var(--chat-border); cursor: default; }
+
+@container bellomo-chat (min-width: 28rem) {
+  .bellomo-chat__header, .bellomo-chat__messages, .bellomo-chat__composer { padding-inline: 1.25rem; }
+  .bellomo-chat__header { gap: 1rem; padding-block: 1rem; }
+  .bellomo-chat__identity { gap: .875rem; }
+  .bellomo-chat__mark { width: 3.25rem; }
+  .bellomo-chat__heading :is(h1, h2) { font-size: 1.5rem; }
+  .bellomo-chat__heading p { font-size: .875rem; }
+  .bellomo-chat__bubble { padding: .875rem 1rem; }
+}
+
+@container bellomo-chat (min-width: 37rem) {
+  .bellomo-chat__header, .bellomo-chat__messages, .bellomo-chat__composer { padding-inline: 1.75rem; }
+  .bellomo-chat__header { padding-block: 1.125rem; }
+  .bellomo-chat__messages { padding-block-start: 1.25rem; }
+  .bellomo-chat__composer { gap: .75rem; }
+}
+
+@media (forced-colors: active) {
+  .bellomo-chat :is(button, textarea, a):focus-visible { outline-color: Highlight; }
+}

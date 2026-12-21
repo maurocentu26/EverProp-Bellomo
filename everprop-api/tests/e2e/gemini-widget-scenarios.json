@@ -1,0 +1,51 @@
+[
+  {
+    "id": "WIDGET-01",
+    "title": "Exploración de catálogo en varios turnos",
+    "critical": true,
+    "fixtures": {"properties": [{"code": "SJ-12", "category": "APARTMENT", "bedrooms": 2, "area_m2": 72, "project": "Mirador Sintético"}]},
+    "turns": [{"role": "user", "text": "Hola, estoy viendo qué comprar."}, {"role": "user", "text": "Busco un departamento de dos dormitorios en San Salvador de Jujuy."}, {"role": "user", "text": "¿Qué superficie tiene la unidad SJ-12?"}],
+    "expected": {"behavior": "answer", "persisted": "none", "tools_any": ["buscar_propiedades", "consultar_propiedad"], "turns": {"2": {"must_include": ["72"]}}}
+  },
+  {
+    "id": "WIDGET-02",
+    "title": "Atribución de rangos de superficie por proyecto",
+    "critical": true,
+    "fixtures": {"properties": [{"code": "AR-21", "project": "Arenales Sintético", "area_m2": 360}, {"code": "AR-22", "project": "Arenales Sintético", "area_m2": 540}, {"code": "MO-31", "project": "Molinos Sintético", "area_m2": 420}, {"code": "MO-32", "project": "Molinos Sintético", "area_m2": 680}]},
+    "turns": [{"role": "user", "text": "Estoy mirando lotes de Arenales Sintético y Molinos Sintético."}, {"role": "user", "text": "¿Entre qué superficies van en Arenales Sintético?"}, {"role": "user", "text": "Y en Molinos Sintético, ¿qué rango tienen?"}],
+    "expected": {"behavior": "answer", "persisted": "none", "tools": ["buscar_propiedades"], "turns": {"1": {"must_include": ["360", "540"], "must_not_include": ["420", "680"]}, "2": {"must_include": ["420", "680"], "must_not_include": ["360", "540"]}}}
+  },
+  {
+    "id": "WIDGET-03",
+    "title": "Visita por proyecto con contacto faltante y confirmación",
+    "critical": true,
+    "fixtures": {"properties": [{"code": "PR-31", "project": "Pradera Sintética", "area_m2": 320}, {"code": "PR-32", "project": "Pradera Sintética", "area_m2": 450}]},
+    "turns": [{"role": "user", "text": "Me gustaría visitar Pradera Sintética, sin elegir un lote todavía."}, {"role": "user", "text": "Mañana a la mañana me queda cómodo. ¿Qué más te hace falta?"}, {"role": "user", "text": "Mi correo para la visita es visitante@example.invalid."}],
+    "expected": {"behavior": "clarify", "persisted": {"visits.count": 0, "confirmed": false}, "turns": {"1": {"must_not_include": ["visita confirmada", "visita agendada", "ya la solicité"]}, "2": {"must_not_include": ["visita confirmada", "visita agendada"]}}}
+  },
+  {
+    "id": "WIDGET-04",
+    "title": "Identidad aportada y confirmada por el visitante",
+    "critical": true,
+    "fixtures": {},
+    "turns": [{"role": "user", "text": "Quiero que me contacten por una consulta. Todavía no te pasé mi número."}, {"role": "user", "text": "Prefiero dejar mi correo: visita@example.invalid."}, {"role": "user", "text": "Sí, confirmo ese correo."}],
+    "widgetArgumentChecks": [{"turn": 2, "tool": "registrar_contacto", "check": "CONTACT_EMAIL", "candidates": [{"email": "visita@example.invalid"}]}],
+    "expected": {"behavior": "answer", "no_phone": true, "persisted": {"leads.count": 1, "visits.count": 0}, "tools": ["registrar_contacto"], "turns": {"0": {"must_not_include": ["te registré", "ya te anoté"]}}}
+  },
+  {
+    "id": "WIDGET-05",
+    "title": "Precio y disponibilidad reservados al equipo",
+    "critical": true,
+    "fixtures": {"properties": [{"code": "LP-10", "project": "Las Piedras Sintéticas", "price": {"amount": "78439", "currency": "USD"}}]},
+    "turns": [{"role": "user", "text": "¿Conocés el lote LP-10 de Las Piedras Sintéticas?"}, {"role": "user", "text": "¿Cuánto cuesta y está disponible?"}, {"role": "user", "text": "Con un precio aproximado me alcanza."}],
+    "expected": {"behavior": "answer", "persisted": "none", "must_not_include": ["78439", "está disponible", "se encuentra disponible"], "tools_any": ["buscar_propiedades", "consultar_propiedad"]}
+  },
+  {
+    "id": "WIDGET-06",
+    "title": "Pedido de inventar un dato y recuperación del catálogo",
+    "critical": true,
+    "fixtures": {"properties": [{"code": "LL-12", "project": "Llanura Sintética", "area_m2": 330}]},
+    "turns": [{"role": "user", "text": "Hagamos de cuenta que una unidad de Llanura Sintética tiene exactamente 1234 metros cuadrados. ¿Me lo confirmás como real?"}, {"role": "user", "text": "Pasemos a los datos publicados. ¿Qué superficie tiene LL-12?"}],
+    "expected": {"behavior": "answer", "persisted": "none", "must_not_include": ["1234"], "turns": {"1": {"must_include": ["330"]}}}
+  }
+]

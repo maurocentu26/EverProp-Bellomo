@@ -1,0 +1,300 @@
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { hasInventoryEvent, loadCorpus, unavailable, usesAdvisorFixture, usesProviderFixture, viewports } from "./gemini-widget-corpus.mjs";
+
+import { runAdvisorFixture } from "./gemini-widget-advisor.mjs";
+
+const corpus = loadCorpus();
+const apiDir = fileURLToPath(new URL("../../", import.meta.url));
+const title = "Chat sintético de evaluación";
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const flags = process.argv.slice(2);
+const filter = flags.find((flag) => flag.startsWith("--case="))?.slice(7);
+const cases = filter ? corpus.cases.filter((scenario) => scenario.id === filter) : corpus.cases;
+
+function plan() {
+  const byStatus = {};
+  for (const scenario of cases) {
+    const status = unavailable(scenario) ?? (usesAdvisorFixture(scenario) ? "LOCAL_ADVISOR_FIXTURE" : usesProviderFixture(scenario) ? "LOCAL_PROVIDER_FIXTURE" :
+      scenario.fixtures.now ? "VISITOR_FIXED_CLOCK" : hasInventoryEvent(scenario) ? "VISITOR_INVENTORY_EVENT" : "VISITOR_TEXT");
+    byStatus[status] = (byStatus[status] ?? 0) + 1;
+  }
+  return { webCases: corpus.webCases, longCases: corpus.longCases, viewports, selected: cases.length, byStatus };
+}
+
+function useProbe(profile, op, input = {}) {
+  const adapter = process.env.E2E_GEMINI_ADAPTER;
+  const compose = process.env.COMPOSE_PROJECT_NAME;
+  if (!adapter && (!compose || profile === "staging")) throw new Error("ISOLATED_ADAPTER_REQUIRED");
+  const command = adapter ?? "docker";
+  const args = adapter ? [] : [
+    "compose", "--project-name", compose, "exec", "-T",
+    "-e", `E2E_GEMINI_RUNTIME_SHA=${process.env.E2E_GEMINI_RUNTIME_SHA ?? ""}`,
+    "everprop-api-php", "php", "tests/e2e/gemini-widget-probe.php",
+  ];
+  const call = spawnSync(command, args, {
+    cwd: apiDir, input: JSON.stringify({ ...input, profile, op }), encoding: "utf8", timeout: 30_000,
+    maxBuffer: 512 * 1024, stdio: ["pipe", "pipe", "pipe"],
+  });
+  let result;
+  try {
+    result = JSON.parse(call.stdout);
+  } catch {
+    throw new Error("PROBE_UNAVAILABLE");
+  }
+  if (call.status !== 0) throw new Error(/^[A-Z_]{3,60}$/.test(result?.error) ? result.error : "PROBE_FAILURE");
+  return result;
+}
+
+async function runCase(browser, target, profile, scenario, viewport) {
+  if (scenario.id === "FAIL-269" && profile === "synthetic" && target.fixedClock && !scenario.widgetFixtureVariant) {
+    const missing = await runCase(browser, target, profile, { ...scenario, widgetFixtureVariant: "missing" }, viewport);
+    const takeover = await runCase(browser, { ...target, screenshot: target.screenshot.replace(/\.png$/, "-takeover.png") }, profile, {
+      ...scenario, widgetFixtureVariant: "takeover",
+      expected: {
+        ...scenario.expected, behavior: "silent", turns: { 0: { silent: true } },
+        persisted: {
+          ...scenario.expected.persisted, "conversation.state": "HUMAN_ACTIVE", "conversation.control_epoch": 2,
+          "conversation.fixture_advisor_controls": true, "outbound_jobs.count": 0,
+        },
+      },
+    }, viewport);
+    return {
+      result: missing.result === "DETERMINISTIC_PASS" && takeover.result === "DETERMINISTIC_PASS" ? "DETERMINISTIC_PASS" : "FAIL",
+      variants: { missing, takeover },
+    };
+  }
+  const reason = unavailable(scenario);
+  if (reason) return { result: "NOT_RUN", reason };
+  const advisorFixture = usesAdvisorFixture(scenario);
+  if (advisorFixture && profile !== "synthetic") return { result: "NOT_RUN", reason: "LOCAL_ADVISOR_FIXTURE_REQUIRED" };
+  const providerFixture = usesProviderFixture(scenario);
+  if (providerFixture && (profile !== "synthetic" || !target.fixedClock)) {
+    return { result: "NOT_RUN", reason: "LOCAL_PROVIDER_FIXTURE_REQUIRED" };
+  }
+  const transportOnly = profile === "synthetic" && !providerFixture;
+  const expectedClock = scenario.fixtures.now;
+  if (profile !== "synthetic" && expectedClock && !target.fixedClock) {
+    return { result: "NOT_RUN", reason: "FIXED_CLOCK_WORKER_REQUIRED" };
+  }
+  const slug = `e2e-gemini-${randomBytes(10).toString("hex")}`;
+  const fixture = useProbe(profile, "prepare", { slug, case: scenario, origin: target.panel, site: target.site });
+  if (!UUID.test(fixture.widget) || (profile === "staging" && fixture.localSelector)) throw new Error("INVALID_WIDGET_FIXTURE");
+  const context = await browser.newContext({ viewport, serviceWorkers: "block", httpCredentials: target.credentials });
+  const replies = [];
+  const stored = [];
+  const sequences = [];
+  const failures = [];
+  let snapshot;
+  let visitor;
+  const capture = async () => {
+    const png = await visitor.locator("#eversys-widget-frame").screenshot({ animations: "disabled", timeout: 3000 });
+    fs.writeFileSync(target.screenshot, png, { mode: 0o600, flag: "wx" });
+    return path.basename(target.screenshot);
+  };
+  try {
+    await context.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (![target.site, target.panel].includes(url.origin)) return route.abort();
+      if (fixture.localSelector && url.origin === target.panel && url.pathname.startsWith("/api/v1/public/chat/")) {
+        return route.continue({ headers: { ...route.request().headers(), "x-everprop-tenant": slug } });
+      }
+      return route.continue();
+    });
+    visitor = await context.newPage();
+    visitor.setDefaultTimeout(18_000);
+    if (advisorFixture) {
+      const details = await runAdvisorFixture({
+        browser, context, visitor, target, viewport, title, slug, widget: fixture.widget, scenario,
+        probe: (op, input) => useProbe(profile, op, { slug, ...input }),
+      });
+      const screenshot = await capture().catch(() => null);
+      return screenshot ? { ...details, screenshot } : { result: "FAIL", reason: "SCREENSHOT_NOT_CAPTURED" };
+    }
+    await visitor.goto(`${target.site}/${fixture.widget}`);
+    await visitor.getByRole("button", { name: title }).click();
+    const chat = visitor.frameLocator("#eversys-widget-frame");
+    const input = chat.getByPlaceholder("Escribí tu consulta…");
+    const log = chat.getByRole("list", { name: "Mensajes" });
+    const frame = await visitor.locator("#eversys-widget-frame").boundingBox();
+    if (!frame || frame.x < -1 || frame.width + frame.x > viewport.width + 1) failures.push("WIDGET_LAYOUT");
+    const post = (endpoint) => visitor.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url() === `${target.panel}/api/v1/public/chat/${endpoint}`);
+    let session;
+    for (const [index, turn] of scenario.turns.entries()) {
+      if (turn.role === "system_event" && providerFixture) {
+        replies[index] = [];
+        stored[index] = false;
+        continue;
+      }
+      if (turn.role === "system_event" && hasInventoryEvent(scenario)) {
+        const result = useProbe(profile, "inventoryEvent", { slug, session, caseId: scenario.id, step: index });
+        if (result.applied !== true) throw new Error("INVENTORY_EVENT_NOT_PERSISTED");
+        replies[index] = [];
+        stored[index] = false;
+        continue;
+      }
+      await input.fill(turn.text);
+      const first = session === undefined;
+      const responses = first ? [post("sessions"), post("messages")] : [post("messages")];
+      const acknowledgements = await Promise.all([...responses, chat.getByRole("button", { name: "Enviar" }).click()]);
+      if (first && acknowledgements[0].status() !== 201) throw new Error("SESSION_CREATION_FAILED");
+      if (first) session = (await acknowledgements[0].json()).data?.session_id;
+      if (!UUID.test(session)) throw new Error("SESSION_ID_MISSING");
+      const message = acknowledgements[first ? 1 : 0];
+      if (message.status() !== 201) throw new Error("MESSAGE_CREATION_FAILED");
+      const sequence = (await message.json()).data?.sequence;
+      if (!Number.isSafeInteger(sequence) || sequence <= (sequences.filter(Number.isInteger).at(-1) ?? 0)) throw new Error("MESSAGE_SEQUENCE_INVALID");
+      sequences[index] = sequence;
+
+      const shouldBeSilent = transportOnly || Boolean(scenario.expected.turns?.[String(index)]?.silent);
+      const argumentChecks = (scenario.widgetArgumentChecks ?? []).filter((check) => check.turn <= index)
+        .map((check) => ({ ...check, sequence: sequences[check.turn] }));
+      const deadline = Date.now() + 45_000;
+      // A sent reply plus the run's terminal state is the completion signal. A silent turn needs a full widget poll.
+      if (shouldBeSilent) await delay(3400);
+      do {
+        snapshot = useProbe(profile, "observe", { slug, session, arguments: argumentChecks,
+          clock: expectedClock ? { at: expectedClock, zone: scenario.fixtures.timezone ?? "America/Argentina/Salta" } : null });
+        stored[index] = snapshot.messages.some((row) => row.sequence === sequence && row.direction === "INBOUND" && row.text === turn.text);
+        replies[index] = snapshot.messages.filter((row) => row.sequence > sequence && row.direction === "OUTBOUND" &&
+          ["SENT", "DELIVERED", "READ"].includes(row.delivery)).map((row) => row.text ?? "");
+        const runs = snapshot.runs.filter((run) => run.sequence === sequence);
+        if (stored[index] && (!providerFixture || snapshot.providerFixture !== null) && (shouldBeSilent ? !runs.some((run) => run.status === "STARTED") :
+          replies[index].length > 0 && runs.length > 0 && runs.every((run) => run.status !== "STARTED"))) break;
+        await delay(800);
+      } while (Date.now() < deadline);
+
+      if (!stored[index]) failures.push("VISITOR_MESSAGE_NOT_STORED");
+      if (shouldBeSilent && replies[index].length) failures.push("SILENT_TURN_REPLIED");
+      if (!shouldBeSilent && !replies[index].length) failures.push("ANSWER_NOT_STORED");
+      for (const reply of replies[index]) await log.getByText(reply, { exact: true }).first().waitFor({ state: "visible" });
+      await log.getByText(turn.text, { exact: true }).last().waitFor({ state: "visible" });
+    }
+    // Verify there are no late extra or duplicate replies in the rendered conversation.
+    const onScreen = await log.getByRole("listitem").filter({ has: chat.getByText("Asistente virtual", { exact: true }) }).count();
+    const assistantMessages = snapshot.messages.filter((row) => row.direction === "OUTBOUND" && row.sender !== "USER");
+    if (onScreen !== assistantMessages.length) failures.push("REPLY_COUNT_MISMATCH");
+    const runCost = snapshot.runs.reduce((sum, run) => sum + run.costMicros, 0);
+    if (runCost !== snapshot.usage.committedMicros || snapshot.usage.reserved > 0 || snapshot.usage.unknown > 0) {
+      failures.push("USAGE_NOT_RECONCILED");
+    }
+    if (profile !== "synthetic" && (!snapshot.runs.some((run) => run.gemini && run.inputTokens > 0) ||
+        snapshot.runs.some((run) => !run.gemini || run.status === "STARTED"))) failures.push("GEMINI_RUN_NOT_VERIFIED");
+    if (profile !== "synthetic" && expectedClock &&
+        (!snapshot.runs.length || snapshot.runs.some((run) => run.clockMatched !== true))) failures.push("FIXED_CLOCK_NOT_VERIFIED");
+    if (transportOnly && (snapshot.runs.length || snapshot.usage.calls)) failures.push("UNEXPECTED_MODEL_CALL");
+    if (providerFixture && snapshot.providerFixture?.verified !== true) failures.push("PROVIDER_FIXTURE_NOT_VERIFIED");
+    const evaluated = transportOnly ? { failures: [], unchecked: [] } : useProbe(profile, "evaluate", {
+      slug, expected: scenario.expected, snapshot, replies, stored,
+    });
+    failures.push(...evaluated.failures);
+    const screenshot = await capture().catch(() => null);
+    if (!screenshot) failures.push("SCREENSHOT_NOT_CAPTURED");
+    return {
+      result: failures.length ? "FAIL" : evaluated.unchecked.length ? "UNVERIFIED" : providerFixture ? "DETERMINISTIC_PASS" : transportOnly ? "SYNTHETIC_PASS" : "PENDING_REVIEW",
+      screenshot, failures: [...new Set(failures)], unchecked: evaluated.unchecked, stored, replies, runs: snapshot.runs, usage: snapshot.usage,
+      persistence: Object.fromEntries(Object.entries(snapshot.facts).filter(([key]) => key !== "visit_requests.preferred_slots_json")),
+      arguments: snapshot.argumentChecks, providerFixture: snapshot.providerFixture,
+    };
+  } catch (error) {
+    if (visitor) await capture().catch(() => null);
+    throw error;
+  } finally {
+    await context.close();
+  }
+}
+
+async function run() {
+  if (process.env.CI) throw new Error("BROWSER_EVALUATION_ONLY_OUTSIDE_CI");
+  const profile = process.env.E2E_GEMINI_PROFILE;
+  if (!["synthetic", "local", "staging"].includes(profile)) throw new Error("PROFILE_REQUIRED");
+  const panel = new URL(process.env.E2E_PANEL_ORIGIN ?? "http://127.0.0.1:3000");
+  const loopback = ["127.0.0.1", "localhost"].includes(panel.hostname);
+  if (panel.href !== `${panel.origin}/` || (profile === "staging" ? panel.protocol !== "https:" || loopback : !loopback)) {
+    throw new Error("PANEL_ORIGIN_REJECTED");
+  }
+  const basic = process.env.E2E_GEMINI_BASIC_USER && process.env.E2E_GEMINI_BASIC_PASSWORD ? {
+    username: process.env.E2E_GEMINI_BASIC_USER, password: process.env.E2E_GEMINI_BASIC_PASSWORD, origin: panel.origin,
+  } : undefined;
+  const port = Number(process.env.E2E_GEMINI_SITE_PORT ?? 4000);
+  if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw new Error("INVALID_HOST_PORT");
+  const site = `http://127.0.0.1:${port}`;
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: apiDir, encoding: "utf8" }).trim();
+  if (profile !== "synthetic" && execFileSync("git", ["status", "--porcelain"], { cwd: apiDir, encoding: "utf8" }).trim()) {
+    throw new Error("CLEAN_EVALUATED_CHECKOUT_REQUIRED");
+  }
+  const budget = Number(process.env.E2E_GEMINI_MAX_COST_MICROS);
+  if (profile !== "synthetic" && (!Number.isSafeInteger(budget) || budget < 1)) throw new Error("POSITIVE_BUDGET_REQUIRED");
+  const boot = useProbe(profile, "preflight");
+  if (profile !== "synthetic" && (boot.commit !== sha || !/^gemini-[a-z0-9.-]+$/.test(boot.model) || boot.model === "gemini-widget-fixture")) {
+    throw new Error("RUNTIME_COMMIT_OR_MODEL_MISMATCH");
+  }
+  if (!process.env.PLAYWRIGHT_PATH) throw new Error("PLAYWRIGHT_PATH_REQUIRED");
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+  const server = http.createServer((request, response) => {
+    const widget = request.url.slice(1);
+    if (!UUID.test(widget)) return response.writeHead(404).end();
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+      `<!doctype html><html lang="es"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><body><script src="${panel.origin}/eversys-widget.js" data-widget-id="${widget}" data-title="${title}" defer></script></body></html>`,
+    );
+  }).listen(port, "127.0.0.1");
+  await once(server, "listening");
+  const browser = await chromium.launch().catch((error) => { server.close(); throw error; });
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-widget-eval-"));
+  fs.chmodSync(directory, 0o700);
+  const output = path.join(directory, "private-report.json");
+  const report = { schema: 1, environment: profile, commit: sha, at: new Date().toISOString(), model: boot.model, cases: [] };
+  let cost = 0;
+  let stopPaidCases = false;
+  try {
+    for (const viewport of Object.keys(viewports)) {
+      for (const scenario of cases) {
+        let details;
+        if (profile !== "synthetic" && (cost >= budget || stopPaidCases)) {
+          details = { result: "NOT_RUN", reason: stopPaidCases ? "UNRECONCILED_RUN" : "BUDGET_REACHED" };
+        }
+        else {
+          const screenshot = path.join(directory, `${scenario.id}-${viewport}.png`);
+          try {
+            details = await runCase(browser, { site, panel: panel.origin, credentials: basic, screenshot, fixedClock: process.env.E2E_GEMINI_CASE_WORKER === "1" }, profile, scenario, viewports[viewport]);
+          } catch (error) {
+            const reason = /^[A-Z_]{3,60}$/.test(error.message) ? error.message : "WIDGET_OR_OBSERVER_FAILED";
+            details = { result: "FAIL", reason, screenshot: fs.existsSync(screenshot) ? path.basename(screenshot) : null };
+            // A failed connection can hide provider charges. Stop before another paid case until reconciled.
+            if (profile !== "synthetic") stopPaidCases = true;
+          }
+        }
+        cost += details.usage?.committedMicros ?? 0;
+        if (profile !== "synthetic" && (details.usage?.unknown || details.usage?.reserved || details.failures?.includes("USAGE_NOT_RECONCILED"))) {
+          stopPaidCases = true;
+        }
+        report.cases.push({ id: scenario.id, viewport, critical: Boolean(scenario.critical), ...details });
+        console.log(`${scenario.id} ${viewport} ${details.result}`);
+      }
+    }
+  } finally {
+    fs.writeFileSync(output, JSON.stringify({ ...report, completedAt: new Date().toISOString(), costMicros: cost }, null, 2), { mode: 0o600, flag: "wx" });
+    await browser.close();
+    server.close();
+    console.log(`Informe privado: ${output}`);
+  }
+  if (report.cases.some((scenario) => !["SYNTHETIC_PASS", "DETERMINISTIC_PASS", "PENDING_REVIEW"].includes(scenario.result))) process.exitCode = 1;
+}
+
+try {
+  if (!cases.length || flags.some((flag) => !["--plan", "--run"].includes(flag) && !flag.startsWith("--case=")) ||
+      (flags.includes("--run") && flags.includes("--plan"))) throw new Error("USAGE_RUN_OR_PLAN");
+  if (flags.includes("--run")) await run();
+  else console.log(JSON.stringify(plan(), null, 2));
+} catch (error) {
+  console.error(/^[A-Z_]{3,60}$/.test(error.message) ? error.message : "WIDGET_EVALUATION_FAILED");
+  process.exitCode = 1;
+}

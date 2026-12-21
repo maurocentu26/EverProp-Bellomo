@@ -19,6 +19,9 @@ final class ToolContext
     /** A server-owned question when callback contact data is incomplete; never a model instruction. */
     public ?string $contactQuestion = null;
 
+    /** @var list<string> IDs selected by the server after a public inventory lookup. */
+    public array $richProjectIds = [];
+
     public function __construct(
         public readonly int $tenantId,
         public readonly int $conversationId,

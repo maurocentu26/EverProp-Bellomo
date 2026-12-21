@@ -22,6 +22,10 @@ final class SolicitarVisita implements AgentTool
     /** Open requests per conversation in 24 h: stops a visitor (or an injected loop) from flooding advisors. */
     private const MAX_OPEN_PER_DAY = 3;
 
+    private const WIDGET_CONSENT_HINT = 'En el chat web juntá el destino, la fecha y hora, y el teléfono o correo que escribió el visitante. '
+        .'Pedí solo lo que falte. Invocá esta herramienta sola cuando ya tengas los datos: el servidor muestra el resumen y espera el sí del visitante. '
+        .'No escribas el resumen por tu cuenta ni anuncies una solicitud antes de recibir el resultado REQUESTED. ';
+
     public function __construct(private readonly PublicInventory $inventory, private readonly ContactDetails $contacts, private readonly BusinessHours $hours) {}
 
     public function name(): string
@@ -31,10 +35,12 @@ final class SolicitarVisita implements AgentTool
 
     public function description(): string
     {
-        return 'Registra una SOLICITUD de visita con 1 a 3 franjas preferidas. No confirma la visita: un asesor la confirma después. '
+        return self::WIDGET_CONSENT_HINT.'Registra una SOLICITUD de visita con 1 a 3 franjas preferidas. No confirma la visita: un asesor la confirma después. '
             .'Cada franja lleva inicio y fin en hora LOCAL del tenant (YYYY-MM-DDTHH:MM, sin convertir a UTC), y su zona IANA informada por el servidor. '
             .'No agregues Z; un offset solo se acepta si coincide con esa hora local. La zona y el offset nunca pueden cambiar la hora que pidió el cliente. '
-            .'Si ya tenés el código exacto escrito por el visitante y el día y la hora de la visita, usá unit_code directamente: no necesitás buscar ni consultar la propiedad antes.'.PublicInventory::PROPERTY_REF_HINT;
+            .'Para visitar un proyecto usá project con el nombre exacto o project_id si conocés el identificador del catálogo. '
+            .'Si el visitante ya eligió una unidad, usá property_id del catálogo o su unit_code exacto. Enviá un solo identificador. '
+            .'Con el proyecto o el código exacto y el día y horario concretos, podés solicitar la visita directamente.';
     }
 
     public function schema(): array
@@ -51,6 +57,8 @@ final class SolicitarVisita implements AgentTool
         return [
             'type' => 'object', 'additionalProperties' => false, 'required' => ['preferred_slots'],
             'properties' => PublicInventory::PROPERTY_REF + [
+                'project_id' => ['type' => 'string', 'format' => 'uuid'],
+                'project' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 200],
                 'preferred_slots' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 3, 'items' => $slot],
                 'note' => ['type' => 'string', 'maxLength' => 1000],
             ] + ContactDetails::SCHEMA,
@@ -64,20 +72,40 @@ final class SolicitarVisita implements AgentTool
 
     public function execute(ToolContext $context, array $arguments, ToolExecutions $executions): array
     {
-        $propertyId = $this->inventory->idOrFail($context->tenantId, $arguments['property_id'], $context->channelType === 'WEB_CHAT');
+        $landingChannel = $context->channelType === 'WEB_CHAT';
+        $propertyId = null;
+        $projectId = null;
+        if (isset($arguments['project_id'])) {
+            $projectId = $this->inventory->projects($context->tenantId, $landingChannel)
+                ->where('public_id', $arguments['project_id'])->value('id');
+            if ($projectId === null) {
+                throw new ToolError('NOT_FOUND', 'El proyecto no está disponible.');
+            }
+        } else {
+            $propertyId = $this->inventory->idOrFail($context->tenantId, $arguments['property_id'], $landingChannel);
+        }
         $this->contacts->assertReachable($context, $arguments);
+        $this->contacts->assertEvidence($context, $arguments);
         $timezone = $this->hours->settings($context->tenantId)['timezone'];
         $slots = array_map(fn (array $slot): array => $this->slot($slot, $timezone), $arguments['preferred_slots']);
+        if ($context->channelType === 'WEB_CHAT') {
+            app(ContactConfirmation::class)->requireConfirmed($context, $this->name(), $arguments,
+                fn (): string => app(VisitConfirmation::class)->summary($context, $arguments, $slots));
+        }
 
-        return $executions->once($context, $this->name(), $arguments, function () use ($context, $arguments, $propertyId, $slots): array {
+        return $executions->once($context, $this->name(), $arguments, function () use ($context, $arguments, $propertyId, $projectId, $slots): array {
+            if ($context->channelType === 'WEB_CHAT') {
+                app(ContactConfirmation::class)->assertVisitConfirmed($context, $arguments);
+                app(VisitConfirmation::class)->assertDestinationVisible($context, $arguments);
+                app(VisitConfirmation::class)->assertContactUnchanged($context, $arguments, lock: true);
+            }
             $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v');
             $open = DB::table('visit_requests')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
                 ->where('status', 'REQUESTED')->where('created_at', '>', CarbonImmutable::now('UTC')->subDay()->format('Y-m-d H:i:s.v'));
-            // Same property already requested: one pending request, not a new one.
-            $same = (clone $open)->where('property_id', $propertyId)->value('public_id');
+            $same = (clone $open)->where('property_id', $propertyId)->where('project_id', $projectId)->value('public_id');
             if ($same !== null) {
                 return ['request_id' => (string) $same, 'status' => 'REQUESTED', 'confirmed' => false, 'already_requested' => true,
-                    'next_step' => 'Ya hay una solicitud pendiente para esta propiedad; un asesor la confirma.'];
+                    'next_step' => 'Ya hay una solicitud pendiente para esta visita. Un asesor la confirma.'];
             }
             if ($open->count() >= self::MAX_OPEN_PER_DAY) {
                 throw new ToolError('VALIDATION_ERROR', 'Ya hay varias solicitudes pendientes; un asesor se va a comunicar.');
@@ -86,7 +114,7 @@ final class SolicitarVisita implements AgentTool
             $publicId = (string) Str::uuid();
             $id = (int) DB::table('visit_requests')->insertGetId([
                 'tenant_id' => $context->tenantId, 'public_id' => $publicId, 'conversation_id' => $context->conversationId,
-                'contact_id' => $context->contactId, 'property_id' => $propertyId,
+                'contact_id' => $context->contactId, 'property_id' => $propertyId, 'project_id' => $projectId,
                 'preferred_slots_json' => json_encode($slots, JSON_THROW_ON_ERROR),
                 'note' => isset($arguments['note']) ? mb_substr($arguments['note'], 0, 1000) : null, 'status' => 'REQUESTED',
             ]);
@@ -94,7 +122,7 @@ final class SolicitarVisita implements AgentTool
                 'tenant_id' => $context->tenantId, 'aggregate_type' => 'VISIT_REQUEST', 'aggregate_id' => $id,
                 'event_type' => 'VISIT_REQUESTED', 'idempotency_key' => 'visit-request:'.$publicId,
                 'payload_json' => json_encode(['schema_version' => 1, 'visit_request_id' => $id, 'property_id' => $propertyId,
-                    'conversation_id' => $context->conversationId], JSON_THROW_ON_ERROR),
+                    'project_id' => $projectId, 'conversation_id' => $context->conversationId], JSON_THROW_ON_ERROR),
                 'status' => 'PENDING', 'available_at' => $now,
             ]);
 
@@ -109,14 +137,14 @@ final class SolicitarVisita implements AgentTool
     {
         foreach (['start', 'end'] as $boundary) {
             if (preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)?$/D', $slot[$boundary]) !== 1) {
-                throw new ToolError('VALIDATION_ERROR', 'La franja requiere fecha y hora local ISO explícitas, sin fracciones ni expresiones relativas.');
+                throw new ToolError('VALIDATION_ERROR', 'La franja requiere fecha y hora local ISO explícitas, sin fracciones ni expresiones relativas.', retryable: true, clarification: 'SLOT');
             }
         }
         try {
             $start = CarbonImmutable::parse($slot['start'], $timezone);
             $end = CarbonImmutable::parse($slot['end'], $timezone);
         } catch (\Throwable) {
-            throw new ToolError('VALIDATION_ERROR', 'Franja horaria inválida.');
+            throw new ToolError('VALIDATION_ERROR', 'Franja horaria inválida.', retryable: true, clarification: 'SLOT');
         }
         foreach ([[$start, $slot['start']], [$end, $slot['end']]] as [$at, $written]) {
             $local = preg_replace('/(?:Z|[+-]\d{2}:\d{2})$/D', '', $written) ?? '';
@@ -124,15 +152,15 @@ final class SolicitarVisita implements AgentTool
             // Reject conflicting instants; never discard a UTC offset and reinterpret it as local time.
             if ($at->setTimezone($timezone)->format($format) !== $local
                 || $at->setTimezone($slot['timezone'])->format($format) !== $local) {
-                throw new ToolError('VALIDATION_ERROR', 'Enviá la franja en la hora local y zona del tenant, sin convertirla a UTC.');
+                throw new ToolError('VALIDATION_ERROR', 'Enviá la franja en la hora local y zona del tenant, sin convertirla a UTC.', retryable: true, clarification: 'SLOT');
             }
         }
         $now = CarbonImmutable::now('UTC');
         if ($start->lessThan($now->addMinutes(self::MIN_LEAD_MINUTES)) || $start->greaterThan($now->addDays(self::MAX_DAYS_AHEAD))) {
-            throw new ToolError('VALIDATION_ERROR', 'La franja debe empezar al menos en una hora y dentro de los próximos '.self::MAX_DAYS_AHEAD.' días.');
+            throw new ToolError('VALIDATION_ERROR', 'La franja debe empezar al menos en una hora y dentro de los próximos '.self::MAX_DAYS_AHEAD.' días.', retryable: true, clarification: 'SLOT');
         }
         if (! $end->greaterThan($start) || $start->diffInMinutes($end) > self::MAX_SLOT_HOURS * 60) {
-            throw new ToolError('VALIDATION_ERROR', 'La franja debe terminar después de empezar y durar como máximo '.self::MAX_SLOT_HOURS.' horas.');
+            throw new ToolError('VALIDATION_ERROR', 'La franja debe terminar después de empezar y durar como máximo '.self::MAX_SLOT_HOURS.' horas.', retryable: true, clarification: 'SLOT');
         }
 
         return ['start_utc' => $start->utc()->toIso8601String(), 'end_utc' => $end->utc()->toIso8601String(), 'timezone' => $timezone];

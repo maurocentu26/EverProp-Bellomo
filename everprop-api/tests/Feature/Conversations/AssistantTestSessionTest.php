@@ -111,6 +111,9 @@ final class AssistantTestSessionTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'FINISHED')
             ->assertJsonPath('data.closing_note', 'En general bien, ajustar respuestas sobre ubicación.')
+            ->assertJsonStructure(['data' => ['messages' => ['*' => ['rich']]]])
+            ->assertJsonPath('data.messages.0.rich', null)
+            ->assertJsonPath('data.messages.1.rich', null)
             ->assertJsonPath('data.messages.1.review.rating', 'BAD')
             ->assertJsonPath('data.messages.1.review.note', 'Faltó aclarar que no se informan precios por chat.');
 
@@ -174,5 +177,46 @@ final class AssistantTestSessionTest extends TestCase
         $this->actingAs($adminA)->withHeaders($this->tenantHeaders($tenantB))
             ->getJson("/api/v1/admin/assistant/test-sessions/{$sessionId}")
             ->assertNotFound();
+    }
+
+    public function test_preview_hydrates_only_current_public_projects_on_bot_replies(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $other = Tenant::factory()->create();
+        $this->provisionWebChannel($tenant);
+        $this->actingAs($this->user($tenant, RoleCode::TENANT_ADMIN))->withHeaders($this->tenantHeaders($tenant));
+        $created = $this->postJson('/api/v1/admin/assistant/test-sessions', ['title' => 'Comparativa de prueba'])->assertCreated();
+        $conversation = (int) DB::table('conversations')->where('tenant_id', $tenant->id)
+            ->where('public_id', $created->json('data.conversation_id'))->value('id');
+        $session = '/api/v1/admin/assistant/test-sessions/'.$created->json('data.id');
+
+        $fixture = static function (Tenant $owner, string $slug): array {
+            $publicId = (string) Str::uuid();
+            $id = DB::table('projects')->insertGetId([
+                'tenant_id' => $owner->id, 'public_id' => $publicId, 'name' => 'Proyecto de prueba',
+                'project_type' => 'BUILDING', 'status' => 'PRE_SALE', 'total_units' => 0, 'city' => 'Jujuy', 'province' => 'Jujuy',
+            ]);
+            DB::table('project_landing')->insert([
+                'tenant_id' => $owner->id, 'project_id' => $id, 'slug' => $slug, 'is_visible' => true,
+                'content' => json_encode(['name' => 'Proyecto de prueba'], JSON_THROW_ON_ERROR),
+            ]);
+
+            return [$id, $publicId];
+        };
+        [$project, $publicId] = $fixture($tenant, 'proyecto-prueba');
+        [, $otherId] = $fixture($other, 'proyecto-distinto');
+        DB::table('messages')->insert([
+            'tenant_id' => $tenant->id, 'conversation_id' => $conversation, 'sequence' => 1,
+            'direction' => 'OUTBOUND', 'sender_type' => 'BOT', 'message_type' => 'TEXT', 'text_body' => 'Conocé el proyecto.',
+            'metadata_json' => json_encode(['rich_project_ids' => [$publicId, $otherId]], JSON_THROW_ON_ERROR),
+            'delivery_status' => 'SENT', 'occurred_at' => now('UTC')->format('Y-m-d H:i:s.v'),
+        ]);
+
+        $this->getJson($session)->assertOk()->assertJsonCount(1, 'data.messages.0.rich.projects')
+            ->assertJsonPath('data.messages.0.rich.projects.0.id', $publicId)
+            ->assertJsonMissing(['id' => $otherId]);
+
+        DB::table('project_landing')->where('tenant_id', $tenant->id)->where('project_id', $project)->update(['is_visible' => false]);
+        $this->getJson($session)->assertOk()->assertJsonPath('data.messages.0.rich', null);
     }
 }

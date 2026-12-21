@@ -1,5 +1,6 @@
 import { apiFetch } from "@/lib/everprop-api";
 import { isMockDataMode } from "@/lib/data-mode";
+import type { ChatProjectCard } from "@/components/public/ChatRichContent";
 
 export type KnowledgeStatus = "DRAFT" | "APPROVED" | "REVOKED";
 
@@ -29,7 +30,8 @@ export type VisitRequest = {
   created_at: string;
   slots: { start_utc: string; end_utc: string; timezone: string }[];
   note: string | null;
-  property: { id: string; code: string | null; title: string };
+  property: { id: string; code: string | null; title: string } | null;
+  project?: { id: string; name: string } | null;
   contact: { name: string | null; phone: string | null; email: string | null; unverified: string[] };
   conversation_id: string;
   visit_id: string | null;
@@ -105,6 +107,7 @@ export type AssistantTestMessage = {
   /** EVP-212: this assistant message is the notice sent when it handed the conversation to an advisor. */
   handoff?: boolean;
   text: string | null;
+  rich?: { projects: ChatProjectCard[] } | null;
   at: string;
   review: AssistantMessageReview | null;
 };

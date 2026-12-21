@@ -59,6 +59,21 @@ final class ProjectLanding
             && implode('/', array_map('rawurlencode', explode('/', $decoded))) === $path;
     }
 
+    public static function validMapsUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if ($parts === false || ($parts['scheme'] ?? null) !== 'https' || isset($parts['user']) || isset($parts['pass'])
+            || (isset($parts['port']) && $parts['port'] !== 443)) {
+            return false;
+        }
+        $host = strtolower($parts['host'] ?? '');
+        $path = $parts['path'] ?? '';
+
+        return in_array($host, ['maps.app.goo.gl', 'maps.google.com'], true)
+            || (in_array($host, ['goo.gl', 'google.com', 'www.google.com', 'google.com.ar', 'www.google.com.ar'], true)
+                && ($path === '/maps' || str_starts_with($path, '/maps/')));
+    }
+
     /** @param array<string, mixed>|null $content */
     public static function resolveStatusLabel(?array $content): ?string
     {
@@ -87,7 +102,7 @@ final class ProjectLanding
             'status_label' => null, 'is_featured' => false, 'featured_order' => 0,
             'cover' => null, 'logo' => null, 'gallery' => [], 'features' => [], 'documents' => [],
         ];
-        $merged = array_merge(self::NEW_FIELDS, $data);
+        $merged = array_merge(self::NEW_FIELDS, ['chat_details' => null], $data);
         $merged['status_label'] = self::resolveStatusLabel($merged);
 
         return array_merge($merged, [
@@ -146,21 +161,26 @@ final class ProjectLanding
             'services.*' => ['required', Rule::in(self::SERVICES)],
             'key_fact' => ['sometimes', 'nullable', 'string', 'min:1', 'max:120', $plain],
             'maps_url' => ['sometimes', 'nullable', 'url', 'max:2048', static function (string $attribute, mixed $value, \Closure $fail): void {
-                if ($value === null || ! is_string($value)) {
-                    return;
-                }
-                $host = strtolower((string) parse_url($value, PHP_URL_HOST));
-                $path = (string) parse_url($value, PHP_URL_PATH);
-                $isMapsPath = $path === '/maps' || str_starts_with($path, '/maps/');
-                $validHost = in_array($host, ['maps.app.goo.gl', 'maps.google.com'], true)
-                    || (in_array($host, ['goo.gl', 'google.com', 'www.google.com', 'google.com.ar', 'www.google.com.ar'], true) && $isMapsPath);
-                if (parse_url($value, PHP_URL_SCHEME) !== 'https' || ! $validHost) {
+                if (is_string($value) && ! self::validMapsUrl($value)) {
                     $fail('Usá un enlace HTTPS de Google Maps.');
                 }
             }],
             'coordinates' => ['sometimes', 'nullable', 'array:lat,lng', 'required_array_keys:lat,lng'],
             'coordinates.lat' => ['required_with:coordinates', 'numeric', 'between:-90,90'],
             'coordinates.lng' => ['required_with:coordinates', 'numeric', 'between:-180,180'],
+            'chat_details' => ['sometimes', 'nullable', 'array:covered_area_m2,delivery_month,nearby'],
+            'chat_details.covered_area_m2' => ['bail', 'nullable', 'numeric', 'gt:0', static function (string $attribute, mixed $value, \Closure $fail): void {
+                if (! is_finite((float) $value)) {
+                    $fail('Ingresá una superficie válida.');
+                }
+            }],
+            'chat_details.delivery_month' => ['nullable', 'string', 'regex:/\A[1-9][0-9]{3}-(?:0[1-9]|1[0-2])\z/'],
+            'chat_details.nearby' => ['sometimes', 'array', 'list', 'max:8'],
+            'chat_details.nearby.*' => ['required', 'array:name,category,lat,lng', 'required_array_keys:name,category,lat,lng'],
+            'chat_details.nearby.*.name' => ['required', 'string', 'max:120', $plain],
+            'chat_details.nearby.*.category' => ['required', Rule::in(['SCHOOL', 'HEALTHCARE', 'ACCESS'])],
+            'chat_details.nearby.*.lat' => ['required', 'numeric', 'between:-90,90'],
+            'chat_details.nearby.*.lng' => ['required', 'numeric', 'between:-180,180'],
             'sort_order' => ['required', 'integer', 'min:0', 'max:4294967295'],
             'featured_order' => ['required', 'integer', 'min:0', 'max:4294967295'],
             'features' => ['present', 'array', 'list', 'max:100'], 'features.*' => ['required', 'string', 'max:300', $plain],
@@ -206,6 +226,17 @@ final class ProjectLanding
         if ($data['coordinates'] !== null) {
             $data['coordinates']['lat'] = (float) $data['coordinates']['lat'];
             $data['coordinates']['lng'] = (float) $data['coordinates']['lng'];
+        }
+        if (! array_key_exists('chat_details', $data) && $existing !== null) {
+            $content = json_decode($existing->content, true, flags: JSON_THROW_ON_ERROR);
+            $data['chat_details'] = $content['chat_details'] ?? null;
+        }
+        if (isset($data['chat_details']['covered_area_m2'])) {
+            $data['chat_details']['covered_area_m2'] = (float) $data['chat_details']['covered_area_m2'];
+        }
+        foreach ($data['chat_details']['nearby'] ?? [] as $index => $point) {
+            $data['chat_details']['nearby'][$index]['lat'] = (float) $point['lat'];
+            $data['chat_details']['nearby'][$index]['lng'] = (float) $point['lng'];
         }
         if ($data['commercial_status'] !== null) {
             $data['status_label'] = self::resolveStatusLabel($data);

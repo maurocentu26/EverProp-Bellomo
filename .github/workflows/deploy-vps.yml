@@ -36,6 +36,11 @@ on:
           - all
           - api
           - panel
+      staging_visit_forward:
+        description: "Aplicar el forward de visitas de EVP-326 en staging con backup"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,14 +61,21 @@ jobs:
       sha: ${{ steps.meta.outputs.sha }}
       image_prefix: ${{ steps.meta.outputs.image_prefix }}
       panel_api_url: ${{ steps.meta.outputs.panel_api_url }}
+      staging_visit_forward: ${{ steps.meta.outputs.staging_visit_forward }}
+      widget_frame_ancestors: ${{ steps.meta.outputs.widget_frame_ancestors }}
     steps:
       - id: meta
+        env:
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_TARGET: ${{ inputs.target }}
+          STAGING_VISIT_FORWARD: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_visit_forward }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            ENV="${{ inputs.environment }}"
-            ACTION="${{ inputs.action }}"
-            TARGET="${{ inputs.target }}"
-          elif [ "${{ github.ref_name }}" = "main" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            ENV="$INPUT_ENVIRONMENT"
+            ACTION="$INPUT_ACTION"
+            TARGET="$INPUT_TARGET"
+          elif [ "$GITHUB_REF" = "refs/heads/main" ]; then
             ENV="production"
             ACTION="deploy"
             TARGET="all"
@@ -71,6 +83,34 @@ jobs:
             ENV="staging"
             ACTION="deploy"
             TARGET="all"
+          fi
+
+          case "$ENV/$ACTION/$TARGET" in
+            staging/*|production/*) ;;
+            *) echo '::error::Entorno inválido.'; exit 1 ;;
+          esac
+          case "$ACTION" in
+            plan|deploy|rollback|status) ;;
+            *) echo '::error::Acción inválida.'; exit 1 ;;
+          esac
+          case "$TARGET" in
+            all|api|panel) ;;
+            *) echo '::error::Destino inválido.'; exit 1 ;;
+          esac
+
+          if [ "$STAGING_VISIT_FORWARD" = "true" ] && { [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] ||
+              [ "$ENV" != "staging" ] || [ "$ACTION" != "deploy" ] || [ "$TARGET" != "all" ]; }; then
+            echo '::error::El forward de visitas solo puede ejecutarse junto al deploy completo de la candidata en staging.'
+            exit 1
+          fi
+          if [ "$GITHUB_REF_NAME" = "ticket/EVP-331-candidata-staging" ] && { [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ]; }; then
+            echo '::error::La candidata de Bellomito se usa exclusivamente en staging.'
+            exit 1
+          fi
+
+          WIDGET_FRAME_ANCESTORS="'self'"
+          if [ "$GITHUB_REF" = "refs/heads/ticket/EVP-331-candidata-staging" ]; then
+            WIDGET_FRAME_ANCESTORS="'self' http://127.0.0.1:4000"
           fi
 
           if [ "$ENV" = "production" ]; then
@@ -81,7 +121,7 @@ jobs:
             PANEL_API_URL="https://api-staging.everprop.app"
           fi
 
-          SHA="$(printf '%s' "${{ github.sha }}" | cut -c1-7)"
+          SHA="${GITHUB_SHA:0:7}"
           {
             echo "environment=$ENV"
             echo "action=$ACTION"
@@ -89,6 +129,8 @@ jobs:
             echo "sha=$SHA"
             echo "image_prefix=$IMAGE_PREFIX"
             echo "panel_api_url=$PANEL_API_URL"
+            echo "staging_visit_forward=$STAGING_VISIT_FORWARD"
+            echo "widget_frame_ancestors=$WIDGET_FRAME_ANCESTORS"
           } >> "$GITHUB_OUTPUT"
 
   deploy:
@@ -105,6 +147,8 @@ jobs:
       SHA: ${{ needs.resolve.outputs.sha }}
       IMAGE_PREFIX: ${{ needs.resolve.outputs.image_prefix }}
       PANEL_API_URL: ${{ needs.resolve.outputs.panel_api_url }}
+      STAGING_VISIT_FORWARD: ${{ needs.resolve.outputs.staging_visit_forward }}
+      WIDGET_FRAME_ANCESTORS: ${{ needs.resolve.outputs.widget_frame_ancestors }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -153,6 +197,7 @@ jobs:
             NEXT_PUBLIC_EVERPROP_API_URL=${{ env.PANEL_API_URL }}
             NEXT_PUBLIC_EVERPROP_TENANT=bellomo
             NEXT_PUBLIC_DATA_MODE=api
+            EVERSYS_WIDGET_FRAME_ANCESTORS=${{ env.WIDGET_FRAME_ANCESTORS }}
           labels: |
             org.opencontainers.image.revision=${{ env.SHA }}
             everprop.deploy=github-actions
@@ -225,6 +270,10 @@ jobs:
             done
           fi
 
+          PREPARE=""
+          if [ "$STAGING_VISIT_FORWARD" = "true" ]; then
+            PREPARE="bash deploy/vps/staging-visit-forward.sh $WORK/code-${SHA}.tar && "
+          fi
           # Desacoplado con setsid para tolerar cortes breves de SSH.
-          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c 'bash deploy/vps/remote-deploy.sh $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
+          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash deploy/vps/remote-deploy.sh $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tail -n +1 -f --pid=\$(cat run.pid) run.log && grep -qx EXIT=0 run.log"

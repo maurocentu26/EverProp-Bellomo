@@ -54,6 +54,14 @@ El ticket anterior es el del último informe en `docs/tickets/`.
 - `main` es lo que ve el cliente: entra solo por PR revisado desde `release/*` o `hotfix/*`; se rechaza `develop` directo. Desde EVP-191 (2026-12-14) el módulo de IA y conversaciones puede ir a `main`: el check `Ticket branch / name` valida solo el nombre de la rama. Llega apagado por variables de entorno y se enciende según `docs/eversys-conversations/go-live.md`.
 - El administrador debe exigir ese check y revisión humana en la protección de `main` y proteger los cambios al workflow/política mediante revisores obligatorios o un required workflow de un ruleset administrado. Un archivo de CI por sí solo no impide push directo, bypass administrativo ni que un PR modifique su propio check.
 
+### Evidencia Gemini del asistente y el widget web
+
+Antes de abrir un PR a `develop` con cambios en el runtime, prompt, corpus o widget web, completar la evaluación en un entorno local aislado y en un tenant sintético de staging. Incluir la calificación humana de los casos en desktop y a 390 px. Adjuntar el resumen `docs/tickets/evidence/EVP-XX/gemini-run.json` correspondiente al mismo SHA evaluado en ambos entornos.
+
+El job `Evidencia Gemini / gemini-evidence` valida la versión y cobertura con el historial Git completo y con el checker de la base de `develop`. El administrador activa el requisito después de incorporar EVP-331 y protege el workflow y el checker mediante revisores obligatorios o un ruleset administrado.
+
+Los PR #287, #288 y #289 se abrieron antes de EVP-331. Verificar la integración de los tres localmente y coordinar con el revisor el orden de integración antes de hacer obligatorio el job. Al activarse, los PR de runtime que sigan abiertos necesitan evidencia vigente para su propio historial. Ver `docs/tickets/EVP-331-evaluacion-gemini-widget.md`.
+
 ## 4. Informe por ticket
 
 Cada ticket terminado deja un informe en `docs/tickets/EVP-XX-<descripcion-corta>.md`, commiteado en la misma rama del ticket. Está escrito para que alguien que no vio la sesión lo revise y decida el merge.

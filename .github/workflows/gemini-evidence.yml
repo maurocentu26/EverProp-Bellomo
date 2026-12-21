@@ -1,0 +1,40 @@
+name: Evidencia Gemini
+
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  gemini-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: proposed
+      - name: Load checker from the PR base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          path: trusted-policy
+          sparse-checkout: .github/scripts
+      - name: Check local and staging evidence
+        working-directory: proposed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: |
+          if [ ! -f ../trusted-policy/.github/scripts/check-gemini-evidence.mjs ]; then
+            echo "::notice::La política se activa después de incorporarse a develop (EVP-331)."
+            exit 0
+          fi
+          node ../trusted-policy/.github/scripts/check-gemini-evidence.mjs

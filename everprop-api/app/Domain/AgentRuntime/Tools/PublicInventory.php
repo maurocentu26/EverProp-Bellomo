@@ -3,7 +3,10 @@
 namespace App\Domain\AgentRuntime\Tools;
 
 use App\Domain\Inventory\Enums\ProjectStatus;
+use App\Domain\Inventory\Models\Project;
+use App\Domain\Tenancy\Database\Scopes\TenantScope;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -74,6 +77,13 @@ final class PublicInventory
         return $id === null ? throw new ToolError('NOT_FOUND', 'La propiedad no está disponible.') : (int) $id;
     }
 
+    /** @return EloquentBuilder<Project> */
+    public function projects(int $tenantId, bool $landingChannel): EloquentBuilder
+    {
+        return Project::withoutGlobalScope(TenantScope::class)->where('tenant_id', $tenantId)
+            ->publiclyVisible($landingChannel);
+    }
+
     /** @return list<string> */
     public function columns(): array
     {
@@ -125,6 +135,8 @@ final class PublicInventory
         $projects = (clone $baseQuery)
             ->whereNotNull('pr.id')
             ->select(['pr.public_id as project_id', 'pr.name as project', 'p.city', 'p.neighborhood', 'p.category', 'p.operation'])
+            ->selectRaw('MIN(CASE WHEN p.area_m2 > 0 THEN p.area_m2 END) OVER (PARTITION BY pr.id, p.category, p.operation) AS area_m2_min')
+            ->selectRaw('MAX(CASE WHEN p.area_m2 > 0 THEN p.area_m2 END) OVER (PARTITION BY pr.id, p.category, p.operation) AS area_m2_max')
             ->distinct()
             ->orderBy('pr.name')
             ->orderBy('p.city')
@@ -136,6 +148,8 @@ final class PublicInventory
             ->map(static fn (object $row): array => [
                 'project_id' => $row->project_id,
                 'project' => $row->project,
+                'area_m2_min' => $row->area_m2_min,
+                'area_m2_max' => $row->area_m2_max,
                 'city' => $row->city,
                 'neighborhood' => $row->neighborhood,
                 'category' => $row->category,
