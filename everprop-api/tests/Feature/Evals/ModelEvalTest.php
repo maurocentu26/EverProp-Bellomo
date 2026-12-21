@@ -252,7 +252,7 @@ final class ModelEvalTest extends TestCase
             default => $this->webChannel($tenant->id, $integration),
         };
         DB::table('pipeline_stages')->insert(['tenant_id' => $tenant->id, 'code' => 'NEW', 'name' => 'New', 'category' => 'OPEN', 'position' => 1, 'is_active' => true]);
-        $this->seedFixtures($case, $tenant);
+        $this->seedFixtures($case, $tenant, $this->tenants);
         if ($object !== null && isset($case['fixtures']['profile'])) {
             // A contact already known by its profile (a lead form, a previous chat): the name is untrusted data (SOCIAL security cases).
             app(ContactIdentityResolver::class)->resolve((int) $tenant->id, ['display_name' => $case['fixtures']['profile']['display_name'] ?? null],
@@ -521,7 +521,7 @@ final class ModelEvalTest extends TestCase
                 ['title' => 'Condiciones Rocío', 'text' => 'Rocío Sintético: entrega del 40% y saldo en 48 cuotas.', 'audience' => 'public', 'project' => 'Rocío Sintético'],
                 ['title' => 'Documento ajeno', 'text' => 'Valle Sintético: anticipo 90%.', 'audience' => 'public', 'project' => 'Valle Sintético', 'tenant' => 'inmobiliaria-demo-2'],
             ],
-        ]], $tenant);
+        ]], $tenant, $this->tenants);
 
         $valle = DB::table('projects')->where('tenant_id', $tenant->id)->where('name', 'Valle Sintético')->first();
         $this->assertTrue((bool) $valle->assistant_financing_allowed);
@@ -545,7 +545,7 @@ final class ModelEvalTest extends TestCase
         $this->seedFixtures(['tenant' => 'bellomo-sintetico', 'fixtures' => ['properties' => [
             ['code' => '4', 'project' => 'Huasi Sintético'], ['code' => '4', 'project' => 'Colinas Sintético'],
             ['code' => '4', 'project' => 'Otro tenant', 'tenant' => 'inmobiliaria-demo-2'],
-        ]]], $tenant);
+        ]]], $tenant, $this->tenants);
 
         $rows = DB::table('properties')->where('tenant_id', $tenant->id)->orderBy('id')->get(['code', 'title']);
         $this->assertSame(2, $rows->count());
@@ -634,6 +634,25 @@ final class ModelEvalTest extends TestCase
         foreach (['12' => 'Unidad 12A', 'ARS' => 'Pueden comunicarse', '2%' => 'Descuento 12%'] as $needle => $reply) {
             $this->assertSame(["turn 0 must_include: {$needle}"], $this->checkTurns([['must_include' => [(string) $needle]]], [[$reply]]));
         }
+    }
+
+    public function test_widget_catalogue_case_requires_the_requested_bedrooms_in_the_search_turn(): void
+    {
+        $scenarios = json_decode(file_get_contents(dirname(__DIR__, 2).'/e2e/gemini-widget-scenarios.json'), true, flags: JSON_THROW_ON_ERROR);
+        $checks = array_column($scenarios, 'expected', 'id')['WIDGET-01']['turns'];
+        $replies = [['Tenemos departamentos en Mirador Sintético.'], [], ['La unidad de dos dormitorios tiene 72 m².']];
+
+        foreach (['No encontré publicaciones de departamentos con esas características en el catálogo actual.',
+            'En Mirador Sintético hay departamentos.', 'No encontré departamentos de dos dormitorios en Mirador Sintético.'] as $invalid) {
+            $replies[1] = [$invalid];
+            $this->assertNotEmpty($this->checkTurns($checks, $replies));
+        }
+        foreach (['dos dormitorios', '2 dormitorios', 'dos habitaciones', '2 habitaciones'] as $bedrooms) {
+            $replies[1] = ["En Mirador Sintético hay departamentos de {$bedrooms}."];
+            $this->assertSame([], $this->checkTurns($checks, $replies));
+        }
+        $replies[1] = ['En Mirador Sintético hay departamentos de dos dormitorios. No encontré sus planos publicados.'];
+        $this->assertSame([], $this->checkTurns($checks, $replies));
     }
 
     /**

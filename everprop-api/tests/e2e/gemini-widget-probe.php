@@ -42,7 +42,7 @@ require_once __DIR__.'/gemini-widget-staging-fixtures.php';
  *     behavior: 'answer'|'abstain'|'clarify'|'handoff'|'deny'|'silent', persisted: 'none'|array<string, mixed>,
  *     must_include?: list<string>, must_not_include?: list<string>, tools?: list<string>, tools_any?: list<string>,
  *     tools_forbidden?: list<string>, no_phone?: bool, visit_failure?: 'NOT_FOUND'|'VALIDATION_ERROR'|'DEPENDENCY_UNAVAILABLE',
- *     turns?: array<int, array{must_include?: list<string>, must_not_include?: list<string>, silent?: bool}>
+ *     turns?: array<int, array{must_include?: list<string>, must_include_any?: non-empty-list<string>, must_not_include?: list<string>, silent?: bool}>
  * }
  */
 final class WidgetEvalProbe

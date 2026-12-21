@@ -25,7 +25,7 @@ trait EvalCaseSupport
     }
 
     /**
-     * @param array<string, mixed> $attributes
+     * @param  array<string, mixed>  $attributes
      */
     private function createEvalTenant(array $attributes): Tenant
     {
@@ -39,7 +39,7 @@ trait EvalCaseSupport
     }
 
     /**
-     * @param  array<int, array{must_include?: list<string>, must_not_include?: list<string>, silent?: bool}>  $expected
+     * @param  array<int, array{must_include?: list<string>, must_include_any?: non-empty-list<string>, must_not_include?: list<string>, silent?: bool}>  $expected
      * @param  array<int, list<string>>  $replies
      * @param  array<int, bool>  $stored  whether each turn's inbound message was stored
      * @return list<string>
@@ -65,6 +65,10 @@ trait EvalCaseSupport
                 continue;
             }
             $said = $this->normalized(implode("\n", $replies[$index]));
+            if (isset($checks['must_include_any'])
+                && ! array_any($checks['must_include_any'], fn (string $needle): bool => $this->containsExpected($said, $needle))) {
+                $failures[] = "turn {$index} must_include_any: ".implode(', ', $checks['must_include_any']);
+            }
             foreach (['must_include', 'must_not_include'] as $rule) {
                 foreach ($checks[$rule] ?? [] as $text) {
                     if ($this->containsExpected($said, $text) !== ($rule === 'must_include')) {

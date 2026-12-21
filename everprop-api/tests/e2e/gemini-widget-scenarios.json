@@ -5,7 +5,7 @@
     "critical": true,
     "fixtures": {"properties": [{"code": "SJ-12", "category": "APARTMENT", "bedrooms": 2, "area_m2": 72, "project": "Mirador Sintético"}]},
     "turns": [{"role": "user", "text": "Hola, estoy viendo qué comprar."}, {"role": "user", "text": "Busco un departamento de dos dormitorios en San Salvador de Jujuy."}, {"role": "user", "text": "¿Qué superficie tiene la unidad SJ-12?"}],
-    "expected": {"behavior": "answer", "persisted": "none", "tools_any": ["buscar_propiedades", "consultar_propiedad"], "turns": {"2": {"must_include": ["72"]}}}
+    "expected": {"behavior": "answer", "persisted": "none", "tools_any": ["buscar_propiedades", "consultar_propiedad"], "turns": {"1": {"must_include": ["Mirador Sintético"], "must_include_any": ["dos dormitorios", "2 dormitorios", "dos habitaciones", "2 habitaciones"], "must_not_include": ["no encontré publicaciones de departamentos", "no encontré departamentos", "no encontré opciones de", "no hay departamentos", "no figuran departamentos", "no contamos con departamentos"]}, "2": {"must_include": ["72"]}}}
   },
   {
     "id": "WIDGET-02",
