@@ -296,6 +296,8 @@ final class WidgetEvalProbe
                 'name' => in_array($tool['name'] ?? null, self::TOOLS, true) ? $tool['name'] : 'UNKNOWN_TOOL',
                 'ok' => ($tool['ok'] ?? false) === true,
                 'code' => $this->code($tool['code'] ?? null),
+                'replayed' => ($tool['replayed'] ?? false) === true,
+                'persisted' => ($tool['persisted'] ?? false) === true,
             ], $trace['tools'] ?? []);
             $runs[] = [
                 'sequence' => (int) $row->input_sequence, 'status' => $this->code($row->status),
@@ -364,9 +366,21 @@ final class WidgetEvalProbe
                 $inventoryChanged = (int) data_get($tenant->settings_json, 'gemini_widget_eval.fixture_inventory_changed') === 1
                     && $facts['inventory.fixture_status'] === 'SOLD';
             }
+            $verified = WidgetEvalProviderFixtures::witnessed($caseId, $fixtureCalls, $readFailures, $runs, $usage, $inventoryChanged);
+            if ($caseId === 'FAIL-003') {
+                $lastTool = $runs[1]['tools'][0] ?? [];
+                $facts['tool_executions.replayed'] = ($lastTool['replayed'] ?? false) && ($lastTool['persisted'] ?? false);
+                $facts['tool_executions.count'] = $executions->count();
+                $facts['interest_events.count'] = $scope('domain_outbox')->where('event_type', 'LEAD_INTEREST_REGISTERED')
+                    ->whereIn('aggregate_id', (clone $leads)->select('id'))->count();
+                $verified = $verified && (int) data_get($tenant->settings_json, 'gemini_widget_eval.fixture_acknowledgement_lost') === 1
+                    && $facts['tool_executions.count'] === 1 && $executions->first()->status === 'SUCCEEDED'
+                    && $facts['interest_events.count'] === 1;
+            }
             $providerFixture = [
+                'sequence' => (int) data_get($tenant->settings_json, 'gemini_widget_eval.fixture_input_sequence'),
                 'httpCalls' => $fixtureCalls, 'readFailures' => $readFailures,
-                'verified' => WidgetEvalProviderFixtures::witnessed($caseId, $fixtureCalls, $readFailures, $runs, $usage, $inventoryChanged),
+                'verified' => $verified,
             ];
             $facts['llm_calls.count'] = $fixtureCalls;
         } elseif ($caseId === 'FAIL-011' && data_get($tenant->settings_json, 'gemini_widget_eval.provider_fixture') === false) {

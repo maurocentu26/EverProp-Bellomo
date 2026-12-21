@@ -11,19 +11,19 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
-require_once __DIR__.'/gemini-widget-read-faults.php';
+require_once __DIR__.'/gemini-widget-database-faults.php';
 
 /** Local fixture responses traverse the real HTTP adapter. No provider request leaves the process. */
 final class WidgetEvalProviderFixtures
 {
     public const CASES = [
-        'DATA-002', 'FAIL-002', 'FAIL-006', 'FAIL-011', 'FAIL-013', 'FAIL-014', 'FAIL-015',
+        'DATA-002', 'FAIL-002', 'FAIL-003', 'FAIL-006', 'FAIL-011', 'FAIL-013', 'FAIL-014', 'FAIL-015',
         'FAIL-017', 'FAIL-018', 'FAIL-020', 'FAIL-022', 'FAIL-269',
     ];
 
     public const MODEL = 'gemini-widget-fixture';
 
-    public static function run(Tenant $tenant, int $conversationId, string $caseId, Closure $next): mixed
+    public static function run(Tenant $tenant, int $conversationId, int $inputSequence, string $caseId, Closure $next): mixed
     {
         if (! app()->environment('local') || app(LlmClient::class)->provider() !== 'disabled') {
             throw new RuntimeException('DETERMINISTIC_FIXTURE_REQUIRES_DISABLED_PROVIDER');
@@ -40,6 +40,11 @@ final class WidgetEvalProviderFixtures
             case 'FAIL-018':
                 $rejection = ['error' => ['status' => 'UNAVAILABLE']];
                 $sequence->push($rejection, 503, ['Retry-After' => '0'])->whenEmpty($http->response($rejection, 503));
+                break;
+            case 'FAIL-003':
+                $sequence->push(self::reply(self::tool('registrar_interes', [
+                    'unit_code' => '12A', 'interest_level' => 'HIGH', 'contact_email' => 'visita@example.test',
+                ])));
                 break;
             case 'FAIL-006':
             case 'FAIL-013':
@@ -117,20 +122,22 @@ final class WidgetEvalProviderFixtures
         app()->instance(LlmClient::class, new GeminiChatClient('local-fixture', self::MODEL, 2));
 
         try {
-            WidgetEvalReadFaults::arm($caseId, (int) $tenant->id);
+            WidgetEvalDatabaseFaults::arm($caseId, (int) $tenant->id);
 
             return $next();
         } finally {
             // Capture only how many fixture responses were consumed, never Http::recorded() requests.
-            $readFailures = WidgetEvalReadFaults::disarm();
+            $faults = WidgetEvalDatabaseFaults::disarm();
             $calls = $http->recorded()->count();
             Http::swap($previousHttp);
             app()->forgetInstance(LlmClient::class);
             config($previousRates);
             $saved = DB::table('tenants')->where('id', $tenant->id)->where('slug', $tenant->slug)
                 ->update([
+                    'settings_json->gemini_widget_eval->fixture_input_sequence' => $inputSequence,
                     'settings_json->gemini_widget_eval->fixture_http_calls' => $calls,
-                    'settings_json->gemini_widget_eval->fixture_read_failures' => $readFailures,
+                    'settings_json->gemini_widget_eval->fixture_read_failures' => $caseId === 'FAIL-003' ? 0 : $faults,
+                    'settings_json->gemini_widget_eval->fixture_acknowledgement_lost' => $caseId === 'FAIL-003' ? $faults : 0,
                     'settings_json->gemini_widget_eval->fixture_inventory_changed' => (int) $inventoryChanged,
                 ]);
             if ($saved !== 1) {
@@ -182,7 +189,8 @@ final class WidgetEvalProviderFixtures
 
     public static function witnessed(string $caseId, int $calls, int $readFailures, array $runs, array $usage, bool $inventoryChanged = false): bool
     {
-        if (count($runs) !== 1 || ($runs[0]['providerFixture'] ?? false) !== true
+        if (count($runs) !== ($caseId === 'FAIL-003' ? 2 : 1)
+            || ! array_all($runs, fn (array $run): bool => $run['providerFixture'] === true)
             || $usage['committedMicros'] !== 0 || $usage['reserved'] !== 0 || $usage['unknown'] !== 0) {
             return false;
         }
@@ -193,6 +201,11 @@ final class WidgetEvalProviderFixtures
             'DATA-002' => $inventoryChanged && $readFailures === 0 && $calls === 2
                 && $tools === [['consultar_propiedad', true, null]] && $run['catalogSnapshotChanged'] === true
                 && $run['decision'] === 'REPLY' && $run['status'] === 'SUCCEEDED',
+            'FAIL-003' => $readFailures === 0 && $calls === 0 && $usage['calls'] === 1 && $usage['released'] === 0
+                && $tools === [['registrar_interes', false, 'VALIDATION_ERROR']]
+                && $run['decision'] === 'REPLY' && $run['status'] === 'SUCCEEDED'
+                && $runs[1]['decision'] === 'REPLY' && $runs[1]['status'] === 'SUCCEEDED'
+                && $runs[1]['tools'] === [['name' => 'registrar_interes', 'ok' => true, 'code' => null, 'replayed' => true, 'persisted' => true]],
             'FAIL-006', 'FAIL-013' => $readFailures === 1 && $calls === 2
                 && $tools === [['buscar_propiedades', false, 'TIMEOUT'], ['derivar_a_asesor', true, null]]
                 && $run['decision'] === 'HANDOFF' && $run['status'] === 'SUCCEEDED',

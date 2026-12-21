@@ -204,7 +204,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
         replies[index] = snapshot.messages.filter((row) => row.sequence > sequence && row.direction === "OUTBOUND" &&
           ["SENT", "DELIVERED", "READ"].includes(row.delivery)).map((row) => row.text ?? "");
         const runs = snapshot.runs.filter((run) => run.sequence === sequence);
-        if (stored[index] && (!providerFixture || snapshot.providerFixture !== null) && (shouldBeSilent ? !runs.some((run) => run.status === "STARTED") :
+        if (stored[index] && (!providerFixture || snapshot.providerFixture?.sequence === sequence) && (shouldBeSilent ? !runs.some((run) => run.status === "STARTED") :
           replies[index].length > 0 && runs.length > 0 && runs.every((run) => run.status !== "STARTED"))) break;
         await delay(800);
       } while (Date.now() < deadline);

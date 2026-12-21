@@ -2,7 +2,6 @@
 
 namespace App\Domain\AgentRuntime\Tools;
 
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -94,9 +93,13 @@ final class ToolGateway
                 }
                 try {
                     return $this->ok($tool->execute($context, $arguments, $this->executions), $context, persisted: true, replayed: false);
-                } catch (UniqueConstraintViolationException $e) {
-                    // A concurrent twin committed first: same key, same effect.
-                    return $this->ok($this->replay($context, $name, $key, $e), $context, persisted: true, replayed: true);
+                } catch (ToolError $e) {
+                    throw $e;
+                } catch (Throwable $e) {
+                    // A commit may have succeeded before a lost acknowledgement or a concurrent retry.
+                    $stored = rescue(fn () => $this->executions->recoverCommitted($context, $name, $key), null, report: false);
+
+                    return $this->ok($stored ?? throw $e, $context, persisted: true, replayed: true);
                 }
             }
 
@@ -248,12 +251,6 @@ final class ToolGateway
         $arguments['project_id'] = strtolower($arguments['project_id']);
 
         return $arguments;
-    }
-
-    /** @return array<string, mixed> */
-    private function replay(ToolContext $context, string $name, string $key, Throwable $cause): array
-    {
-        return $this->executions->stored($context, $name, $key) ?? throw $cause;
     }
 
     /** @param array<string, mixed> $data

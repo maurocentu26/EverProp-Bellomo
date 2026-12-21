@@ -37,7 +37,8 @@ $app->make(Dispatcher::class)->pipeThrough([
         }
         $execute = fn (): mixed => $next($command);
         if (($case['provider_fixture'] ?? false) === true && in_array($case['case_id'], WidgetEvalProviderFixtures::CASES, true)) {
-            $execute = fn (): mixed => WidgetEvalProviderFixtures::run($tenant, $command->conversationId, $case['case_id'], fn (): mixed => $next($command));
+            $execute = fn (): mixed => WidgetEvalProviderFixtures::run($tenant, $command->conversationId,
+                $command->inputSequence, $case['case_id'], fn (): mixed => $next($command));
         }
         $clock = $case['clock_utc'] ?? null;
         if ($clock === null) {

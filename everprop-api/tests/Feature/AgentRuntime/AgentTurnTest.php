@@ -11,6 +11,7 @@ use App\Domain\AgentRuntime\Llm\LlmFailure;
 use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\AgentRuntime\Tools\ContactConfirmation;
 use App\Domain\AgentRuntime\Tools\ToolContext;
+use App\Domain\AgentRuntime\Tools\ToolExecutions;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
 use App\Domain\Conversations\Jobs\DispatchOutboundJob;
 use App\Domain\Conversations\Services\ConversationControl;
@@ -21,6 +22,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Debug\ShouldntReport;
 use Illuminate\Contracts\Queue\ClearableQueue;
+use Illuminate\Database\Events\TransactionCommitting;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -868,7 +870,8 @@ final class AgentTurnTest extends TestCase
 
         $first = $gateway->execute($context, 'registrar_interes', $args);
         $this->assertTrue($lost);
-        $this->assertSame('DEPENDENCY_UNAVAILABLE', $first['error']['code']);
+        $this->assertTrue($first['ok']);
+        $this->assertTrue($first['meta']['replayed']);
         $executions = DB::table('tool_executions')->where('tenant_id', $context->tenantId)->where('tool_name', 'registrar_interes');
         $committed = $executions->firstOrFail();
         $this->assertSame('SUCCEEDED', $committed->status);
@@ -876,10 +879,56 @@ final class AgentTurnTest extends TestCase
         $replayed = $gateway->execute($context, 'registrar_interes', $args);
         $this->assertTrue($replayed['ok']);
         $this->assertTrue($replayed['meta']['replayed']);
-        $this->assertEquals(json_decode($committed->result_json, true, 512, JSON_THROW_ON_ERROR), $replayed['data']);
+        $this->assertEquals(json_decode($committed->result_json, true, 512, JSON_THROW_ON_ERROR), $first['data']);
+        $this->assertEquals($first['data'], $replayed['data']);
         $this->assertSame(1, $executions->count());
         $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $context->tenantId)->count());
         $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $context->tenantId)->where('event_type', 'LEAD_INTEREST_REGISTERED')->count());
+
+        $other = $this->fixture();
+        $receipts = app(ToolExecutions::class);
+        $this->assertNull($receipts->stored($this->context($other), 'registrar_interes', $committed->idempotency_key));
+        $executions->where('idempotency_key', $committed->idempotency_key)->update(['status' => 'FAILED']);
+        $this->assertNull($receipts->stored($context, 'registrar_interes', $committed->idempotency_key));
+    }
+
+    public function test_interest_does_not_replay_an_uncommitted_receipt_after_commit_fails(): void
+    {
+        $f = $this->fixture();
+        $args = ['property_id' => $f['priced'], 'interest_level' => 'HIGH', 'contact_email' => 'visita@example.test'];
+        $context = $this->confirmInterest($this->context($f), $args);
+        $writingReceipt = false;
+        $commitFailed = false;
+        $connection = DB::connection();
+        $connection->beforeExecuting(function (string $sql, array $bindings) use ($context, &$writingReceipt): void {
+            if (($bindings[0] ?? null) === $context->tenantId && str_starts_with($sql, 'insert into `tool_executions`')) {
+                $writingReceipt = true;
+            }
+        });
+        $connection->getEventDispatcher()->listen(TransactionCommitting::class,
+            function (TransactionCommitting $event) use ($connection, &$writingReceipt, &$commitFailed): void {
+                if ($event->connection === $connection && $writingReceipt) {
+                    $writingReceipt = false;
+                    $commitFailed = true;
+                    throw new class('Synthetic commit failure with an open transaction.') extends \RuntimeException implements ShouldntReport {};
+                }
+            });
+
+        try {
+            $result = app(ToolGateway::class)->execute($context, 'registrar_interes', $args);
+            $this->assertTrue($commitFailed);
+            $this->assertFalse($result['ok']);
+            $this->assertSame('DEPENDENCY_UNAVAILABLE', $result['error']['code']);
+            $this->assertFalse($connection->getPdo()?->inTransaction() ?? false);
+        } finally {
+            // Leave the test database usable even if the regression leaves the PDO transaction open.
+            if ($connection->getPdo()?->inTransaction()) {
+                $connection->disconnect();
+            }
+        }
+        $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $context->tenantId)->count());
+        $this->assertSame(0, DB::table('lead_properties')->where('tenant_id', $context->tenantId)->count());
+        $this->assertSame(0, DB::table('domain_outbox')->where('tenant_id', $context->tenantId)->where('event_type', 'LEAD_INTEREST_REGISTERED')->count());
     }
 
     /** EVP-124: deleting the lead frees the contact's open slot; the assistant opens a new lead instead of a 1062. */

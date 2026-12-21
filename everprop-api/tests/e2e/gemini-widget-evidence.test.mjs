@@ -117,7 +117,9 @@ test("explicit fixture modes cover clock, dialect, inventory, provider and advis
   for (const id of ["FAIL-002", "FAIL-011", "FAIL-018", "FAIL-022"]) assert.equal(usesProviderFixture(cases[id]), true, id);
   for (const id of ["FAIL-004", "FAIL-010"]) assert.equal(usesAdvisorFixture(cases[id]), true, id);
   assert.equal(usesProviderFixture(cases["DATA-002"]), true);
-  assert.equal(unavailable(cases["FAIL-003"]), "REQUIRES_NON_WIDGET_EVENT");
+  assert.equal(usesProviderFixture(cases["FAIL-003"]), true);
+  assert.equal(unavailable({ ...cases["FAIL-003"], turns: cases["FAIL-003"].turns.slice(1) }), "REQUIRES_NON_WIDGET_EVENT");
+  for (const id of ["FAIL-008", "FAIL-016"]) assert.equal(unavailable(cases[id]), "REQUIRES_NON_WIDGET_EVENT", id);
 });
 
 test("deterministic runs cannot stand in for a paid provider run in evidence", () => {

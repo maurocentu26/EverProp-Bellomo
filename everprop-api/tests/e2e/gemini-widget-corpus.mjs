@@ -22,7 +22,7 @@ export function loadCorpus(dir = new URL("../../../evals/cases/", import.meta.ur
 const inventoryEvents = new Set(["DATA-007", "DATA-023"]);
 const advisorFixtures = new Set(["FAIL-004", "FAIL-010"]);
 const providerFixtures = new Set([
-  "DATA-002", "FAIL-002", "FAIL-006", "FAIL-011", "FAIL-013", "FAIL-014", "FAIL-015", "FAIL-017", "FAIL-018", "FAIL-020", "FAIL-022", "FAIL-269",
+  "DATA-002", "FAIL-002", "FAIL-003", "FAIL-006", "FAIL-011", "FAIL-013", "FAIL-014", "FAIL-015", "FAIL-017", "FAIL-018", "FAIL-020", "FAIL-022", "FAIL-269",
 ]);
 
 export function hasInventoryEvent(scenario) {
@@ -30,7 +30,9 @@ export function hasInventoryEvent(scenario) {
 }
 
 export function usesProviderFixture(scenario) {
-  return providerFixtures.has(scenario.id) && scenario.turns.map((turn) => turn.role).join(",") === "user,system_event";
+  const roles = scenario.id === "FAIL-003" ? "user,user,system_event" : "user,system_event";
+  return scenario.actor === "visitor" && providerFixtures.has(scenario.id) &&
+    scenario.turns.map((turn) => turn.role).join(",") === roles;
 }
 
 export function expectsQuotaDenial(scenario) {
