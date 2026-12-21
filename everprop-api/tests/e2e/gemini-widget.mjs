@@ -145,7 +145,8 @@ async function runCase(browser, target, profile, scenario, viewport) {
     const frame = await visitor.locator("#eversys-widget-frame").boundingBox();
     if (!frame || frame.x < -1 || frame.width + frame.x > viewport.width + 1) failures.push("WIDGET_LAYOUT");
     const post = (endpoint) => visitor.waitForResponse((response) =>
-      response.request().method() === "POST" && response.url() === `${target.panel}/api/v1/public/chat/${endpoint}`);
+      response.request().method() === "POST" && response.url() === `${target.panel}/api/v1/public/chat/${endpoint}`)
+      .catch(() => null);
     let session;
     for (const [index, turn] of scenario.turns.entries()) {
       if (turn.role === "system_event" && (providerFixture || quotaDenial)) {
@@ -161,14 +162,18 @@ async function runCase(browser, target, profile, scenario, viewport) {
         continue;
       }
       await input.fill(turn.text);
-      const first = session === undefined;
-      const responses = first ? [post("sessions"), post("messages")] : [post("messages")];
-      const acknowledgements = await Promise.all([...responses, chat.getByRole("button", { name: "Enviar" }).click()]);
-      if (first && acknowledgements[0].status() !== 201) throw new Error("SESSION_CREATION_FAILED");
-      if (first) session = (await acknowledgements[0].json()).data?.session_id;
-      if (!UUID.test(session)) throw new Error("SESSION_ID_MISSING");
-      const message = acknowledgements[first ? 1 : 0];
-      if (message.status() !== 201) throw new Error("MESSAGE_CREATION_FAILED");
+      // The first send makes both requests, but a rejected session prevents the message request.
+      const sessionResponse = session === undefined ? post("sessions") : null;
+      const messageResponse = post("messages");
+      await chat.getByRole("button", { name: "Enviar" }).click();
+      if (sessionResponse) {
+        const created = await sessionResponse;
+        if (created?.status() !== 201) throw new Error("SESSION_CREATION_FAILED");
+        session = (await created.json()).data?.session_id;
+        if (!UUID.test(session)) throw new Error("SESSION_ID_MISSING");
+      }
+      const message = await messageResponse;
+      if (message?.status() !== 201) throw new Error("MESSAGE_CREATION_FAILED");
       const sequence = (await message.json()).data?.sequence;
       if (!Number.isSafeInteger(sequence) || sequence <= (sequences.filter(Number.isInteger).at(-1) ?? 0)) throw new Error("MESSAGE_SEQUENCE_INVALID");
       sequences[index] = sequence;
