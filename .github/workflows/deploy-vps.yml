@@ -27,6 +27,7 @@ on:
           - deploy
           - rollback
           - status
+          - qa-data
       target:
         description: "Servicios a operar"
         required: true
@@ -97,7 +98,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status) ;;
+            plan|deploy|rollback|status|qa-data) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -117,6 +118,12 @@ jobs:
           if [ "$STAGING_GEMINI_PREFLIGHT" = "true" ] && { [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] ||
               [ "$ENV" != "staging" ] || [ "$ACTION" != "status" ] || [ "$TARGET" != "all" ]; }; then
             echo '::error::La comprobación Gemini solo admite status completo de la candidata en staging.'
+            exit 1
+          fi
+
+          if [ "$ACTION" = "qa-data" ] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
+              [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ] || [ "$TARGET" != "all" ]; }; then
+            echo '::error::La base descartable de Gemini se prepara solo desde la candidata en staging.'
             exit 1
           fi
 
@@ -225,6 +232,9 @@ jobs:
           if [ "$ACTION" = "plan" ] || [ "$ACTION" = "deploy" ]; then
             git archive -o "/tmp/artifacts/code-${SHA}.tar" HEAD everprop-api everprop-public
           fi
+          if [ "$ACTION" = "qa-data" ]; then
+            bash deploy/vps/staging-gemini-schema.sh > /tmp/artifacts/qa-schema.sql
+          fi
           if [ "$ACTION" = "deploy" ]; then
             if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then
               docker save "${IMAGE_PREFIX}-api:${SHA}" | gzip -1 > "/tmp/artifacts/img-api-${SHA}.tar.gz"
@@ -254,12 +264,23 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
+          if [ "$ACTION" = "qa-data" ]; then
+            WORK="/tmp/everprop-staging-qa-data"
+          fi
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
           DEST="${VPS_USER}@${VPS_HOST}"
 
           ssh "${SSH_OPTS[@]}" "$DEST" "rm -rf '$WORK' && mkdir -p '$WORK'"
           scp "${SCP_OPTS[@]}" /tmp/artifacts/kit.tar "$DEST:$WORK/kit.tar"
+
+          if [ "$ACTION" = "qa-data" ]; then
+            read -r schema_sha _ < <(sha256sum /tmp/artifacts/qa-schema.sql)
+            [[ "$schema_sha" =~ ^[a-f0-9]{64}$ ]] || exit 1
+            scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-schema.sql "$DEST:$WORK/qa-schema.sql"
+            ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && sudo env DEPLOY_ENV='$DEPLOY_ENV' bash deploy/vps/staging-gemini-data.sh '$WORK/qa-schema.sql' '$schema_sha'"
+            exit 0
+          fi
 
           case "$ACTION" in
             plan|deploy)

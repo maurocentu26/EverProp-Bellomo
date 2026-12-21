@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() { printf 'ERROR [staging QA data]: %s\n' "$*" >&2; exit 1; }
+docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
+
+[[ ${DEPLOY_ENV:-} == staging ]] || die 'se requiere DEPLOY_ENV=staging'
+[[ $# -eq 2 && -f $1 && $2 =~ ^[a-f0-9]{64}$ ]] || die 'se requieren el SQL de QA y su SHA-256'
+schema_source=$1
+schema_hash=$2
+printf '%s  %s\n' "$schema_hash" "$schema_source" | sha256sum --check --status || die 'el SQL de QA cambió en la transferencia'
+
+kit=$(cd "$(dirname "$0")" && pwd)
+state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
+project=everprop-staging-e2e-data
+volume=${project}_qa_mysql
+[[ $state == /* && ! -L $state ]] || die 'el directorio de QA debe ser absoluto y privado'
+mkdir -p -m 0700 -- "$state"
+[[ -O $state && $(stat -c %a -- "$state") == 700 ]] || die 'el directorio de QA debe pertenecer al operador y tener modo 0700'
+exec 9>"$state/setup.lock"
+flock -n 9 || die 'ya se está preparando la base descartable'
+
+docker_local info --format '{{.ServerVersion}}' >/dev/null || die 'Docker local no está disponible'
+volume_identity=$(docker_local volume inspect --format '{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.volume"}}' "$volume" 2>/dev/null || true)
+network_identity=$(docker_local network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$project" 2>/dev/null || true)
+[[ -z $volume_identity || $volume_identity == "$project|qa_mysql" ]] || die 'el volumen pertenece a otro proyecto'
+[[ -z $network_identity || $network_identity == "true|$project" ]] || die 'la red de QA no pertenece al proyecto aislado'
+
+export E2E_GEMINI_SCHEMA_FILE="$state/schema.sql"
+export E2E_GEMINI_MYSQL_ENV_FILE="$state/mysql.env"
+compose_file="$state/staging-gemini-data.compose.yaml"
+if [[ -n $volume_identity ]]; then
+    [[ -f $E2E_GEMINI_SCHEMA_FILE && -f $E2E_GEMINI_MYSQL_ENV_FILE && -f $compose_file ]] ||
+        die 'la instancia existente requiere sus archivos de inicialización originales'
+else
+    memory_mib=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
+    [[ ${memory_mib:-0} -ge 768 ]] || die 'se requieren 768 MiB disponibles para iniciar MySQL y Redis de QA'
+fi
+
+persist_file() {
+    local input=$1 destination=$2 mode=$3
+    [[ ! -L $destination ]] || die 'se encontró un enlace en el directorio de QA'
+    if [[ -e $destination ]]; then
+        cmp -s -- "$input" "$destination" || die "el archivo de QA existente $(basename "$destination") difiere"
+    else
+        install -m "$mode" -- "$input" "$destination"
+    fi
+}
+persist_file "$schema_source" "$E2E_GEMINI_SCHEMA_FILE" 0644
+persist_file "$kit/staging-gemini-data.compose.yaml" "$compose_file" 0600
+persist_file "$kit/staging-gemini-data-grant.sql" "$state/staging-gemini-data-grant.sql" 0644
+
+[[ ! -L $E2E_GEMINI_MYSQL_ENV_FILE ]] || die 'se encontró un enlace en las credenciales de QA'
+if [[ ! -e $E2E_GEMINI_MYSQL_ENV_FILE ]]; then
+    secret_file=$(mktemp "$state/.mysql.env.XXXXXXXX")
+    trap 'rm -f -- "$secret_file"' EXIT
+    root_password=$(openssl rand -hex 24)
+    app_password=$(openssl rand -hex 24)
+    printf 'MYSQL_ROOT_PASSWORD=%s\nMYSQL_PASSWORD=%s\n' "$root_password" "$app_password" > "$secret_file"
+    mv -- "$secret_file" "$E2E_GEMINI_MYSQL_ENV_FILE"
+    unset root_password app_password
+fi
+[[ -O $E2E_GEMINI_MYSQL_ENV_FILE && $(stat -c %a -- "$E2E_GEMINI_MYSQL_ENV_FILE") == 600 ]] || die 'las credenciales deben tener modo 0600'
+
+compose() { docker_local compose --project-name "$project" -f "$compose_file" "$@"; }
+compose up -d --pull missing --wait --wait-timeout 180
+[[ $(docker_local network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$project") == "true|$project" ]] ||
+    die 'la red de datos resultante no está aislada'
+for service in mysql redis; do
+    container=$(compose ps -q "$service")
+    bindings=$(docker_local inspect --type container --format '{{len .HostConfig.PortBindings}}' "$container")
+    [[ $bindings == 0 ]] || die "el servicio $service publicó un puerto"
+done
+
+if [[ -z $volume_identity ]]; then
+    witness=$(compose exec -T mysql sh -c '
+        MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --protocol=TCP -h 127.0.0.1 -u everprop_e2e \
+            --batch --skip-column-names everprop_staging_e2e -e "$1"
+    ' mysql 'SELECT (SELECT COUNT(*) FROM tenants), (SELECT COUNT(*) FROM users)')
+    [[ $witness == $'0\t0' ]] || die 'la base descartable inicial no quedó vacía'
+fi
+printf 'staging-qa-data ready project=%s schema=%s\n' "$project" "$schema_hash"
