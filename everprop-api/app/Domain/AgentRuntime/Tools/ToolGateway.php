@@ -59,10 +59,14 @@ final class ToolGateway
             }
         }
         if (($violation = $this->validator->validate($tool->schema(), $arguments)) !== null) {
-            $invalidSlot = $name === 'solicitar_visita'
-                && (str_starts_with($violation, '$.preferred_slots:') || str_starts_with($violation, '$.preferred_slots['));
+            $clarification = $name === 'solicitar_visita' ? match (true) {
+                str_starts_with($violation, '$.preferred_slots:') || str_starts_with($violation, '$.preferred_slots[') => 'SLOT',
+                ! str_ends_with($violation, ': campo no permitido')
+                    && (str_starts_with($violation, '$.contact_phone:') || str_starts_with($violation, '$.contact_email:')) => 'CONTACT',
+                default => null,
+            } : null;
 
-            return $this->error('VALIDATION_ERROR', $violation, $context, retryable: $invalidSlot, clarification: $invalidSlot ? 'SLOT' : null);
+            return $this->error('VALIDATION_ERROR', $violation, $context, retryable: $clarification !== null, clarification: $clarification);
         }
         /** @var array<string, mixed> $arguments */
         try {

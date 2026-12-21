@@ -289,6 +289,8 @@ final class AgentCoordinator
             return $this->finalText($response);
         }
 
+        $widgetVisit = ! $copilot && $channelType === 'WEB_CHAT'
+            && in_array('solicitar_visita', array_column($toolUses, 'name'), true);
         $results = [];
         foreach ($toolUses as $i => $use) {
             $clarifyingVisit = isset($trace['visit_clarification']);
@@ -298,6 +300,8 @@ final class AgentCoordinator
                 // Enforced here too: the model may name a tool it was not offered.
                 $copilot && ! in_array($use['name'], self::COPILOT_TOOLS, true) => ['ok' => false, 'error' => ['code' => 'FORBIDDEN',
                     'message' => 'En modo borrador solo podés consultar; esa acción la hace el asesor.', 'retryable' => false]],
+                $widgetVisit && ! in_array($use['name'], [...self::COPILOT_TOOLS, 'solicitar_visita'], true) => ['ok' => false,
+                    'error' => ['code' => 'FORBIDDEN', 'message' => 'Primero resolvé la solicitud de visita.', 'retryable' => false]],
                 $i < (int) config('agent.max_tool_calls') => $this->tools->execute($context, $use['name'], $use['input']),
                 default => ['ok' => false, 'error' => ['code' => 'VALIDATION_ERROR', 'message' => 'Límite de herramientas por turno.', 'retryable' => false]],
             };

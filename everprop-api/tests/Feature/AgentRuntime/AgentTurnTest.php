@@ -447,6 +447,50 @@ final class AgentTurnTest extends TestCase
         }
     }
 
+    public function test_project_visit_asks_for_contact_when_phone_or_email_format_is_invalid(): void
+    {
+        foreach (['contact_phone' => 'no informado', 'contact_email' => 'sin arroba'] as $field => $value) {
+            $f = $this->fixture();
+            [, $project] = $this->visitProject((int) $f['tenant']->id, 'Santa Emilia');
+            $llm = $this->llm([
+                ScriptedLlm::tool('solicitar_visita', [
+                    'project_id' => $project, 'preferred_slots' => [$this->visitSlot()], $field => $value,
+                ]),
+                ScriptedLlm::text('Ya te derivé con un asesor.'),
+            ]);
+
+            $this->visitorSays($f, 'Quiero visitar Santa Emilia mañana a las 10.');
+
+            $this->assertSame('¿Me pasás un teléfono o un correo para solicitar la visita?', last($this->visible($f)));
+            $this->assertCount(2, $llm->calls);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+            $this->assertSame(0, DB::table('domain_outbox')->where('tenant_id', $f['tenant']->id)
+                ->where('event_type', 'CONVERSATION_HANDOFF_REQUESTED')->count());
+        }
+    }
+
+    public function test_project_visit_rejects_a_handoff_in_the_same_batch_before_checking_contact(): void
+    {
+        $f = $this->fixture();
+        [, $project] = $this->visitProject((int) $f['tenant']->id, 'Santa Emilia');
+        $this->llm([fn () => new LlmResponse([
+            ['type' => 'tool_use', 'id' => 'handoff', 'name' => 'derivar_a_asesor',
+                'input' => ['reason' => 'TOOL_FAILURE', 'summary' => 'Pide una visita']],
+            ['type' => 'tool_use', 'id' => 'visit', 'name' => 'solicitar_visita', 'input' => [
+                'project_id' => $project, 'preferred_slots' => [$this->visitSlot()], 'contact_phone' => '+1 202 555 0168',
+            ]],
+        ], 1500, 60, 'tool_use')]);
+
+        $this->visitorSays($f, 'Quiero visitar Santa Emilia mañana a las 10.');
+
+        $this->assertSame('¿A qué teléfono te podemos contactar?', last($this->visible($f)));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame(0, DB::table('domain_outbox')->where('tenant_id', $f['tenant']->id)
+            ->where('event_type', 'CONVERSATION_HANDOFF_REQUESTED')->count());
+    }
+
     public function test_visit_recovery_cannot_claim_a_handoff_or_present_an_unrecorded_request(): void
     {
         $question = '¿Me pasás un teléfono o un correo para solicitar la visita?';
