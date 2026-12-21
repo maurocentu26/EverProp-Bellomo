@@ -19,6 +19,7 @@ use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Debug\ShouldntReport;
 use Illuminate\Contracts\Queue\ClearableQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -813,6 +814,39 @@ final class AgentTurnTest extends TestCase
         $context = $this->confirmInterest($context, $other);
         $this->assertTrue($gateway->execute($context, 'registrar_interes', $other)['ok']);
         $this->assertSame('+5493885551234', DB::table('contacts')->where('id', $context->contactId)->value('phone_e164'));
+    }
+
+    public function test_interest_replays_the_committed_result_when_its_acknowledgement_is_lost(): void
+    {
+        $f = $this->fixture();
+        $gateway = app(ToolGateway::class);
+        $args = ['property_id' => $f['priced'], 'interest_level' => 'HIGH', 'contact_email' => 'visita@example.test'];
+        $context = $this->confirmInterest($this->context($f), $args);
+        $lost = false;
+        $connection = DB::connection();
+        $connection->beforeExecuting(function (string $sql, array $bindings) use ($connection, $context, &$lost): void {
+            if (! $lost && ($bindings[0] ?? null) === $context->tenantId && str_starts_with($sql, 'insert into `tool_executions`')) {
+                $connection->afterCommit(function () use (&$lost): never {
+                    $lost = true;
+                    throw new class('Synthetic lost tool acknowledgement after commit.') extends \RuntimeException implements ShouldntReport {};
+                });
+            }
+        });
+
+        $first = $gateway->execute($context, 'registrar_interes', $args);
+        $this->assertTrue($lost);
+        $this->assertSame('DEPENDENCY_UNAVAILABLE', $first['error']['code']);
+        $executions = DB::table('tool_executions')->where('tenant_id', $context->tenantId)->where('tool_name', 'registrar_interes');
+        $committed = $executions->firstOrFail();
+        $this->assertSame('SUCCEEDED', $committed->status);
+
+        $replayed = $gateway->execute($context, 'registrar_interes', $args);
+        $this->assertTrue($replayed['ok']);
+        $this->assertTrue($replayed['meta']['replayed']);
+        $this->assertEquals(json_decode($committed->result_json, true, 512, JSON_THROW_ON_ERROR), $replayed['data']);
+        $this->assertSame(1, $executions->count());
+        $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $context->tenantId)->count());
+        $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $context->tenantId)->where('event_type', 'LEAD_INTEREST_REGISTERED')->count());
     }
 
     /** EVP-124: deleting the lead frees the contact's open slot; the assistant opens a new lead instead of a 1062. */

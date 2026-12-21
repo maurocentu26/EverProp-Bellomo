@@ -15,6 +15,7 @@ const corpus = loadCorpus();
 const apiDir = fileURLToPath(new URL("../../", import.meta.url));
 const title = "Chat sintético de evaluación";
 const defaultStagingSite = "https://bellomito-qa.invalid";
+const profiles = ["synthetic", "local", "staging"];
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const flags = process.argv.slice(2);
 const filter = flags.find((flag) => flag.startsWith("--case="))?.slice(7);
@@ -24,7 +25,19 @@ function fixtureMarkup(panel, widget) {
   return `<!doctype html><html lang="es"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><body><script src="${panel}/eversys-widget.js" data-widget-id="${widget}" data-title="${title}" defer></script></body></html>`;
 }
 
-function plan() {
+function unavailableForProfile(scenario, profile, fixedClock) {
+  const reason = unavailable(scenario);
+  if (reason) return reason;
+  if (usesAdvisorFixture(scenario) && profile !== "synthetic") return "LOCAL_ADVISOR_FIXTURE_REQUIRED";
+  const quotaDenial = profile !== "synthetic" && expectsQuotaDenial(scenario);
+  if (usesProviderFixture(scenario) && !quotaDenial && (profile !== "synthetic" || !fixedClock)) {
+    return "LOCAL_PROVIDER_FIXTURE_REQUIRED";
+  }
+  if (profile !== "synthetic" && scenario.fixtures.now && !fixedClock) return "FIXED_CLOCK_WORKER_REQUIRED";
+  return null;
+}
+
+function plan(profile, fixedClock) {
   const byStatus = {};
   for (const scenario of cases) {
     const status = unavailable(scenario) ?? (usesAdvisorFixture(scenario) ? "LOCAL_ADVISOR_FIXTURE" :
@@ -32,7 +45,14 @@ function plan() {
       scenario.fixtures.now ? "VISITOR_FIXED_CLOCK" : hasInventoryEvent(scenario) ? "VISITOR_INVENTORY_EVENT" : "VISITOR_TEXT");
     byStatus[status] = (byStatus[status] ?? 0) + 1;
   }
-  return { webCases: corpus.webCases, longCases: corpus.longCases, viewports, selected: cases.length, byStatus };
+  const result = { webCases: corpus.webCases, longCases: corpus.longCases, viewports, selected: cases.length, byStatus };
+  if (!profile) return result;
+  if (!profiles.includes(profile)) throw new Error("PROFILE_REQUIRED");
+  const blocked = cases.flatMap((scenario) => {
+    const reason = unavailableForProfile(scenario, profile, fixedClock);
+    return reason ? [{ id: scenario.id, reason }] : [];
+  });
+  return { ...result, profile, eligible: cases.length - blocked.length, blocked };
 }
 
 function useProbe(profile, op, input = {}) {
@@ -77,20 +97,13 @@ async function runCase(browser, target, profile, scenario, viewport) {
       variants: { missing, takeover },
     };
   }
-  const reason = unavailable(scenario);
+  const reason = unavailableForProfile(scenario, profile, target.fixedClock);
   if (reason) return { result: "NOT_RUN", reason };
   const advisorFixture = usesAdvisorFixture(scenario);
-  if (advisorFixture && profile !== "synthetic") return { result: "NOT_RUN", reason: "LOCAL_ADVISOR_FIXTURE_REQUIRED" };
   const quotaDenial = profile !== "synthetic" && expectsQuotaDenial(scenario);
   const providerFixture = !quotaDenial && usesProviderFixture(scenario);
-  if (providerFixture && (profile !== "synthetic" || !target.fixedClock)) {
-    return { result: "NOT_RUN", reason: "LOCAL_PROVIDER_FIXTURE_REQUIRED" };
-  }
   const transportOnly = profile === "synthetic" && !providerFixture;
   const expectedClock = scenario.fixtures.now;
-  if (profile !== "synthetic" && expectedClock && !target.fixedClock) {
-    return { result: "NOT_RUN", reason: "FIXED_CLOCK_WORKER_REQUIRED" };
-  }
   const slug = `e2e-gemini-${randomBytes(10).toString("hex")}`;
   const caseBudgetMicros = profile === "synthetic" ? null : quotaDenial ? 0 : target.remainingBudgetMicros;
   const fixture = useProbe(profile, "prepare", { slug, case: scenario, origin: target.panel, site: target.site, caseBudgetMicros });
@@ -247,7 +260,15 @@ async function runCase(browser, target, profile, scenario, viewport) {
 async function run() {
   if (process.env.CI) throw new Error("BROWSER_EVALUATION_ONLY_OUTSIDE_CI");
   const profile = process.env.E2E_GEMINI_PROFILE;
-  if (!["synthetic", "local", "staging"].includes(profile)) throw new Error("PROFILE_REQUIRED");
+  if (!profiles.includes(profile)) throw new Error("PROFILE_REQUIRED");
+  const fixedClock = process.env.E2E_GEMINI_CASE_WORKER === "1";
+  if (profile !== "synthetic" && !filter) {
+    const coverage = plan(profile, fixedClock);
+    if (coverage.blocked.length) {
+      console.log(JSON.stringify(coverage, null, 2));
+      throw new Error("CORPUS_INCOMPLETE_FOR_PROFILE");
+    }
+  }
   const panel = new URL(process.env.E2E_PANEL_ORIGIN ?? "http://127.0.0.1:3000");
   const loopback = ["127.0.0.1", "localhost"].includes(panel.hostname);
   if (panel.href !== `${panel.origin}/` || (profile === "staging" ? panel.protocol !== "https:" || loopback : !loopback)) {
@@ -303,7 +324,7 @@ async function run() {
           try {
             details = await runCase(browser, {
               site: site.origin, inlineFixture: !server, panel: panel.origin, credentials: basic, screenshot,
-              fixedClock: process.env.E2E_GEMINI_CASE_WORKER === "1", remainingBudgetMicros: budget - cost,
+              fixedClock, remainingBudgetMicros: budget - cost,
             }, profile, scenario, viewports[viewport]);
           } catch (error) {
             const reason = /^[A-Z_]{3,60}$/.test(error.message) ? error.message : "WIDGET_OR_OBSERVER_FAILED";
@@ -334,7 +355,7 @@ try {
   if (!cases.length || flags.some((flag) => !["--plan", "--run"].includes(flag) && !flag.startsWith("--case=")) ||
       (flags.includes("--run") && flags.includes("--plan"))) throw new Error("USAGE_RUN_OR_PLAN");
   if (flags.includes("--run")) await run();
-  else console.log(JSON.stringify(plan(), null, 2));
+  else console.log(JSON.stringify(plan(process.env.E2E_GEMINI_PROFILE, process.env.E2E_GEMINI_CASE_WORKER === "1"), null, 2));
 } catch (error) {
   console.error(/^[A-Z_]{3,60}$/.test(error.message) ? error.message : "WIDGET_EVALUATION_FAILED");
   process.exitCode = 1;

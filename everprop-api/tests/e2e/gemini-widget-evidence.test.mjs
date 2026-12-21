@@ -70,6 +70,35 @@ test("the browser runner schedules quota denial and rejects a loopback fixture i
   assert.equal(rejected.stderr.trim(), "FIXTURE_SITE_ORIGIN_REJECTED");
 });
 
+test("a full Gemini run checks profile coverage before the adapter can prepare any case", () => {
+  const runner = fileURLToPath(new URL("./gemini-widget.mjs", import.meta.url));
+  const env = {
+    ...process.env, CI: "", E2E_GEMINI_PROFILE: "staging", E2E_PANEL_ORIGIN: "https://panel.invalid",
+    E2E_GEMINI_CASE_WORKER: "1", E2E_GEMINI_MAX_COST_MICROS: "100", E2E_GEMINI_ADAPTER: process.execPath,
+  };
+  const planned = spawnSync(process.execPath, [runner, "--plan"], { encoding: "utf8", env });
+  assert.equal(planned.status, 0, planned.stderr);
+  const plan = JSON.parse(planned.stdout);
+  assert.equal(plan.profile, "staging");
+  assert.equal(plan.eligible + plan.blocked.length, plan.selected);
+  assert.ok(plan.blocked.some(({ id, reason }) => id === "FAIL-004" && reason === "LOCAL_ADVISOR_FIXTURE_REQUIRED"));
+  assert.ok(plan.blocked.some(({ id, reason }) => id === "FAIL-018" && reason === "LOCAL_PROVIDER_FIXTURE_REQUIRED"));
+  assert.equal(plan.blocked.some(({ id }) => id === "FAIL-011"), false);
+
+  const rejected = spawnSync(process.execPath, [runner, "--run"], { encoding: "utf8", env });
+  assert.equal(rejected.status, 1);
+  assert.equal(rejected.stderr.trim(), "CORPUS_INCOMPLETE_FOR_PROFILE");
+  assert.deepEqual(JSON.parse(rejected.stdout), plan);
+
+  const noClock = spawnSync(process.execPath, [runner, "--plan"], {
+    encoding: "utf8", env: { ...env, E2E_GEMINI_PROFILE: "local", E2E_GEMINI_CASE_WORKER: "0" },
+  });
+  assert.equal(noClock.status, 0, noClock.stderr);
+  const localPlan = JSON.parse(noClock.stdout);
+  assert.ok(localPlan.blocked.some(({ reason }) => reason === "FIXED_CLOCK_WORKER_REQUIRED"));
+  assert.equal(localPlan.eligible + localPlan.blocked.length, localPlan.selected);
+});
+
 test("a paid case must confirm its effective ledger cap before the browser sends a turn", () => {
   assert.equal(matchesCaseBudget(100, 100), true);
   assert.equal(matchesCaseBudget(100, 60), true);
