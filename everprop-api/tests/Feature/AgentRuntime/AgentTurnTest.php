@@ -2729,12 +2729,19 @@ final class AgentTurnTest extends TestCase
             'project_id' => $project, 'category' => 'APARTMENT', 'code' => 'SJ-12', 'title' => 'Departamento SJ-12',
             'bedrooms' => 2, 'area_m2' => '72.00',
         ]);
+        DB::table('properties')->where('public_id', $f['no_price'])->update([
+            'project_id' => $project, 'category' => 'APARTMENT', 'code' => 'SJ-13', 'title' => 'Departamento SJ-13',
+            'bedrooms' => 3, 'area_m2' => '85.00',
+        ]);
 
         $greeting = 'Hola, estoy viendo qué comprar.';
         $overview = 'En el catálogo de Mirador Sintético figuran departamentos.';
+        $search = 'Busco un departamento de dos dormitorios en San Salvador de Jujuy.';
+        $match = 'En Mirador Sintético figura un departamento de 2 dormitorios.';
         $question = '¿Qué superficie tiene la unidad SJ-12?';
         $detail = 'Esa unidad tiene 72 m².';
         $overviewData = [];
+        $matchedItems = [];
         $unitData = [];
         $llm = $this->llm([
             ScriptedLlm::tool('buscar_propiedades', ['category' => 'APARTMENT']),
@@ -2742,6 +2749,12 @@ final class AgentTurnTest extends TestCase
                 $overviewData = ScriptedLlm::lastToolResult($request)['data'];
 
                 return ScriptedLlm::text($overview)($request);
+            },
+            ScriptedLlm::tool('buscar_propiedades', ['category' => 'APARTMENT', 'city' => 'San Salvador de Jujuy', 'bedrooms' => 2]),
+            function (array $request) use ($match, &$matchedItems) {
+                $matchedItems = ScriptedLlm::lastToolResult($request)['data']['items'] ?? [];
+
+                return ScriptedLlm::text($match)($request);
             },
             ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'SJ-12']),
             function (array $request) use ($detail, &$unitData) {
@@ -2752,17 +2765,23 @@ final class AgentTurnTest extends TestCase
         ]);
 
         $this->visitorSays($f, $greeting);
+        $this->visitorSays($f, $search);
         $this->visitorSays($f, $question);
 
         $this->assertSame('Mirador Sintético', $overviewData['projects'][0]['project']);
         $this->assertArrayNotHasKey('area_m2_min', $overviewData['projects'][0]);
         $this->assertArrayNotHasKey('area_m2_max', $overviewData['projects'][0]);
+        $this->assertSame([], array_column($overviewData['items'], 'bedrooms'));
+        $this->assertSame([$f['priced']], array_column($matchedItems, 'id'));
+        $this->assertSame([2], array_column($matchedItems, 'bedrooms'));
+        $this->assertArrayNotHasKey('code', $matchedItems[0]);
         $this->assertSame('72.00', $unitData['area_m2']);
         $this->assertArrayNotHasKey('code', $unitData);
-        $this->assertSame([$greeting, $overview, $question, $detail], $this->visible($f));
+        $this->assertSame([$greeting, $overview, $search, $match, $question, $detail], $this->visible($f));
         $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
-        $this->assertCount(4, $llm->calls);
+        $this->assertCount(6, $llm->calls);
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenantId)->count());
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $tenantId)->count());
     }
 
     public function test_failed_visit_hands_off_persistently_without_another_model_call(): void
