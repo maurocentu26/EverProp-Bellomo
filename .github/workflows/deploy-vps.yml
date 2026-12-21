@@ -31,6 +31,7 @@ on:
           - qa-runtime
           - qa-ingress
           - qa-fixtures
+          - qa-browser
       target:
         description: "Servicios a operar"
         required: true
@@ -101,7 +102,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -279,7 +280,7 @@ jobs:
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
-            qa-data|qa-runtime|qa-ingress|qa-fixtures) WORK="/tmp/everprop-staging-${ACTION}" ;;
+            qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser) WORK="/tmp/everprop-staging-${ACTION}" ;;
           esac
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
@@ -317,6 +318,10 @@ jobs:
               ;;
             qa-fixtures)
               RUN_SCRIPT=deploy/vps/staging-gemini-fixtures.sh
+              ARGS=""
+              ;;
+            qa-browser)
+              RUN_SCRIPT=deploy/vps/staging-gemini-browser.sh
               ARGS=""
               ;;
           esac

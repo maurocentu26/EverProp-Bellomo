@@ -92,6 +92,8 @@ config_fields=$(cut -d= -f1 "$private_config" | paste -sd, -)
 if ! cmp -s -- "$private_config" "$E2E_GEMINI_RUNTIME_ENV_FILE"; then
     mv -- "$private_config" "$E2E_GEMINI_RUNTIME_ENV_FILE"
 fi
+source "$kit/staging-gemini-tls.sh"
+prepare_staging_qa_tls "$state/ingress"
 install -m 0600 -- "$kit/staging-gemini-runtime.compose.yaml" "$compose_file"
 compose() { docker_local compose --project-name "$project" -f "$compose_file" "$@"; }
 compose_attempted=true

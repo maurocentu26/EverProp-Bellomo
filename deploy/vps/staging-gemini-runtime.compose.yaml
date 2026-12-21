@@ -82,6 +82,14 @@ services:
     image: ${E2E_GEMINI_PANEL_IMAGE:?Supply the attested QA panel image}
     mem_limit: 224m
     networks: [web]
+    environment:
+      NODE_EXTRA_CA_CERTS: /qa/ingress-ca.pem
+    volumes:
+      - type: bind
+        source: ../ingress/ca.pem
+        target: /qa/ingress-ca.pem
+        read_only: true
+        bind: { create_host_path: false }
     healthcheck:
       test:
         - CMD
