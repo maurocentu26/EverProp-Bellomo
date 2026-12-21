@@ -41,6 +41,11 @@ on:
         required: false
         type: boolean
         default: false
+      staging_gemini_preflight:
+        description: "Comprobar la preparación de Gemini en staging sin llamar al proveedor"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,6 +67,7 @@ jobs:
       image_prefix: ${{ steps.meta.outputs.image_prefix }}
       panel_api_url: ${{ steps.meta.outputs.panel_api_url }}
       staging_visit_forward: ${{ steps.meta.outputs.staging_visit_forward }}
+      staging_gemini_preflight: ${{ steps.meta.outputs.staging_gemini_preflight }}
       widget_frame_ancestors: ${{ steps.meta.outputs.widget_frame_ancestors }}
     steps:
       - id: meta
@@ -70,6 +76,7 @@ jobs:
           INPUT_ACTION: ${{ inputs.action }}
           INPUT_TARGET: ${{ inputs.target }}
           STAGING_VISIT_FORWARD: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_visit_forward }}
+          STAGING_GEMINI_PREFLIGHT: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_gemini_preflight }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             ENV="$INPUT_ENVIRONMENT"
@@ -107,6 +114,11 @@ jobs:
             echo '::error::La candidata de Bellomito se usa exclusivamente en staging.'
             exit 1
           fi
+          if [ "$STAGING_GEMINI_PREFLIGHT" = "true" ] && { [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] ||
+              [ "$ENV" != "staging" ] || [ "$ACTION" != "status" ] || [ "$TARGET" != "all" ]; }; then
+            echo '::error::La comprobación Gemini solo admite status completo de la candidata en staging.'
+            exit 1
+          fi
 
           WIDGET_FRAME_ANCESTORS="'self'"
           if [ "$GITHUB_REF" = "refs/heads/ticket/EVP-331-candidata-staging" ]; then
@@ -130,6 +142,7 @@ jobs:
             echo "image_prefix=$IMAGE_PREFIX"
             echo "panel_api_url=$PANEL_API_URL"
             echo "staging_visit_forward=$STAGING_VISIT_FORWARD"
+            echo "staging_gemini_preflight=$STAGING_GEMINI_PREFLIGHT"
             echo "widget_frame_ancestors=$WIDGET_FRAME_ANCESTORS"
           } >> "$GITHUB_OUTPUT"
 
@@ -148,6 +161,7 @@ jobs:
       IMAGE_PREFIX: ${{ needs.resolve.outputs.image_prefix }}
       PANEL_API_URL: ${{ needs.resolve.outputs.panel_api_url }}
       STAGING_VISIT_FORWARD: ${{ needs.resolve.outputs.staging_visit_forward }}
+      STAGING_GEMINI_PREFLIGHT: ${{ needs.resolve.outputs.staging_gemini_preflight }}
       WIDGET_FRAME_ANCESTORS: ${{ needs.resolve.outputs.widget_frame_ancestors }}
     steps:
       - name: Checkout
@@ -273,6 +287,9 @@ jobs:
           PREPARE=""
           if [ "$STAGING_VISIT_FORWARD" = "true" ]; then
             PREPARE="bash deploy/vps/staging-visit-forward.sh $WORK/code-${SHA}.tar && "
+          fi
+          if [ "$STAGING_GEMINI_PREFLIGHT" = "true" ]; then
+            PREPARE="bash deploy/vps/staging-gemini-preflight.sh && "
           fi
           # Desacoplado con setsid para tolerar cortes breves de SSH.
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash deploy/vps/remote-deploy.sh $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
