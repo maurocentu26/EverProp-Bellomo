@@ -82,7 +82,7 @@ final class ContactDetails
         $contact = DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->first(['phone_e164', 'email', 'profile_json']);
         $declared = isset((json_decode((string) $contact?->profile_json, true) ?: [])['declared_phone']);
         if ($contact?->phone_e164 === null && $contact?->email === null && ! $declared && ! isset($arguments['contact_phone']) && ! isset($arguments['contact_email'])) {
-            throw new ToolError('VALIDATION_ERROR', 'Falta un teléfono o email de contacto: pedíselo al visitante y volvé a intentar.');
+            throw new ToolError('VALIDATION_ERROR', 'Falta un teléfono o email de contacto: pedíselo al visitante.', retryable: true, clarification: 'CONTACT');
         }
     }
 

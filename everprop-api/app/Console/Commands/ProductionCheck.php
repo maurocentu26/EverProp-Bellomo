@@ -143,6 +143,9 @@ final class ProductionCheck extends Command
                 $checks['Schema: discarded lead round robin'] = DB::table('schema_versions')->where('version', '2026-12-09.002')->exists();
                 $checks['Schema: project assistant financing'] = Schema::hasColumn('projects', 'assistant_financing_allowed') && Schema::hasColumn('knowledge_documents', 'financing_general')
                     && DB::table('schema_versions')->where('version', '2026-12-13.001')->exists();
+                $checks['Schema: project visit requests'] = Schema::hasColumns('visit_requests', ['project_id', 'property_id'])
+                    && Schema::hasColumn('visits', 'project_id')
+                    && DB::table('schema_versions')->where('version', '2026-12-21.001')->exists();
             } catch (Throwable) {
                 $checks['Database and Redis connections'] = false;
             }

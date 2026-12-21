@@ -35,13 +35,15 @@ final class AdminVisitRequestController extends Controller
         $rows = $this->visible($user)->where('vr.status', $status)->orderBy('vr.created_at')->limit(200)->get([
             'vr.public_id', 'vr.status', 'vr.preferred_slots_json', 'vr.note', 'vr.created_at',
             'p.public_id as property_id', 'p.code as property_code', 'p.title as property_title',
+            'pr.public_id as project_id', 'pr.name as project_name',
             'ct.display_name', 'ct.phone_e164', 'ct.email', 'ct.profile_json', 'c.public_id as conversation_id', 'v.public_id as visit_id',
         ]);
 
         return response()->json(['data' => $rows->map(fn ($r) => [
             'id' => $r->public_id, 'status' => $r->status, 'created_at' => CarbonImmutable::parse($r->created_at, 'UTC')->toIso8601String(),
             'slots' => json_decode((string) $r->preferred_slots_json, true), 'note' => $r->note,
-            'property' => ['id' => $r->property_id, 'code' => $r->property_code, 'title' => $r->property_title],
+            'property' => $r->property_id === null ? null : ['id' => $r->property_id, 'code' => $r->property_code, 'title' => $r->property_title],
+            'project' => $r->project_id === null ? null : ['id' => $r->project_id, 'name' => $r->project_name],
             'contact' => ['name' => $r->display_name, 'phone' => $r->phone_e164 ?? (json_decode((string) $r->profile_json, true)['declared_phone'] ?? null),
                 'email' => $r->email, 'unverified' => json_decode((string) $r->profile_json, true)['unverified_fields'] ?? []],
             'conversation_id' => $r->conversation_id, 'visit_id' => $r->visit_id,
@@ -67,7 +69,7 @@ final class AdminVisitRequestController extends Controller
                 ->whereNotNull('lead_id')->orderByDesc('id')->value('lead_id');
             $publicId = (string) Str::uuid();
             $id = (int) DB::table('visits')->insertGetId([
-                'tenant_id' => $tenantId, 'public_id' => $publicId, 'lead_id' => $leadId, 'property_id' => $vr->property_id,
+                'tenant_id' => $tenantId, 'public_id' => $publicId, 'lead_id' => $leadId, 'property_id' => $vr->property_id, 'project_id' => $vr->project_id,
                 'assigned_user_id' => $user->id, 'created_by_user_id' => $user->id,
                 'guest_name' => $leadId ? null : mb_substr((string) ($contact->display_name ?: 'Visitante del chat'), 0, 160),
                 'guest_phone' => $leadId ? null : (mb_substr((string) ($contact->phone_e164 ?? (json_decode((string) $contact->profile_json, true)['declared_phone'] ?? '')), 0, 40) ?: null),
@@ -104,7 +106,8 @@ final class AdminVisitRequestController extends Controller
     {
         return DB::table('visit_requests as vr')
             ->join('conversations as c', fn ($j) => $j->on('c.id', '=', 'vr.conversation_id')->on('c.tenant_id', '=', 'vr.tenant_id'))
-            ->join('properties as p', fn ($j) => $j->on('p.id', '=', 'vr.property_id')->on('p.tenant_id', '=', 'vr.tenant_id'))
+            ->leftJoin('properties as p', fn ($j) => $j->on('p.id', '=', 'vr.property_id')->on('p.tenant_id', '=', 'vr.tenant_id'))
+            ->leftJoin('projects as pr', fn ($j) => $j->on('pr.id', '=', 'vr.project_id')->on('pr.tenant_id', '=', 'vr.tenant_id'))
             ->join('contacts as ct', fn ($j) => $j->on('ct.id', '=', 'vr.contact_id')->on('ct.tenant_id', '=', 'vr.tenant_id'))
             ->leftJoin('visits as v', fn ($j) => $j->on('v.id', '=', 'vr.visit_id')->on('v.tenant_id', '=', 'vr.tenant_id'))
             ->where('vr.tenant_id', $this->tenantId())

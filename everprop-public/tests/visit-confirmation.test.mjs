@@ -57,6 +57,26 @@ test('review identifies client, complete unit and date before any write; cancel 
   assert.equal(view.calls.length, 0);
 });
 
+test('project-only requests show the project and can be confirmed without a unit', async () => {
+  const request = {
+    id: 'project-request',
+    status: 'REQUESTED',
+    created_at: '2026-10-24T12:00:00Z',
+    project: { id: 'project-1', name: 'Santa Emilia' },
+    property: null,
+    contact: { name: 'Cliente del proyecto', unverified: [] },
+    slots: [{ start_utc: '2026-10-26T13:30:00Z', end_utc: '2026-10-26T14:30:00Z', timezone: 'America/Argentina/Jujuy' }],
+    conversation_id: 'conversation-project',
+  };
+  const view = board({ conversationId: 'conversation-project', extraItems: [request] });
+  assert.match(view.text(view.render()), /Interés solicitado.*Santa Emilia/);
+  view.button('Revisar y confirmar').props.onClick();
+  assert.match(view.text(view.render()), /Proyecto.*Santa Emilia/);
+  assert.doesNotMatch(view.text(view.render()), /Código sin informar/);
+  await view.button('Confirmar y agendar').props.onClick();
+  assert.deepEqual(view.calls[0], ['project-request', '2026-10-26T13:30:00.000Z']);
+});
+
 test('confirm sends the reviewed request and date once; error leaves review open for retry', async () => {
   const view = board({ fail: true });
   view.button('Confirmar').props.onClick();
