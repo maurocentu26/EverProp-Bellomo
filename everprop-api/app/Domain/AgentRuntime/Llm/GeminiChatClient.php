@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
-/** Gemini adapter for local and explicitly enabled Railway staging. Never logs credentials or response bodies. */
+/** Gemini adapter for local and for explicitly enabled staging or production deployments (EVP-320, EVP-332). Never logs credentials or response bodies. */
 final class GeminiChatClient implements LlmClient
 {
     public function __construct(
@@ -20,10 +20,14 @@ final class GeminiChatClient implements LlmClient
     {
         $railwayEnvironment = config('services.gemini.railway_environment');
 
-        // Railway staging retains Laravel's production hardening; deployment identity controls this exception.
+        // Deployed stacks keep Laravel's production hardening; the deployment identity plus its own opt-in controls this.
         return filled($railwayEnvironment)
-            ? $railwayEnvironment === 'staging' && config('services.gemini.staging_enabled') === true
-            : app()->environment('local');
+            ? match ($railwayEnvironment) {
+                'staging' => config('services.gemini.staging_enabled') === true,
+                'production' => config('services.gemini.production_enabled') === true,
+                default => false,
+            }
+        : app()->environment('local');
     }
 
     public function complete(string $system, array $messages, array $tools, int $maxOutputTokens, bool $allowTools): LlmResponse

@@ -55,8 +55,9 @@ return [
     'gemini' => [
         'key' => env('GEMINI_API_KEY'),
         'staging_enabled' => (bool) env('GEMINI_STAGING_ENABLED', false),
+        'production_enabled' => (bool) env('GEMINI_PRODUCTION_ENABLED', false),
         // Deployment identity: Railway injects RAILWAY_ENVIRONMENT_NAME; the VPS declares EVERPROP_DEPLOY_ENV (EVP-320).
-        // Only "staging" plus GEMINI_STAGING_ENABLED allows Gemini; any other value still refuses it.
+        // Only "staging" + GEMINI_STAGING_ENABLED or "production" + GEMINI_PRODUCTION_ENABLED (EVP-332) allow Gemini.
         'railway_environment' => env('RAILWAY_ENVIRONMENT_NAME', env('EVERPROP_DEPLOY_ENV')),
         'input_rate' => env('GEMINI_INPUT_MICROS_PER_TOKEN', 0),
         'output_rate' => env('GEMINI_OUTPUT_MICROS_PER_TOKEN', 0),
