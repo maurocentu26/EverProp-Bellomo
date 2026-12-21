@@ -2,20 +2,37 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { expectsQuotaDenial, loadCorpus, verifiedQuotaDenial, viewports } from "./gemini-widget-corpus.mjs";
+import { expectsQuotaDenial, loadCorpus, reconciledPaidTurns, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesReadFailureFixture, usesVisitControlFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, viewports } from "./gemini-widget-corpus.mjs";
 
 const digest = (record) => createHash("sha256").update(record).digest("hex");
 const sha = /^[a-f0-9]{40}$/;
 const model = /^gemini-[a-z0-9][a-z0-9.-]{1,60}$/;
 const entryKey = (entry) => `${entry.id}:${entry.viewport}`;
 const unsigned = (value) => Number.isSafeInteger(value) && value >= 0;
-const terminalRunStatuses = new Set(["SUCCEEDED", "FAILED", "CANCELLED"]);
+function validGeminiRuns(runs) {
+  return runs.every((run) => run.gemini === true && run.providerFixture === false && unsigned(run.inputTokens)) &&
+    runs.some((run) => run.inputTokens > 0);
+}
 
-function validRuns(runs, committedMicros) {
-  return Array.isArray(runs) && runs.every((run) => run?.gemini === true && run.providerFixture === false &&
-    terminalRunStatuses.has(run.status) && unsigned(run.inputTokens) && unsigned(run.costMicros)) &&
-    runs.some((run) => run.inputTokens > 0) &&
-    runs.reduce((cost, run) => cost + run.costMicros, 0) === committedMicros;
+function verifiedVisitorProvider(scenario, entry) {
+  if (expectsQuotaDenial(scenario)) return verifiedQuotaDenial(entry);
+  if (usesReadFailureFixture(scenario)) return verifiedReadFailure(scenario, entry);
+  if (usesProviderFailureFixture(scenario)) return verifiedProviderFailure(scenario, entry);
+  return validGeminiRuns(entry.runs);
+}
+
+function verifiedAdvisorCase(scenario, entry) {
+  const { decisions, persistence, runs, usage, screenshot, widgetOutputEmpty } = entry;
+  if (!Array.isArray(decisions) || decisions[0] !== 200 || !Array.isArray(runs) || runs.length !== 0 ||
+      !usage || !["calls", "committedMicros", "reserved", "unknown", "released"].every((key) => usage[key] === 0) ||
+      persistence?.["chatbot_runs.count"] !== 0 || persistence["usage_ledger.count"] !== 0 ||
+      widgetOutputEmpty !== true || screenshot !== `${scenario.id}-${entry.viewport}.png`) return false;
+  if (scenario.id === "FAIL-004") {
+    return decisions.length === 2 && [404, 409].includes(decisions[1]) &&
+      persistence["conversation.state"] === "HUMAN_ACTIVE" && persistence.control_epoch_increments === 1;
+  }
+  return decisions.length === 1 && persistence["conversation.state"] === "AI_ACTIVE" && persistence["conversation.control_epoch"] === 6 &&
+    persistence["outbox.discarded_stale_epoch"] === 1 && persistence["messages.sent_with_epoch_lt_6"] === 0;
 }
 
 export function buildEvidence(ticket, sources, corpus = loadCorpus()) {
@@ -36,6 +53,10 @@ export function buildEvidence(ticket, sources, corpus = loadCorpus()) {
         !Number.isSafeInteger(report.costMicros) || report.costMicros < 0 ||
         !Number.isFinite(Date.parse(report.at)) || !Number.isFinite(Date.parse(report.completedAt)) ||
         Date.parse(report.completedAt) < Date.parse(report.at)) throw new Error("RUN_REPORT_INVALID");
+    if (environment === "staging" && (!verifiedStagingRuntime(report.runtime, report.commit) ||
+        !verifiedStagingRuntime(report.runtimeAfter, report.commit) || report.runtime.generation !== report.runtimeAfter.generation)) {
+      throw new Error("STAGING_RUNTIME_NOT_VERIFIED");
+    }
     if (review.schema !== 1 || typeof review.reviewer !== "string" || !review.reviewer.trim() ||
         review.reportDigest !== reportDigest || !Number.isFinite(Date.parse(review.at)) || Date.parse(review.at) < Date.parse(report.completedAt) ||
         !Array.isArray(review.grades) || review.grades.length !== expected.size) throw new Error("HUMAN_REVIEW_INVALID");
@@ -52,11 +73,21 @@ export function buildEvidence(ticket, sources, corpus = loadCorpus()) {
     for (const entry of report.cases) {
       const key = entryKey(entry);
       const scenario = expected.get(key);
+      const visitorTurns = scenario?.turns.flatMap((turn, index) => turn.role === "user" ? [index] : []);
       if (!scenario || observed.has(key) || entry.critical !== Boolean(scenario.critical) ||
           entry.result !== "PENDING_REVIEW" || entry.failures?.length !== 0 || entry.unchecked?.length !== 0 ||
-          !unsigned(entry.usage?.committedMicros) || (expectsQuotaDenial(scenario)
-            ? !verifiedQuotaDenial(entry) : !validRuns(entry.runs, entry.usage.committedMicros)) ||
-          entry.usage.reserved !== 0 || entry.usage.unknown !== 0 || !graded.has(key)) throw new Error("RUN_INCOMPLETE");
+          !graded.has(key)) throw new Error("RUN_INCOMPLETE");
+      if (usesVisitControlFixture(scenario)) {
+        if (!verifiedVisitControl(entry)) throw new Error("RUN_INCOMPLETE");
+      } else if (usesAdvisorFixture(scenario)) {
+        if (!verifiedAdvisorCase(scenario, entry)) throw new Error("RUN_INCOMPLETE");
+      } else if (!Array.isArray(entry.stored) || entry.stored.length !== scenario.turns.length ||
+          !visitorTurns.every((index) => entry.stored[index] === true) ||
+          entry.visitorSequences?.length !== visitorTurns.length || !reconciledPaidTurns(entry, entry.visitorSequences) ||
+          !verifiedVisitorProvider(scenario, entry) ||
+          (usesInventoryWithdrawalFixture(scenario) && !verifiedInventoryWithdrawal(entry)) ||
+          (scenario.fixtures?.now && entry.runs.some((run) => run.clockMatched !== true)) ||
+          (scenario.id === "FAIL-003" && !verifiedCommitRecovery(entry))) throw new Error("RUN_INCOMPLETE");
       observed.add(key);
       accounted += entry.usage.committedMicros;
     }
@@ -65,11 +96,13 @@ export function buildEvidence(ticket, sources, corpus = loadCorpus()) {
     const viewportTotals = Object.fromEntries(views.map((view) => [
       view, { cases: corpus.cases.length, passed: corpus.cases.length, graded: corpus.cases.length, criticalFailed: 0 },
     ]));
-    return {
-      commit: report.commit,
-      run: { environment, at: new Date(report.at).toISOString(), model: report.model,
-        result: "PASS", viewports: viewportTotals, costMicros: accounted, reportDigest, reviewDigest },
-    };
+    const run = { environment, at: new Date(report.at).toISOString(), model: report.model,
+      result: "PASS", viewports: viewportTotals, costMicros: accounted, reportDigest, reviewDigest };
+    if (environment === "staging") {
+      const { panelOrigin, api, worker, panel, apiWorkerSameImage, generation } = report.runtime;
+      run.runtime = { panelOrigin, api, worker, panel, apiWorkerSameImage, generation, generationAfter: report.runtimeAfter.generation };
+    }
+    return { commit: report.commit, run };
   });
 
   if (results[0].commit !== results[1].commit || results[0].run.model !== results[1].run.model) throw new Error("EVALUATED_VERSIONS_DIFFER");

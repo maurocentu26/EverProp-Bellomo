@@ -46,6 +46,9 @@ revision=${runtime_revision[api]}
 [[ ${runtime_revision[worker]} == "$revision" && ${runtime_revision[panel]} == "$revision" &&
     ${runtime_image[worker]} == "${runtime_image[api]}" ]] || die 'el runtime de QA no comparte una sola revisión'
 base_image="everprop-staging-api:${revision:0:7}"
+if [[ -f $state/database-active && ! -L $state/database-active && $(cat "$state/database-active") == "$revision" ]]; then
+    base_image="everprop-staging-qa-api:${revision:0:7}"
+fi
 [[ $(docker_local inspect --type image --format '{{.Id}}' "$base_image") == "${runtime_image[api]}" ]] ||
     die 'la imagen base no corresponde a la API de QA'
 

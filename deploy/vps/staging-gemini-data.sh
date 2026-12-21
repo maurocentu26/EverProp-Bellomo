@@ -5,9 +5,11 @@ die() { printf 'ERROR [staging QA data]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 
 [[ ${DEPLOY_ENV:-} == staging ]] || die 'se requiere DEPLOY_ENV=staging'
-[[ $# -eq 2 && -f $1 && $2 =~ ^[a-f0-9]{64}$ ]] || die 'se requieren el SQL de QA y su SHA-256'
+[[ ( $# -eq 2 || $# -eq 3 ) && -f $1 && $2 =~ ^[a-f0-9]{64}$ ]] || die 'se requieren el SQL de QA y su SHA-256'
 schema_source=$1
 schema_hash=$2
+revision=${3:-}
+[[ -z $revision || $revision =~ ^[a-f0-9]{40}$ ]] || die 'la revisión de QA debe ser completa'
 printf '%s  %s\n' "$schema_hash" "$schema_source" | sha256sum --check --status || die 'el SQL de QA cambió en la transferencia'
 
 kit=$(cd "$(dirname "$0")" && pwd)
@@ -20,15 +22,34 @@ mkdir -p -m 0700 -- "$state"
 exec 9>"$state/setup.lock"
 flock -n 9 || die 'ya se está preparando la base descartable'
 
+data_dir=$state
+active_revision="$state/database-active"
+overlay=()
+if [[ -n $revision ]]; then
+    data_dir="$state/database-$revision"
+    mkdir -p -m 0700 -- "$data_dir"
+    [[ ! -L $data_dir && -O $data_dir && $(stat -c %a -- "$data_dir") == 700 ]] ||
+        die 'el directorio de la revisión debe ser privado'
+    volume="${project}_qa_mysql_$revision"
+    export E2E_GEMINI_MYSQL_VOLUME="$volume"
+    overlay=(-f "$data_dir/staging-gemini-data-volume.compose.yaml")
+fi
+[[ ! -L $active_revision ]] || die 'la referencia de la base activa debe ser un archivo privado'
+if [[ -f $active_revision ]]; then
+    [[ -O $active_revision && $(stat -c %a -- "$active_revision") == 600 ]] ||
+        die 'la referencia de la base activa debe pertenecer al operador'
+    [[ -n $revision ]] || die 'indicar la revisión al operar sobre una base de QA versionada'
+fi
+
 docker_local info --format '{{.ServerVersion}}' >/dev/null || die 'Docker local no está disponible'
 volume_identity=$(docker_local volume inspect --format '{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.volume"}}' "$volume" 2>/dev/null || true)
 network_identity=$(docker_local network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$project" 2>/dev/null || true)
 [[ -z $volume_identity || $volume_identity == "$project|qa_mysql" ]] || die 'el volumen pertenece a otro proyecto'
 [[ -z $network_identity || $network_identity == "true|$project" ]] || die 'la red de QA no pertenece al proyecto aislado'
 
-export E2E_GEMINI_SCHEMA_FILE="$state/schema.sql"
-export E2E_GEMINI_MYSQL_ENV_FILE="$state/mysql.env"
-compose_file="$state/staging-gemini-data.compose.yaml"
+export E2E_GEMINI_SCHEMA_FILE="$data_dir/schema.sql"
+export E2E_GEMINI_MYSQL_ENV_FILE="$data_dir/mysql.env"
+compose_file="$data_dir/staging-gemini-data.compose.yaml"
 if [[ -n $volume_identity ]]; then
     [[ -f $E2E_GEMINI_SCHEMA_FILE && -f $E2E_GEMINI_MYSQL_ENV_FILE && -f $compose_file ]] ||
         die 'la instancia existente requiere sus archivos de inicialización originales'
@@ -48,11 +69,14 @@ persist_file() {
 }
 persist_file "$schema_source" "$E2E_GEMINI_SCHEMA_FILE" 0644
 persist_file "$kit/staging-gemini-data.compose.yaml" "$compose_file" 0600
-persist_file "$kit/staging-gemini-data-grant.sql" "$state/staging-gemini-data-grant.sql" 0644
+persist_file "$kit/staging-gemini-data-grant.sql" "$data_dir/staging-gemini-data-grant.sql" 0644
+if [[ ${#overlay[@]} != 0 ]]; then
+    persist_file "$kit/staging-gemini-data-volume.compose.yaml" "${overlay[1]}" 0600
+fi
 
 [[ ! -L $E2E_GEMINI_MYSQL_ENV_FILE ]] || die 'se encontró un enlace en las credenciales de QA'
 if [[ ! -e $E2E_GEMINI_MYSQL_ENV_FILE ]]; then
-    secret_file=$(mktemp "$state/.mysql.env.XXXXXXXX")
+    secret_file=$(mktemp "$data_dir/.mysql.env.XXXXXXXX")
     trap 'rm -f -- "$secret_file"' EXIT
     root_password=$(openssl rand -hex 24)
     app_password=$(openssl rand -hex 24)
@@ -62,7 +86,29 @@ if [[ ! -e $E2E_GEMINI_MYSQL_ENV_FILE ]]; then
 fi
 [[ -O $E2E_GEMINI_MYSQL_ENV_FILE && $(stat -c %a -- "$E2E_GEMINI_MYSQL_ENV_FILE") == 600 ]] || die 'las credenciales deben tener modo 0600'
 
-compose() { docker_local compose --project-name "$project" -f "$compose_file" "$@"; }
+if [[ -n $revision && ( ! -f $active_revision || $(cat "$active_revision") != "$revision" ) ]]; then
+    current_mysql="$project-mysql-1"
+    current_volume=""
+    if [[ $(docker_local ps --filter "name=^/$current_mysql$" --filter "label=com.docker.compose.project=$project" --format '{{.Names}}') == "$current_mysql" ]]; then
+        current_volume=$(docker_local inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' "$current_mysql")
+    fi
+    if [[ -n $current_volume && $current_volume != "$volume" ]]; then
+        settled=$(docker_local exec "$current_mysql" sh -ec '
+            MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --protocol=TCP -h 127.0.0.1 -u everprop_e2e \
+                --batch --skip-column-names everprop_staging_e2e -e "$1"
+        ' mysql "SELECT (SELECT COUNT(*) FROM jobs) + (SELECT COUNT(*) FROM chatbot_runs WHERE status='STARTED') + (SELECT COUNT(*) FROM usage_ledger WHERE status IN ('RESERVED','UNKNOWN'))")
+        [[ $settled == 0 ]] || die 'la revisión anterior tiene trabajos o consumos sin conciliar'
+    fi
+    # Recreate only the private test runtime. Its prior data volume and review files remain available.
+    if [[ $current_volume != "$volume" ]]; then
+        for owner in everprop-staging-e2e-runtime everprop-staging-e2e-fixtures "$project"; do
+            mapfile -t running < <(docker_local ps --filter "label=com.docker.compose.project=$owner" --format '{{.ID}}')
+            if [[ ${#running[@]} != 0 ]]; then docker_local stop --time 20 "${running[@]}" >/dev/null; fi
+        done
+    fi
+fi
+
+compose() { docker_local compose --project-name "$project" -f "$compose_file" "${overlay[@]}" "$@"; }
 compose up -d --pull missing --wait --wait-timeout 180
 [[ $(docker_local network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$project") == "true|$project" ]] ||
     die 'la red de datos resultante no está aislada'
@@ -78,5 +124,10 @@ if [[ -z $volume_identity ]]; then
             --batch --skip-column-names everprop_staging_e2e -e "$1"
     ' mysql 'SELECT (SELECT COUNT(*) FROM tenants), (SELECT COUNT(*) FROM users)')
     [[ $witness == $'0\t0' ]] || die 'la base descartable inicial no quedó vacía'
+fi
+if [[ -n $revision ]]; then
+    selection=$(mktemp "$state/.database-active.XXXXXXXX")
+    printf '%s\n' "$revision" > "$selection"
+    mv -- "$selection" "$active_revision"
 fi
 printf 'staging-qa-data ready project=%s schema=%s\n' "$project" "$schema_hash"

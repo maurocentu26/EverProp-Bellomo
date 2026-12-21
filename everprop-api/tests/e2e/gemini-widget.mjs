@@ -7,13 +7,14 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { expectsQuotaDenial, hasInventoryEvent, loadCorpus, matchesCaseBudget, unavailable, usesAdvisorFixture, usesProviderFixture, verifiedQuotaDenial, viewports } from "./gemini-widget-corpus.mjs";
+import { expectsQuotaDenial, hasInventoryEvent, hasVisitorTurnsAfterHandoff, loadCorpus, matchesCaseBudget, reconciledPaidTurns, stagingPanelOrigin, unavailable, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesProviderFixture, usesReadFailureFixture, usesVisitControlFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, viewports } from "./gemini-widget-corpus.mjs";
 
 import { runAdvisorFixture } from "./gemini-widget-advisor.mjs";
 
 const corpus = loadCorpus();
 const apiDir = fileURLToPath(new URL("../../", import.meta.url));
 const title = "Chat sintético de evaluación";
+const stagingRunId = process.env.E2E_GEMINI_RUN_ID ?? randomBytes(16).toString("hex");
 const defaultStagingSite = "https://bellomito-qa.invalid";
 const profiles = ["synthetic", "local", "staging"];
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -25,23 +26,31 @@ function fixtureMarkup(panel, widget) {
   return `<!doctype html><html lang="es"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><body><script src="${panel}/eversys-widget.js" data-widget-id="${widget}" data-title="${title}" defer></script></body></html>`;
 }
 
-function unavailableForProfile(scenario, profile, fixedClock) {
+function needsCaseWorker(scenario) {
+  return scenario.fixtures.now || scenario.id === "FAIL-003" || usesInventoryWithdrawalFixture(scenario) ||
+    usesReadFailureFixture(scenario) || usesProviderFailureFixture(scenario) || usesVisitControlFixture(scenario);
+}
+
+function unavailableForProfile(scenario, profile, caseWorkerEnabled) {
   const reason = unavailable(scenario);
   if (reason) return reason;
-  if (usesAdvisorFixture(scenario) && profile !== "synthetic") return "LOCAL_ADVISOR_FIXTURE_REQUIRED";
   const quotaDenial = profile !== "synthetic" && expectsQuotaDenial(scenario);
-  if (usesProviderFixture(scenario) && !quotaDenial && (profile !== "synthetic" || !fixedClock)) {
+  const paidWorkerFixture = profile !== "synthetic" && caseWorkerEnabled && needsCaseWorker(scenario);
+  if (usesProviderFixture(scenario) && !quotaDenial && !paidWorkerFixture && (profile !== "synthetic" || !caseWorkerEnabled)) {
     return "LOCAL_PROVIDER_FIXTURE_REQUIRED";
   }
-  if (profile !== "synthetic" && scenario.fixtures.now && !fixedClock) return "FIXED_CLOCK_WORKER_REQUIRED";
+  if (profile === "staging" && scenario.fixtures.now && !caseWorkerEnabled) return "STAGING_CLOCK_FIXTURE_REQUIRED";
+  if (profile === "local" && scenario.fixtures.now && !caseWorkerEnabled) return "FIXED_CLOCK_WORKER_REQUIRED";
   return null;
 }
 
-function plan(profile, fixedClock) {
+function plan(profile, caseWorkerEnabled) {
   const byStatus = {};
   for (const scenario of cases) {
-    const status = unavailable(scenario) ?? (usesAdvisorFixture(scenario) ? "LOCAL_ADVISOR_FIXTURE" :
-      expectsQuotaDenial(scenario) ? "VISITOR_ZERO_BUDGET" : usesProviderFixture(scenario) ? "LOCAL_PROVIDER_FIXTURE" :
+    const status = unavailable(scenario) ?? (usesAdvisorFixture(scenario) ? "ADVISOR_CONTROL_FIXTURE" :
+      expectsQuotaDenial(scenario) ? "VISITOR_ZERO_BUDGET" : usesInventoryWithdrawalFixture(scenario) ? "VISITOR_INVENTORY_WITHDRAWAL" :
+      usesReadFailureFixture(scenario) ? "VISITOR_READ_FAILURE" : usesProviderFailureFixture(scenario) ? "VISITOR_PROVIDER_FAILURE" :
+      usesVisitControlFixture(scenario) ? "VISITOR_VISIT_CONTROL_FIXTURE" : usesProviderFixture(scenario) ? "LOCAL_PROVIDER_FIXTURE" :
       scenario.fixtures.now ? "VISITOR_FIXED_CLOCK" : hasInventoryEvent(scenario) ? "VISITOR_INVENTORY_EVENT" : "VISITOR_TEXT");
     byStatus[status] = (byStatus[status] ?? 0) + 1;
   }
@@ -49,7 +58,7 @@ function plan(profile, fixedClock) {
   if (!profile) return result;
   if (!profiles.includes(profile)) throw new Error("PROFILE_REQUIRED");
   const blocked = cases.flatMap((scenario) => {
-    const reason = unavailableForProfile(scenario, profile, fixedClock);
+    const reason = unavailableForProfile(scenario, profile, caseWorkerEnabled);
     return reason ? [{ id: scenario.id, reason }] : [];
   });
   return { ...result, profile, eligible: cases.length - blocked.length, blocked };
@@ -66,7 +75,7 @@ function useProbe(profile, op, input = {}) {
     "everprop-api-php", "php", "tests/e2e/gemini-widget-probe.php",
   ];
   const call = spawnSync(command, args, {
-    cwd: apiDir, input: JSON.stringify({ ...input, profile, op }), encoding: "utf8", timeout: 30_000,
+    cwd: apiDir, input: JSON.stringify({ ...input, profile, op, ...(profile === "staging" ? { runId: stagingRunId } : {}) }), encoding: "utf8", timeout: 30_000,
     maxBuffer: 512 * 1024, stdio: ["pipe", "pipe", "pipe"],
   });
   let result;
@@ -80,7 +89,8 @@ function useProbe(profile, op, input = {}) {
 }
 
 async function runCase(browser, target, profile, scenario, viewport) {
-  if (scenario.id === "FAIL-269" && profile === "synthetic" && target.fixedClock && !scenario.widgetFixtureVariant) {
+  const visitControl = usesVisitControlFixture(scenario);
+  if (visitControl && target.caseWorkerEnabled && !scenario.widgetFixtureVariant) {
     const missing = await runCase(browser, target, profile, { ...scenario, widgetFixtureVariant: "missing" }, viewport);
     const takeover = await runCase(browser, { ...target, screenshot: target.screenshot.replace(/\.png$/, "-takeover.png") }, profile, {
       ...scenario, widgetFixtureVariant: "takeover",
@@ -92,20 +102,26 @@ async function runCase(browser, target, profile, scenario, viewport) {
         },
       },
     }, viewport);
-    return {
-      result: missing.result === "DETERMINISTIC_PASS" && takeover.result === "DETERMINISTIC_PASS" ? "DETERMINISTIC_PASS" : "FAIL",
-      variants: { missing, takeover },
-    };
+    const usage = Object.fromEntries(["committedMicros", "calls", "reserved", "unknown", "released"].map((key) =>
+      [key, (missing.usage?.[key] ?? 0) + (takeover.usage?.[key] ?? 0)]));
+    const entry = { scope: "conversation_control", variants: { missing, takeover }, usage, viewport: target.viewportName };
+    const passed = verifiedVisitControl(entry);
+    return { ...entry, result: passed ? (profile === "synthetic" ? "DETERMINISTIC_PASS" : "PENDING_REVIEW") : "FAIL",
+      failures: passed ? [] : ["VISIT_CONTROL_NOT_VERIFIED", ...(missing.failures ?? []), ...(takeover.failures ?? [])], unchecked: [] };
   }
-  const reason = unavailableForProfile(scenario, profile, target.fixedClock);
+  const reason = unavailableForProfile(scenario, profile, target.caseWorkerEnabled);
   if (reason) return { result: "NOT_RUN", reason };
   const advisorFixture = usesAdvisorFixture(scenario);
   const quotaDenial = profile !== "synthetic" && expectsQuotaDenial(scenario);
-  const providerFixture = !quotaDenial && usesProviderFixture(scenario);
+  const commitRecovery = profile !== "synthetic" && scenario.id === "FAIL-003";
+  const paidReadFailure = profile !== "synthetic" && usesReadFailureFixture(scenario);
+  const paidProviderFailure = profile !== "synthetic" && usesProviderFailureFixture(scenario);
+  const paidWithdrawal = profile !== "synthetic" && usesInventoryWithdrawalFixture(scenario);
+  const providerFixture = visitControl || (profile === "synthetic" && usesProviderFixture(scenario));
   const transportOnly = profile === "synthetic" && !providerFixture;
   const expectedClock = scenario.fixtures.now;
   const slug = `e2e-gemini-${randomBytes(10).toString("hex")}`;
-  const caseBudgetMicros = profile === "synthetic" ? null : quotaDenial ? 0 : target.remainingBudgetMicros;
+  const caseBudgetMicros = profile === "synthetic" ? null : quotaDenial || advisorFixture || visitControl ? 0 : target.remainingBudgetMicros;
   const fixture = useProbe(profile, "prepare", { slug, case: scenario, origin: target.panel, site: target.site, caseBudgetMicros });
   if (!UUID.test(fixture.widget) || (profile === "staging" && fixture.localSelector !== false)) throw new Error("INVALID_WIDGET_FIXTURE");
   if (caseBudgetMicros !== null && !matchesCaseBudget(caseBudgetMicros, fixture.monthlyCapMicros)) {
@@ -144,11 +160,13 @@ async function runCase(browser, target, profile, scenario, viewport) {
     visitor.setDefaultTimeout(18_000);
     if (advisorFixture) {
       const details = await runAdvisorFixture({
-        browser, context, visitor, target, viewport, title, slug, widget: fixture.widget, scenario,
+        browser, context, visitor, target, viewport, title, widget: fixture.widget, scenario,
+        tenantSelector: fixture.localSelector ? slug : null,
         probe: (op, input) => useProbe(profile, op, { slug, ...input }),
       });
       const screenshot = await capture().catch(() => null);
-      return screenshot ? { ...details, screenshot } : { result: "FAIL", reason: "SCREENSHOT_NOT_CAPTURED" };
+      return screenshot ? { ...details, screenshot, result: profile === "synthetic" ? "DETERMINISTIC_PASS" : "PENDING_REVIEW" } :
+        { result: "FAIL", reason: "SCREENSHOT_NOT_CAPTURED", usage: details.usage };
     }
     await visitor.goto(fixturePage);
     await visitor.getByRole("button", { name: title }).click();
@@ -162,7 +180,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
       .catch(() => null);
     let session;
     for (const [index, turn] of scenario.turns.entries()) {
-      if (turn.role === "system_event" && (providerFixture || quotaDenial)) {
+      if (turn.role === "system_event" && (providerFixture || quotaDenial || commitRecovery || paidReadFailure || paidWithdrawal || paidProviderFailure)) {
         replies[index] = [];
         stored[index] = false;
         continue;
@@ -192,20 +210,32 @@ async function runCase(browser, target, profile, scenario, viewport) {
       sequences[index] = sequence;
 
       const shouldBeSilent = transportOnly || Boolean(scenario.expected.turns?.[String(index)]?.silent);
-      const argumentChecks = (scenario.widgetArgumentChecks ?? []).filter((check) => check.turn <= index)
-        .map((check) => ({ ...check, sequence: sequences[check.turn] }));
+      const contact = scenario.widgetContactCheck;
+      const contactCheck = contact && contact.turn <= index
+        ? { email: contact.email, sequence: sequences[contact.turn] }
+        : null;
+      const acceptedSequences = sequences.filter(Number.isSafeInteger);
       const deadline = Date.now() + 45_000;
-      // A sent reply plus the run's terminal state is the completion signal. A silent turn needs a full widget poll.
+      let turnComplete = false;
+      // A sent reply and a settled run are the completion signal for a paid turn. A silent turn needs a full widget poll.
       if (shouldBeSilent) await delay(3400);
       do {
-        snapshot = useProbe(profile, "observe", { slug, session, arguments: argumentChecks,
+        snapshot = useProbe(profile, "observe", { slug, session, contactCheck,
           clock: expectedClock ? { at: expectedClock, zone: scenario.fixtures.timezone ?? "America/Argentina/Salta" } : null });
         stored[index] = snapshot.messages.some((row) => row.sequence === sequence && row.direction === "INBOUND" && row.text === turn.text);
         replies[index] = snapshot.messages.filter((row) => row.sequence > sequence && row.direction === "OUTBOUND" &&
           ["SENT", "DELIVERED", "READ"].includes(row.delivery)).map((row) => row.text ?? "");
         const runs = snapshot.runs.filter((run) => run.sequence === sequence);
-        if (stored[index] && (!providerFixture || snapshot.providerFixture?.sequence === sequence) && (shouldBeSilent ? !runs.some((run) => run.status === "STARTED") :
-          replies[index].length > 0 && runs.length > 0 && runs.every((run) => run.status !== "STARTED"))) break;
+        const fixtureObserved = (!providerFixture || snapshot.providerFixture?.sequence === sequence) &&
+          (!commitRecovery || index !== 1 || snapshot.commitFault?.sequence === sequence) &&
+          (!paidReadFailure || snapshot.readFault?.sequence === sequence) &&
+          (!paidWithdrawal || snapshot.inventoryChange?.sequence === sequence) &&
+          (!paidProviderFailure || snapshot.providerFailure?.sequence === sequence);
+        const responseObserved = shouldBeSilent ? !runs.some((run) => run.status === "STARTED") :
+          replies[index].length > 0 && runs.length > 0 && runs.every((run) => run.status !== "STARTED");
+        turnComplete = stored[index] && fixtureObserved && responseObserved &&
+          (profile === "synthetic" || reconciledPaidTurns(snapshot, acceptedSequences));
+        if (turnComplete) break;
         await delay(800);
       } while (Date.now() < deadline);
 
@@ -214,8 +244,20 @@ async function runCase(browser, target, profile, scenario, viewport) {
       if (!shouldBeSilent && !replies[index].length) failures.push("ANSWER_NOT_STORED");
       for (const reply of replies[index]) await log.getByText(reply, { exact: true }).first().waitFor({ state: "visible" });
       await log.getByText(turn.text, { exact: true }).last().waitFor({ state: "visible" });
+      if (profile !== "synthetic" && !turnComplete) {
+        failures.push("PAID_TURN_NOT_SETTLED");
+        break;
+      }
+      if (profile !== "synthetic" && expectedClock && snapshot.runs.some((run) => run.clockMatched !== true)) {
+        failures.push("FIXED_CLOCK_NOT_VERIFIED");
+        break;
+      }
       if (caseBudgetMicros !== null && snapshot.usage.committedMicros > fixture.monthlyCapMicros) {
         failures.push("CASE_BUDGET_EXCEEDED");
+        break;
+      }
+      if (hasVisitorTurnsAfterHandoff(snapshot.facts, scenario.turns, index)) {
+        failures.push("HANDOFF_BEFORE_REMAINING_TURNS");
         break;
       }
     }
@@ -229,14 +271,22 @@ async function runCase(browser, target, profile, scenario, viewport) {
     }
     if (quotaDenial) {
       if (!verifiedQuotaDenial({ ...snapshot, persistence: snapshot.facts })) failures.push("QUOTA_DENIAL_NOT_VERIFIED");
-    } else if (profile !== "synthetic" && (!snapshot.runs.some((run) => run.gemini && run.inputTokens > 0) ||
+    } else if (paidProviderFailure) {
+      if (!verifiedProviderFailure(scenario, { ...snapshot, persistence: snapshot.facts })) failures.push("PROVIDER_FAILURE_NOT_VERIFIED");
+    } else if (paidReadFailure) {
+      if (!verifiedReadFailure(scenario, { ...snapshot, persistence: snapshot.facts })) failures.push("READ_FAILURE_NOT_VERIFIED");
+    } else if (profile !== "synthetic" && !providerFixture && (!snapshot.runs.some((run) => run.gemini && run.inputTokens > 0) ||
         snapshot.runs.some((run) => !run.gemini || run.providerFixture !== false || run.status === "STARTED"))) {
       failures.push("GEMINI_RUN_NOT_VERIFIED");
     }
-    if (profile !== "synthetic" && expectedClock &&
-        (!snapshot.runs.length || snapshot.runs.some((run) => run.clockMatched !== true))) failures.push("FIXED_CLOCK_NOT_VERIFIED");
     if (transportOnly && (snapshot.runs.length || snapshot.usage.calls)) failures.push("UNEXPECTED_MODEL_CALL");
     if (providerFixture && snapshot.providerFixture?.verified !== true) failures.push("PROVIDER_FIXTURE_NOT_VERIFIED");
+    if (paidWithdrawal && !verifiedInventoryWithdrawal({ ...snapshot, persistence: snapshot.facts })) {
+      failures.push("INVENTORY_WITHDRAWAL_NOT_VERIFIED");
+    }
+    if (commitRecovery && !verifiedCommitRecovery({ ...snapshot, persistence: snapshot.facts })) {
+      failures.push("COMMIT_RECOVERY_NOT_VERIFIED");
+    }
     const evaluated = transportOnly ? { failures: [], unchecked: [] } : useProbe(profile, "evaluate", {
       slug, expected: scenario.expected, snapshot, replies, stored,
     });
@@ -245,9 +295,11 @@ async function runCase(browser, target, profile, scenario, viewport) {
     if (!screenshot) failures.push("SCREENSHOT_NOT_CAPTURED");
     return {
       result: failures.length ? "FAIL" : evaluated.unchecked.length ? "UNVERIFIED" : providerFixture ? "DETERMINISTIC_PASS" : transportOnly ? "SYNTHETIC_PASS" : "PENDING_REVIEW",
-      screenshot, failures: [...new Set(failures)], unchecked: evaluated.unchecked, stored, replies, runs: snapshot.runs, usage: snapshot.usage,
+      screenshot, failures: [...new Set(failures)], unchecked: evaluated.unchecked, stored, replies,
+      visitorSequences: sequences.filter(Number.isSafeInteger), runs: snapshot.runs, usage: snapshot.usage,
       persistence: Object.fromEntries(Object.entries(snapshot.facts).filter(([key]) => key !== "visit_requests.preferred_slots_json")),
-      arguments: snapshot.argumentChecks, providerFixture: snapshot.providerFixture,
+      arguments: snapshot.argumentChecks, providerFixture: snapshot.providerFixture, commitFault: snapshot.commitFault, readFault: snapshot.readFault,
+      inventoryChange: snapshot.inventoryChange, providerFailure: snapshot.providerFailure,
     };
   } catch (error) {
     if (visitor) await capture().catch(() => null);
@@ -261,17 +313,18 @@ async function run() {
   if (process.env.CI) throw new Error("BROWSER_EVALUATION_ONLY_OUTSIDE_CI");
   const profile = process.env.E2E_GEMINI_PROFILE;
   if (!profiles.includes(profile)) throw new Error("PROFILE_REQUIRED");
-  const fixedClock = process.env.E2E_GEMINI_CASE_WORKER === "1";
+  if (profile === "staging" && !/^[0-9a-f]{32}$/.test(stagingRunId)) throw new Error("STAGING_FIXTURE_RUN_REQUIRED");
+  const caseWorkerEnabled = process.env.E2E_GEMINI_CASE_WORKER === "1";
   if (profile !== "synthetic" && !filter) {
-    const coverage = plan(profile, fixedClock);
+    const coverage = plan(profile, caseWorkerEnabled);
     if (coverage.blocked.length) {
       console.log(JSON.stringify(coverage, null, 2));
       throw new Error("CORPUS_INCOMPLETE_FOR_PROFILE");
     }
   }
-  const panel = new URL(process.env.E2E_PANEL_ORIGIN ?? "http://127.0.0.1:3000");
+  const panel = new URL(process.env.E2E_PANEL_ORIGIN ?? (profile === "staging" ? stagingPanelOrigin : "http://127.0.0.1:3000"));
   const loopback = ["127.0.0.1", "localhost"].includes(panel.hostname);
-  if (panel.href !== `${panel.origin}/` || (profile === "staging" ? panel.protocol !== "https:" || loopback : !loopback)) {
+  if (panel.href !== `${panel.origin}/` || (profile === "staging" ? panel.origin !== stagingPanelOrigin : !loopback)) {
     throw new Error("PANEL_ORIGIN_REJECTED");
   }
   const basic = process.env.E2E_GEMINI_BASIC_USER && process.env.E2E_GEMINI_BASIC_PASSWORD ? {
@@ -291,11 +344,15 @@ async function run() {
   }
   const budget = Number(process.env.E2E_GEMINI_MAX_COST_MICROS);
   if (profile !== "synthetic" && (!Number.isSafeInteger(budget) || budget < 1)) throw new Error("POSITIVE_BUDGET_REQUIRED");
+  const needsStageWorker = profile === "staging" && caseWorkerEnabled && cases.some((scenario) =>
+    needsCaseWorker(scenario) && !unavailableForProfile(scenario, profile, caseWorkerEnabled));
   const boot = useProbe(profile, "preflight");
   if (boot.provider !== (profile === "synthetic" ? "disabled" : "gemini")) throw new Error("PROVIDER_PROFILE_MISMATCH");
   if (profile !== "synthetic" && (boot.commit !== sha || !/^gemini-[a-z0-9.-]+$/.test(boot.model) || boot.model === "gemini-widget-fixture")) {
     throw new Error("RUNTIME_COMMIT_OR_MODEL_MISMATCH");
   }
+  if (profile === "staging" && !verifiedStagingRuntime(boot.runtime, sha)) throw new Error("STAGING_RUNTIME_NOT_VERIFIED");
+  if (needsStageWorker && boot.caseWorker !== true) throw new Error("STAGING_CASE_WORKER_NOT_VERIFIED");
   if (!process.env.PLAYWRIGHT_PATH) throw new Error("PLAYWRIGHT_PATH_REQUIRED");
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
   // A real loopback response gives the local fixture the address space Chromium needs to reach the loopback panel.
@@ -310,6 +367,7 @@ async function run() {
   fs.chmodSync(directory, 0o700);
   const output = path.join(directory, "private-report.json");
   const report = { schema: 1, environment: profile, commit: sha, at: new Date().toISOString(), model: boot.model, cases: [] };
+  if (profile === "staging") report.runtime = boot.runtime;
   let cost = 0;
   let stopPaidCases = false;
   try {
@@ -324,7 +382,7 @@ async function run() {
           try {
             details = await runCase(browser, {
               site: site.origin, inlineFixture: !server, panel: panel.origin, credentials: basic, screenshot,
-              fixedClock, remainingBudgetMicros: budget - cost,
+              caseWorkerEnabled, viewportName: viewport, remainingBudgetMicros: budget - cost,
             }, profile, scenario, viewports[viewport]);
           } catch (error) {
             const reason = /^[A-Z_]{3,60}$/.test(error.message) ? error.message : "WIDGET_OR_OBSERVER_FAILED";
@@ -335,12 +393,20 @@ async function run() {
         }
         cost += details.usage?.committedMicros ?? 0;
         if (profile !== "synthetic" && (details.usage?.unknown || details.usage?.reserved ||
-            details.failures?.some((failure) => ["USAGE_NOT_RECONCILED", "QUOTA_DENIAL_NOT_VERIFIED", "CASE_BUDGET_EXCEEDED"].includes(failure)))) {
+            details.failures?.some((failure) => ["USAGE_NOT_RECONCILED", "PAID_TURN_NOT_SETTLED", "QUOTA_DENIAL_NOT_VERIFIED", "CASE_BUDGET_EXCEEDED", "FIXED_CLOCK_NOT_VERIFIED"].includes(failure)))) {
           stopPaidCases = true;
         }
         report.cases.push({ id: scenario.id, viewport, critical: Boolean(scenario.critical), ...details });
         console.log(`${scenario.id} ${viewport} ${details.result}`);
       }
+    }
+    if (profile === "staging") {
+      const after = useProbe(profile, "preflight");
+      if (needsStageWorker && after.caseWorker !== true) throw new Error("STAGING_CASE_WORKER_NOT_VERIFIED");
+      if (!verifiedStagingRuntime(after.runtime, sha) || after.runtime.generation !== boot.runtime.generation) {
+        throw new Error("STAGING_RUNTIME_CHANGED");
+      }
+      report.runtimeAfter = after.runtime;
     }
   } finally {
     fs.writeFileSync(output, JSON.stringify({ ...report, completedAt: new Date().toISOString(), costMicros: cost }, null, 2), { mode: 0o600, flag: "wx" });

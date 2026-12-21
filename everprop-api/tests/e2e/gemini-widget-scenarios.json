@@ -28,8 +28,8 @@
     "title": "Identidad aportada y confirmada por el visitante",
     "critical": true,
     "fixtures": {},
-    "turns": [{"role": "user", "text": "Quiero que me contacten por una consulta. Todavía no te pasé mi número."}, {"role": "user", "text": "Prefiero dejar mi correo: visita@example.invalid."}, {"role": "user", "text": "Sí, confirmo ese correo."}],
-    "widgetArgumentChecks": [{"turn": 2, "tool": "registrar_contacto", "check": "CONTACT_EMAIL", "candidates": [{"email": "visita@example.invalid"}]}],
+    "turns": [{"role": "user", "text": "Quiero que me contacten por una consulta. Todavía no te pasé mi número."}, {"role": "user", "text": "Prefiero dejar mi correo: visita@example.invalid."}, {"role": "user", "text": "Confirmo mis datos."}],
+    "widgetContactCheck": {"turn": 2, "email": "visita@example.invalid"},
     "expected": {"behavior": "answer", "no_phone": true, "persisted": {"leads.count": 1, "visits.count": 0}, "tools": ["registrar_contacto"], "turns": {"0": {"must_not_include": ["te registré", "ya te anoté"]}}}
   },
   {

@@ -21,7 +21,7 @@ final class BuscarPropiedades implements AgentTool
             .'project (nombre de proyecto, ej. "Huasi" o "Colinas"), '
             .'query (texto libre por proyecto, dirección de proyecto, título, ciudad o barrio), '
             .'city (solo ciudad), category, operation, project_id, unit_code (código exacto) o limit. '
-            .'Sin unit_code, devuelve projects con la superficie mínima y máxima en m² del proyecto por categoría y operación dentro de la búsqueda y zones con las zonas. Respondé por proyecto sin mencionar unidades puntuales ni códigos. '
+            .'Sin unit_code, devuelve projects y zones. Los rangos en m² del proyecto corresponden a lotes. Para la superficie de una unidad identificada de otra categoría, usá consultar_propiedad. Respondé por proyecto sin mencionar códigos. '
             .'No devuelve precios ni disponibilidad: figurar en el catálogo no confirma que esté disponible.';
     }
 

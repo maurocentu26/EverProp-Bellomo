@@ -18,6 +18,10 @@ work="$state/widget-runs"
 exec 9>"$state/setup.lock"
 flock -n 9 || die 'hay otra operación de QA'
 marker="$work/paid-attempt-$revision"
+if [[ -f $work/$revision/paid-attempt-$revision ]]; then
+    work="$work/$revision"
+    marker="$work/paid-attempt-$revision"
+fi
 [[ -f $marker && ! -L $marker && -O $marker && $(stat -c %a -- "$marker") == 600 ]] ||
     die 'no se encontró el intento pago'
 attempt=$(cat "$marker")

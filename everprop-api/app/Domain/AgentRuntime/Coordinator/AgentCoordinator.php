@@ -382,7 +382,7 @@ final class AgentCoordinator
                 }
                 $trace['visit_clarification'] = $envelope['error']['clarification'];
             }
-            $json = json_encode($this->withoutUnitCodes($envelope), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            $json = json_encode($this->modelToolResult($envelope), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
             $this->collectFacts($use['name'], is_array($use['input'] ?? null) ? $use['input'] : [], $envelope, $trace);
             if ($use['name'] === 'solicitar_visita' && $envelope['ok']) {
                 $trace['visit_requested'] = true;
@@ -591,11 +591,12 @@ final class AgentCoordinator
      * EVP-256: unit codes are technical data the assistant never names, so the model never receives them, nor a title
      * that carries one ("Lote L-101"). The server keeps both (facts for the OutputGuard, stored tool results); a code
      * the visitor writes still reaches the tools.
+     * Only lot ranges are usable evidence in a project overview. Other measured areas come from the unit lookup.
      *
      * @param  array<string, mixed>  $envelope
      * @return array<string, mixed>
      */
-    private function withoutUnitCodes(array $envelope): array
+    private function modelToolResult(array $envelope): array
     {
         $strip = function (array $item): array {
             $code = trim((string) ($item['code'] ?? ''));
@@ -614,6 +615,11 @@ final class AgentCoordinator
         $envelope['data'] = $strip($envelope['data']);
         if (is_array($envelope['data']['items'] ?? null)) {
             $envelope['data']['items'] = array_map(fn (mixed $item): mixed => is_array($item) ? $strip($item) : $item, $envelope['data']['items']);
+        }
+        foreach ($envelope['data']['projects'] ?? [] as $index => $project) {
+            if (($project['category'] ?? null) !== 'LOT') {
+                unset($envelope['data']['projects'][$index]['area_m2_min'], $envelope['data']['projects'][$index]['area_m2_max']);
+            }
         }
 
         return $envelope;

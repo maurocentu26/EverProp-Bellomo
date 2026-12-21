@@ -4,7 +4,9 @@ set -euo pipefail
 die() { printf 'ERROR [staging QA runtime]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 
-[[ ${DEPLOY_ENV:-} == staging && $# -eq 0 ]] || die 'se requiere DEPLOY_ENV=staging, sin argumentos'
+[[ ${DEPLOY_ENV:-} == staging && $# -le 1 ]] || die 'se requiere staging y, si corresponde, la revisión privada'
+release=${1:-}
+[[ -z $release || $release =~ ^[a-f0-9]{40}$ ]] || die 'la revisión privada debe ser completa'
 kit=$(cd "$(dirname "$0")" && pwd)
 state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
 runtime_dir="$state/runtime"
@@ -15,6 +17,17 @@ mysql_container="$data_network-mysql-1"
 [[ $state == /* && -d $state && ! -L $state && -O $state && $(stat -c %a -- "$state") == 700 ]] || die 'se requiere el directorio privado ya preparado por qa-data'
 exec 9>"$state/setup.lock"
 flock -n 9 || die 'hay otra operación de QA'
+data_dir=$state
+active_revision="$state/database-active"
+if [[ -f $active_revision ]]; then
+    [[ ! -L $active_revision && -O $active_revision && $(stat -c %a -- "$active_revision") == 600 ]] ||
+        die 'la referencia de datos activa debe ser privada'
+    [[ -n $release && $(cat "$active_revision") == "$release" ]] ||
+        die 'la base activa de QA corresponde a otra operación'
+    data_dir="$state/database-$release"
+elif [[ -n $release ]]; then
+    die 'falta preparar la base de la revisión privada'
+fi
 [[ $(docker_local network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$data_network") == "true|$data_network" ]] || die 'la red de datos de QA no está aislada'
 [[ $(docker_local inspect --type container --format '{{.State.Health.Status}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}' "$mysql_container") == "healthy|$data_network|mysql" ]] || die 'MySQL de QA no está listo'
 
@@ -34,14 +47,25 @@ source_sha=$(docker_local inspect --type container --format '{{index .Config.Lab
 [[ $source_sha =~ ^[a-f0-9]{40}$ ]] || die 'la imagen fuente requiere el SHA completo'
 source_status=$(bash "$kit/staging-gemini-preflight.sh" "$source_sha") || die 'no se pudo comprobar el runtime fuente'
 grep -q '^staging-runtime .*"matchesExpected":true' <<< "$source_status" || die 'API, worker y panel fuente deben ejecutar la misma revisión'
-export E2E_GEMINI_API_IMAGE="everprop-staging-api:${source_sha:0:7}"
-export E2E_GEMINI_PANEL_IMAGE="everprop-staging-panel:${source_sha:0:7}"
+revision=${release:-$source_sha}
+prefix=everprop-staging
+if [[ -n $release ]]; then prefix=everprop-staging-qa; fi
+export E2E_GEMINI_API_IMAGE="$prefix-api:${revision:0:7}"
+export E2E_GEMINI_PANEL_IMAGE="$prefix-panel:${revision:0:7}"
 declare -A source_images
 for service in api panel; do
-    image_tag="everprop-staging-$service:${source_sha:0:7}"
-    source_images[$service]=$(docker_local inspect --type container --format '{{.Image}}' "everprop-staging-$service")
-    [[ ${source_images[$service]} == $(docker_local inspect --type image --format '{{.Id}}' "$image_tag") ]] ||
-        die "la imagen $service fijada no corresponde a la instancia fuente"
+    image_tag="$prefix-$service:${revision:0:7}"
+    image_info=$(docker_local inspect --type image --format '{{.Id}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{index .Config.Labels "everprop.deploy"}}' "$image_tag")
+    IFS='|' read -r image_id image_revision build_source <<< "$image_info"
+    [[ $image_id =~ ^sha256:[a-f0-9]{64}$ && $image_revision == "$revision" ]] ||
+        die "la imagen $service no corresponde a la revisión solicitada"
+    if [[ -n $release ]]; then
+        [[ $build_source == github-actions ]] || die "la imagen $service no se generó en GitHub Actions"
+    else
+        [[ $image_id == $(docker_local inspect --type container --format '{{.Image}}' "everprop-staging-$service") ]] ||
+            die "la imagen $service fijada no corresponde a la instancia fuente"
+    fi
+    source_images[$service]=$image_id
 done
 
 if [[ -z $(docker_local ps -q --filter "label=com.docker.compose.project=$project") ]]; then
@@ -53,7 +77,7 @@ mkdir -p -m 0700 -- "$runtime_dir"
 [[ ! -L $runtime_dir && -O $runtime_dir && $(stat -c %a -- "$runtime_dir") == 700 ]] || die 'el directorio del runtime de QA debe ser privado'
 compose_file="$runtime_dir/staging-gemini-runtime.compose.yaml"
 export E2E_GEMINI_RUNTIME_ENV_FILE="$runtime_dir/runtime.env"
-mysql_env="$state/mysql.env"
+mysql_env="$data_dir/mysql.env"
 [[ -f $mysql_env && ! -L $mysql_env && -O $mysql_env && $(stat -c %a -- "$mysql_env") == 600 ]] || die 'faltan las credenciales privadas de MySQL de QA'
 db_password=$(sed -n 's/^MYSQL_PASSWORD=//p' "$mysql_env")
 [[ $db_password =~ ^[a-f0-9]{48}$ ]] || die 'las credenciales de MySQL de QA no tienen el formato esperado'
@@ -123,4 +147,4 @@ for service in api worker panel; do
     fi
 done
 runtime_verified=true
-printf 'staging-qa-runtime ready revision=%s api=true worker=true panel=true db_isolated=true published_ports=0\n' "$source_sha"
+printf 'staging-qa-runtime ready revision=%s api=true worker=true panel=true db_isolated=true published_ports=0\n' "$revision"

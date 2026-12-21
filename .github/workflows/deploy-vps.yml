@@ -34,6 +34,7 @@ on:
           - qa-browser
           - qa-widget
           - qa-widget-report
+          - qa-release
       target:
         description: "Servicios a operar"
         required: true
@@ -118,7 +119,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-release) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -167,6 +168,9 @@ jobs:
           else
             IMAGE_PREFIX="everprop-staging"
             PANEL_API_URL="https://api-staging.everprop.app"
+          fi
+          if [ "$ACTION" = "qa-release" ]; then
+            IMAGE_PREFIX="everprop-staging-qa"
           fi
 
           SHA="${GITHUB_SHA:0:7}"
@@ -220,11 +224,11 @@ jobs:
           done
 
       - name: Configurar Docker Buildx
-        if: env.ACTION == 'deploy'
+        if: env.ACTION == 'deploy' || env.ACTION == 'qa-release'
         uses: docker/setup-buildx-action@v3
 
       - name: Compilar imagen API en GitHub Actions
-        if: env.ACTION == 'deploy' && (env.TARGET == 'all' || env.TARGET == 'api')
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'api')
         uses: docker/build-push-action@v6
         with:
           context: everprop-api
@@ -238,7 +242,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=everprop-api
 
       - name: Compilar imagen Panel en GitHub Actions
-        if: env.ACTION == 'deploy' && (env.TARGET == 'all' || env.TARGET == 'panel')
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'panel')
         uses: docker/build-push-action@v6
         with:
           context: everprop-public
@@ -274,14 +278,14 @@ jobs:
           if [ "$ACTION" = "plan" ] || [ "$ACTION" = "deploy" ]; then
             git archive -o "/tmp/artifacts/code-${SHA}.tar" HEAD everprop-api everprop-public
           fi
-          if [ "$ACTION" = "qa-data" ]; then
+          if [ "$ACTION" = "qa-data" ] || [ "$ACTION" = "qa-release" ]; then
             bash deploy/vps/staging-gemini-schema.sh > /tmp/artifacts/qa-schema.sql
           fi
           if [ "$ACTION" = "qa-widget" ]; then
             git fetch --no-tags --depth=1 origin "$QA_WIDGET_REVISION"
             printf '%s\n' "$QA_WIDGET_REVISION" | git pack-objects --stdout --revs > /tmp/artifacts/qa-source.pack
           fi
-          if [ "$ACTION" = "deploy" ]; then
+          if [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
             if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then
               docker save "${IMAGE_PREFIX}-api:${SHA}" | gzip -1 > "/tmp/artifacts/img-api-${SHA}.tar.gz"
             fi
@@ -311,10 +315,14 @@ jobs:
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
-            qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report) WORK="/tmp/everprop-staging-${ACTION}" ;;
+            qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-release) WORK="/tmp/everprop-staging-${ACTION}" ;;
           esac
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
+          if [[ "$ACTION" == qa-* ]]; then
+            SSH_OPTS+=(-o ConnectionAttempts=2)
+            SCP_OPTS+=(-o ConnectionAttempts=2)
+          fi
           DEST="${VPS_USER}@${VPS_HOST}"
 
           ssh "${SSH_OPTS[@]}" "$DEST" "rm -rf '$WORK' && mkdir -p '$WORK'"
@@ -332,12 +340,16 @@ jobs:
             status)
               ARGS="status"
               ;;
-            qa-data)
+            qa-data|qa-release)
               read -r schema_sha _ < <(sha256sum /tmp/artifacts/qa-schema.sql)
               [[ "$schema_sha" =~ ^[a-f0-9]{64}$ ]] || exit 1
               scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-schema.sql "$DEST:$WORK/qa-schema.sql"
               RUN_SCRIPT=deploy/vps/staging-gemini-data.sh
               ARGS="$WORK/qa-schema.sql $schema_sha"
+              if [ "$ACTION" = "qa-release" ]; then
+                RUN_SCRIPT=deploy/vps/staging-gemini-runtime.sh
+                ARGS="$GITHUB_SHA"
+              fi
               ;;
             qa-runtime)
               RUN_SCRIPT=deploy/vps/staging-gemini-runtime.sh
@@ -366,7 +378,7 @@ jobs:
               ;;
           esac
 
-          if [ "$ACTION" = "deploy" ]; then
+          if [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
             for img_tar in /tmp/artifacts/img-*.tar.gz; do
               [ -f "$img_tar" ] || continue
               base="$(basename "$img_tar")"
@@ -377,6 +389,9 @@ jobs:
           fi
 
           PREPARE=""
+          if [ "$ACTION" = "qa-release" ]; then
+            PREPARE="bash deploy/vps/staging-gemini-data.sh $WORK/qa-schema.sql $schema_sha $GITHUB_SHA && "
+          fi
           if [ "$STAGING_VISIT_FORWARD" = "true" ]; then
             PREPARE="bash deploy/vps/staging-visit-forward.sh $WORK/code-${SHA}.tar && "
           fi

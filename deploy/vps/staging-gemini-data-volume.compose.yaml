@@ -1,0 +1,3 @@
+volumes:
+  qa_mysql:
+    name: ${E2E_GEMINI_MYSQL_VOLUME:?Supply the disposable revision volume}

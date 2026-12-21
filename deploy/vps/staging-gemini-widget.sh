@@ -32,6 +32,9 @@ flock -n 9 || die 'hay otra operación de QA'
     die 'la red web de QA no está aislada'
 
 work="$state/widget-runs"
+if [[ -f $state/database-active && ! -L $state/database-active && $(cat "$state/database-active") == "$revision" ]]; then
+    work="$work/$revision"
+fi
 mkdir -p -m 0700 -- "$work"
 [[ ! -L $work && -O $work && $(stat -c %a -- "$work") == 700 ]] || die 'el directorio de corridas debe ser privado'
 attempt=$(mktemp -d "$work/attempt.XXXXXXXX")

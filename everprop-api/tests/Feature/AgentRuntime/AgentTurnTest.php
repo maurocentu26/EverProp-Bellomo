@@ -2713,6 +2713,58 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
     }
 
+    public function test_apartment_area_reaches_the_model_only_from_the_exact_unit_lookup(): void
+    {
+        $f = $this->fixture();
+        $tenantId = $f['tenant']->id;
+        $project = DB::table('projects')->insertGetId([
+            'tenant_id' => $tenantId, 'public_id' => (string) Str::uuid(), 'name' => 'Mirador Sintético',
+            'project_type' => 'BUILDING', 'status' => 'UNDER_CONSTRUCTION', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy',
+        ]);
+        DB::table('project_landing')->insert([
+            'tenant_id' => $tenantId, 'project_id' => $project, 'slug' => 'mirador-'.$project,
+            'is_visible' => true, 'content' => '{}',
+        ]);
+        DB::table('properties')->where('public_id', $f['priced'])->update([
+            'project_id' => $project, 'category' => 'APARTMENT', 'code' => 'SJ-12', 'title' => 'Departamento SJ-12',
+            'bedrooms' => 2, 'area_m2' => '72.00',
+        ]);
+
+        $greeting = 'Hola, estoy viendo qué comprar.';
+        $overview = 'En el catálogo de Mirador Sintético figuran departamentos.';
+        $question = '¿Qué superficie tiene la unidad SJ-12?';
+        $detail = 'Esa unidad tiene 72 m².';
+        $overviewData = [];
+        $unitData = [];
+        $llm = $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['category' => 'APARTMENT']),
+            function (array $request) use ($overview, &$overviewData) {
+                $overviewData = ScriptedLlm::lastToolResult($request)['data'];
+
+                return ScriptedLlm::text($overview)($request);
+            },
+            ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'SJ-12']),
+            function (array $request) use ($detail, &$unitData) {
+                $unitData = ScriptedLlm::lastToolResult($request)['data'];
+
+                return ScriptedLlm::text($detail)($request);
+            },
+        ]);
+
+        $this->visitorSays($f, $greeting);
+        $this->visitorSays($f, $question);
+
+        $this->assertSame('Mirador Sintético', $overviewData['projects'][0]['project']);
+        $this->assertArrayNotHasKey('area_m2_min', $overviewData['projects'][0]);
+        $this->assertArrayNotHasKey('area_m2_max', $overviewData['projects'][0]);
+        $this->assertSame('72.00', $unitData['area_m2']);
+        $this->assertArrayNotHasKey('code', $unitData);
+        $this->assertSame([$greeting, $overview, $question, $detail], $this->visible($f));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertCount(4, $llm->calls);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenantId)->count());
+    }
+
     public function test_failed_visit_hands_off_persistently_without_another_model_call(): void
     {
         foreach (['missing', 'foreign', 'sold'] as $target) {
