@@ -66,6 +66,7 @@ final class SolicitarVisita implements AgentTool
     {
         $propertyId = $this->inventory->idOrFail($context->tenantId, $arguments['property_id'], $context->channelType === 'WEB_CHAT');
         $this->contacts->assertReachable($context, $arguments);
+        $this->contacts->assertEvidence($context, $arguments);
         $timezone = $this->hours->settings($context->tenantId)['timezone'];
         $slots = array_map(fn (array $slot): array => $this->slot($slot, $timezone), $arguments['preferred_slots']);
 

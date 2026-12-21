@@ -103,17 +103,15 @@ final class ContactConfirmation
             }
             // One immutable proposal per turn; a second model call cannot replace what will be shown.
             if (($pending['run_id'] ?? null) !== $context->runId) {
-                $whatsappPhone = $context->channelType === 'WHATSAPP'
-                    ? DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->value('phone_e164')
-                    : null;
                 $visible = [
                     'Nombre' => $arguments['contact_name'] ?? null,
-                    'Teléfono' => $arguments['contact_phone'] ?? ($whatsappPhone !== null ? (string) $whatsappPhone : null),
+                    'Teléfono' => $arguments['contact_phone'] ?? app(ContactDetails::class)->whatsAppPhone($context),
                     'Correo' => $arguments['contact_email'] ?? null,
                 ];
                 $visible = array_filter($visible, fn (?string $value): bool => trim($value ?? '') !== '');
                 // EVP-247: short and informal; the confirmation itself (a plain "yes" decided here) does not change.
                 $summary = match (true) {
+                    $context->channelType === 'WHATSAPP' => '¿Anoto tu consulta así?',
                     // The "yes" confirms every line below (request and property too), so the question names the request.
                     isset($visible['Teléfono'], $visible['Correo']) => '¿Anoto tu consulta así? Te contactamos a este número o mail.',
                     isset($visible['Teléfono']) => '¿Anoto tu consulta así? Te contactamos a este número.',

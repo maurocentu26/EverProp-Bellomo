@@ -110,6 +110,8 @@ El gateway resuelve `unit_code` contra el inventario público del tenant (códig
 
 **Hora local de visitas (EVP-275):** el modelo recibe la zona IANA confiable del tenant y envía `start`/`end` en `YYYY-MM-DDTHH:MM`, sin convertir la hora a UTC. El servidor reutiliza `BusinessHours` (incluido su default de plataforma), acepta zonas IANA equivalentes en esas fechas y guarda siempre la zona del tenant. Si hay un offset explícito, debe conservar la misma hora local: `10:00-03:00` en Jujuy se guarda como `13:00+00:00`; `10:00Z` se rechaza con `VALIDATION_ERROR`, no se reinterpreta como las diez locales ni se guarda a las siete. Una hora expresada por el visitante en otra zona requiere precisar el equivalente local. Los clientes internos que construían offsets UTC junto con una zona argentina deben migrar a este contrato antes de integrarlo.
 
+**Origen del teléfono y del correo (EVP-327).** En `registrar_contacto` y `solicitar_visita`, cada `contact_phone` o `contact_email` propuesto debe coincidir con un mensaje entrante del visitante en esta conversación hasta la secuencia del turno. Para el teléfono también sirve la identidad del remitente de WhatsApp asociada a un mensaje entrante. El servidor responde con `VALIDATION_ERROR` y pide el dato sin mostrar el valor rechazado. La validación se ejecuta antes de armar el resumen de contacto y se repite al confirmar la propuesta.
+
 Ejemplo de schema de escritura:
 
 ```json

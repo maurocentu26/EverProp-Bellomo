@@ -51,6 +51,7 @@ final class RegistrarContacto implements AgentTool
 
     public function execute(ToolContext $context, array $arguments, ToolExecutions $executions): array
     {
+        $this->contacts->assertEvidence($context, $arguments);
         $this->contacts->assertReachable($context, $arguments);
         app(ContactConfirmation::class)->requireConfirmed($context, $this->name(), $arguments);
         $state = DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)->first(['control_epoch']);
