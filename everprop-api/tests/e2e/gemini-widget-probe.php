@@ -49,11 +49,14 @@ final class WidgetEvalProbe
         if ($model->provider() !== $provider || ($profile !== 'synthetic' && ! config('conversations.ai_enabled'))) {
             throw new RuntimeException('PROVIDER_PROFILE_MISMATCH');
         }
+        if ($profile !== 'synthetic' && min((float) config('agent.input_micros_per_token'), (float) config('agent.output_micros_per_token')) <= 0) {
+            throw new RuntimeException('POSITIVE_GEMINI_RATES_REQUIRED');
+        }
 
         return ['provider' => $model->provider(), 'model' => $model->model(), 'commit' => getenv('E2E_GEMINI_RUNTIME_SHA') ?: null];
     }
 
-    public function prepare(string $profile, string $slug, string $origin, array $case): array
+    public function prepare(string $profile, string $slug, string $origin, array $case, mixed $caseBudgetMicros): array
     {
         // One disposable tenant per case+viewport. Never replace another tenant's data.
         if ($profile === 'staging' || ! config('tenancy.allow_local_resolver')) {
@@ -73,6 +76,14 @@ final class WidgetEvalProbe
             throw new RuntimeException('LOCAL_FIXTURE_ASSISTANT_SWITCH_REQUIRED');
         }
         $zeroCap = $case['id'] === 'FAIL-011';
+        $tenantCap = $zeroCap ? 0 : null;
+        if ($profile === 'local' && ! $zeroCap) {
+            $defaultCap = (int) config('usage.default_tenant_cap_micros');
+            if (! is_int($caseBudgetMicros) || $caseBudgetMicros <= 0 || $defaultCap <= 0) {
+                throw new RuntimeException('CASE_BUDGET_NOT_CONFIGURED');
+            }
+            $tenantCap = min($caseBudgetMicros, $defaultCap);
+        }
         if ($zeroCap && ! $providerFixture) {
             // A zero-cost reservation fits a zero cap. Use the coordinator's effective rates and limits.
             $reservation = (int) ceil((int) config('agent.max_input_tokens') * (float) config('agent.input_micros_per_token')
@@ -92,7 +103,7 @@ final class WidgetEvalProbe
                 $case['fixtures']['properties'][0]['status'] = $event['before'];
             }
         }
-        $tenant = DB::transaction(function () use ($profile, $slug, $origin, $case, $clock, $providerFixture, $zeroCap): Tenant {
+        $tenant = DB::transaction(function () use ($profile, $slug, $origin, $case, $clock, $providerFixture, $tenantCap): Tenant {
             $tenant = Tenant::factory()->create([
                 'slug' => $slug, 'name' => 'Evaluación sintética del widget',
                 'timezone' => $case['fixtures']['timezone'] ?? 'America/Argentina/Salta',
@@ -102,7 +113,7 @@ final class WidgetEvalProbe
                         'business_hours' => $case['fixtures']['business_hours'] ?? null,
                     ],
                     'gemini_widget_eval' => ['case_id' => $case['id'], 'clock_utc' => $clock, 'provider_fixture' => $providerFixture],
-                    'usage' => $zeroCap ? ['monthly_cap_micros' => 0] : [],
+                    'usage' => $tenantCap === null ? [] : ['monthly_cap_micros' => $tenantCap],
                 ],
             ]);
             if ($providerFixture && $case['id'] === 'FAIL-269' && ($case['widgetFixtureVariant'] ?? null) === 'takeover') {
@@ -125,10 +136,10 @@ final class WidgetEvalProbe
 
         $fixture = ['widget' => DB::table('channel_accounts')->where('tenant_id', $tenant->id)
             ->where('channel_type', 'WEB_CHAT')->value('public_id'), 'localSelector' => true];
-        if ($zeroCap && ! $providerFixture) {
+        if ($profile === 'local') {
             $fixture['monthlyCapMicros'] = app(UsageLedger::class)->tenantCap((int) $tenant->id);
-            if ($fixture['monthlyCapMicros'] !== 0) {
-                throw new RuntimeException('ZERO_QUOTA_CAP_NOT_VERIFIED');
+            if ($fixture['monthlyCapMicros'] !== $tenantCap) {
+                throw new RuntimeException('CASE_BUDGET_NOT_CONFIGURED');
             }
         }
 
@@ -498,7 +509,7 @@ try {
     }
     $result = match ($input['op']) {
         'preflight' => $ready,
-        'prepare' => $probe->prepare($profile, $slug, $input['origin'], $input['case']),
+        'prepare' => $probe->prepare($profile, $slug, $input['origin'], $input['case'], $input['caseBudgetMicros'] ?? null),
         'prepareAdvisor' => $probe->prepareAdvisor($profile, $slug, $input['session'], $input['caseId']),
         'observeAdvisor' => $probe->observeAdvisor($profile, $slug, $input['session'], $input['caseId']),
         'inventoryEvent' => $probe->inventoryEvent($profile, $slug, $input['session'], $input['caseId'], $input['step']),

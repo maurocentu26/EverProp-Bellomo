@@ -257,8 +257,15 @@
 
 .bellomo-chat__input::placeholder { color: var(--chat-muted); opacity: 1; }
 .bellomo-chat__send { background: var(--chat-accent); color: var(--chat-on-accent); }
+.bellomo-chat__send-label { display: none; }
 .bellomo-chat__send:hover:not(:disabled) { background: var(--chat-accent-hover); }
 .bellomo-chat__send:disabled { background: var(--chat-surface); color: var(--chat-muted); border-color: var(--chat-border); cursor: default; }
+
+@container bellomo-chat (width < 28rem) {
+  .bellomo-chat__header { align-items: center; padding-block: max(.5rem, env(safe-area-inset-top)) .5rem; }
+  .bellomo-chat__mark { width: 2rem; border-radius: .625rem; }
+  .bellomo-chat__heading :is(h1, h2) { font-size: 1.125rem; }
+}
 
 @container bellomo-chat (min-width: 28rem) {
   .bellomo-chat__header, .bellomo-chat__messages, .bellomo-chat__composer { padding-inline: 1.25rem; }
@@ -275,6 +282,23 @@
   .bellomo-chat__header { padding-block: 1.125rem; }
   .bellomo-chat__messages { padding-block-start: 1.25rem; }
   .bellomo-chat__composer { gap: .75rem; }
+}
+
+@media (max-height: 27rem) {
+  .bellomo-chat__header { align-items: center; padding-block: max(.5rem, env(safe-area-inset-top)) .5rem; }
+  .bellomo-chat__heading p { max-width: none; }
+}
+
+@media (max-height: 15rem) {
+  .bellomo-chat__history { min-height: 2rem; }
+  .bellomo-chat__composer { padding-block: .5rem max(.5rem, env(safe-area-inset-bottom)); }
+  .bellomo-chat__input { max-height: max(var(--chat-touch-size), 24dvh); }
+}
+
+@media (pointer: coarse) {
+  .bellomo-chat__send { padding-inline: .75rem; font-size: .875rem; font-weight: 700; }
+  .bellomo-chat__send-label { display: block; }
+  .bellomo-chat__send svg { display: none; }
 }
 
 @media (forced-colors: active) {

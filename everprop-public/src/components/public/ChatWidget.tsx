@@ -272,6 +272,7 @@ export function ChatWidget({ widgetId, title = "Bellomito", embedded = false, fr
           className="bellomo-chat__input" placeholder="Escribí tu consulta…" />
         <button type="submit" disabled={draft.trim() === ""} aria-label="Enviar" className="bellomo-chat__send">
           <Send size={20} aria-hidden />
+          <span className="bellomo-chat__send-label">Enviar</span>
         </button>
       </form>
     </section>

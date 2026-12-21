@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { expectsQuotaDenial, hasInventoryEvent, loadCorpus, unavailable, usesAdvisorFixture, usesProviderFixture, verifiedQuotaDenial, viewports } from "./gemini-widget-corpus.mjs";
+import { expectsQuotaDenial, hasInventoryEvent, loadCorpus, matchesCaseBudget, unavailable, usesAdvisorFixture, usesProviderFixture, verifiedQuotaDenial, viewports } from "./gemini-widget-corpus.mjs";
 
 import { runAdvisorFixture } from "./gemini-widget-advisor.mjs";
 
@@ -92,9 +92,12 @@ async function runCase(browser, target, profile, scenario, viewport) {
     return { result: "NOT_RUN", reason: "FIXED_CLOCK_WORKER_REQUIRED" };
   }
   const slug = `e2e-gemini-${randomBytes(10).toString("hex")}`;
-  const fixture = useProbe(profile, "prepare", { slug, case: scenario, origin: target.panel, site: target.site });
+  const caseBudgetMicros = profile === "synthetic" ? null : quotaDenial ? 0 : target.remainingBudgetMicros;
+  const fixture = useProbe(profile, "prepare", { slug, case: scenario, origin: target.panel, site: target.site, caseBudgetMicros });
   if (!UUID.test(fixture.widget) || (profile === "staging" && fixture.localSelector !== false)) throw new Error("INVALID_WIDGET_FIXTURE");
-  if (quotaDenial && fixture.monthlyCapMicros !== 0) throw new Error("ZERO_BUDGET_NOT_CONFIGURED");
+  if (caseBudgetMicros !== null && !matchesCaseBudget(caseBudgetMicros, fixture.monthlyCapMicros)) {
+    throw new Error(quotaDenial ? "ZERO_BUDGET_NOT_CONFIGURED" : "CASE_BUDGET_NOT_CONFIGURED");
+  }
   const fixturePage = `${target.site}/${fixture.widget}`;
   const context = await browser.newContext({ viewport, serviceWorkers: "block", httpCredentials: target.credentials });
   const replies = [];
@@ -193,6 +196,10 @@ async function runCase(browser, target, profile, scenario, viewport) {
       if (!shouldBeSilent && !replies[index].length) failures.push("ANSWER_NOT_STORED");
       for (const reply of replies[index]) await log.getByText(reply, { exact: true }).first().waitFor({ state: "visible" });
       await log.getByText(turn.text, { exact: true }).last().waitFor({ state: "visible" });
+      if (caseBudgetMicros !== null && snapshot.usage.committedMicros > fixture.monthlyCapMicros) {
+        failures.push("CASE_BUDGET_EXCEEDED");
+        break;
+      }
     }
     // Verify there are no late extra or duplicate replies in the rendered conversation.
     const onScreen = await log.getByRole("listitem").filter({ has: chat.getByText("Asistente virtual", { exact: true }) }).count();
@@ -289,7 +296,10 @@ async function run() {
         else {
           const screenshot = path.join(directory, `${scenario.id}-${viewport}.png`);
           try {
-            details = await runCase(browser, { site: site.origin, inlineFixture: !server, panel: panel.origin, credentials: basic, screenshot, fixedClock: process.env.E2E_GEMINI_CASE_WORKER === "1" }, profile, scenario, viewports[viewport]);
+            details = await runCase(browser, {
+              site: site.origin, inlineFixture: !server, panel: panel.origin, credentials: basic, screenshot,
+              fixedClock: process.env.E2E_GEMINI_CASE_WORKER === "1", remainingBudgetMicros: budget - cost,
+            }, profile, scenario, viewports[viewport]);
           } catch (error) {
             const reason = /^[A-Z_]{3,60}$/.test(error.message) ? error.message : "WIDGET_OR_OBSERVER_FAILED";
             details = { result: "FAIL", reason, screenshot: fs.existsSync(screenshot) ? path.basename(screenshot) : null };
@@ -299,7 +309,7 @@ async function run() {
         }
         cost += details.usage?.committedMicros ?? 0;
         if (profile !== "synthetic" && (details.usage?.unknown || details.usage?.reserved ||
-            details.failures?.some((failure) => ["USAGE_NOT_RECONCILED", "QUOTA_DENIAL_NOT_VERIFIED"].includes(failure)))) {
+            details.failures?.some((failure) => ["USAGE_NOT_RECONCILED", "QUOTA_DENIAL_NOT_VERIFIED", "CASE_BUDGET_EXCEEDED"].includes(failure)))) {
           stopPaidCases = true;
         }
         report.cases.push({ id: scenario.id, viewport, critical: Boolean(scenario.critical), ...details });

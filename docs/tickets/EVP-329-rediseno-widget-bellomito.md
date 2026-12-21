@@ -35,6 +35,7 @@ Se usó el diálogo nativo y el área visible de la ventana siguiendo Modern Web
 - WebKit en Linux reprodujo el recorte del borrador de dos líneas. Tras el ajuste, el widget combinado con EVP-330 pasó a `390×844` y `844×390`. El borrador quedó visible, los mensajes largos permitieron desplazamiento y el evento de composición no disparó un envío. El diálogo devolvió el foco al lanzador. [Retrato claro](evidence/EVP-329/webkit-retrato-claro.png) · [Paisaje oscuro](evidence/EVP-329/webkit-paisaje-oscuro.png)
 - Axe verificó el iframe en modo claro y oscuro con 23 reglas aplicables aprobadas y cero infracciones. Marcó el contraste del texto sobre el degradado para inspección manual. Los extremos de la marca se verificaron por luminancia.
 - El hilo principal repitió la apertura, el envío de una consulta sintética y el cierre a `390×844` en el navegador interno. Confirmó que el compositor estaba visible y que el lanzador volvió al estado colapsado.
+- La variante móvil local pasó 14 de 14 comprobaciones del recorrido vertical con el panel construido, la API Laravel, MySQL 8.4, Redis y el worker. Se verificaron el foco al abrir y cerrar, el reintento sin duplicados, la respuesta del asesor, la reapertura de la conversación y la conservación del borrador con 200 px de altura visible simulada. La prueba usó dos tenants sintéticos y el proveedor Gemini desactivado.
 
 | Pantalla | Claro | Oscuro |
 | --- | --- | --- |

@@ -40,6 +40,12 @@ export function expectsQuotaDenial(scenario) {
     scenario.expected.persisted?.["llm_calls.count"] === 0;
 }
 
+export function matchesCaseBudget(requestedMicros, configuredMicros) {
+  if (requestedMicros === 0) return configuredMicros === 0;
+  return Number.isSafeInteger(requestedMicros) && Number.isSafeInteger(configuredMicros) &&
+    configuredMicros > 0 && configuredMicros <= requestedMicros;
+}
+
 export function verifiedQuotaDenial({ runs, usage, persistence, providerFixture }) {
   const run = runs?.[0];
   return providerFixture === null && Array.isArray(runs) && runs.length === 1 &&

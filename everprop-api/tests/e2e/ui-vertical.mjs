@@ -43,19 +43,19 @@ try {
 
   // Keyboard: Tab reaches the button (after the page link), Enter opens, Escape closes.
   await vp.keyboard.press("Tab"); await vp.keyboard.press("Tab");
-  const focused = await vp.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  const focused = await bubble.evaluate(button => button.getRootNode().activeElement === button);
   await vp.keyboard.press("Enter");
   const frameEl = vp.locator("#eversys-widget-frame");
   const openedByKey = await frameEl.isVisible();
-  check("U2", "teclado: Tab llega al botón y Enter abre el chat", focused === TITLE && openedByKey, `foco=${focused}`);
+  check("U2", "teclado: Tab llega al botón y Enter abre el chat", focused && openedByKey);
   const chat = vp.frameLocator("#eversys-widget-frame");
   const input = chat.getByPlaceholder("Escribí tu consulta…");
   await input.waitFor({ timeout: 30000 });
   await input.focus();
   await vp.keyboard.press("Escape");
   await vp.waitForTimeout(300);
-  const backOnButton = await vp.evaluate(() => document.activeElement?.getAttribute("aria-label"));
-  check("U3", "Escape con el foco dentro del chat lo cierra y devuelve el foco al botón", !(await frameEl.isVisible()) && backOnButton === TITLE, `foco=${backOnButton}`);
+  const backOnButton = await bubble.evaluate(button => button.getRootNode().activeElement === button);
+  check("U3", "Escape con el foco dentro del chat lo cierra y devuelve el foco al botón", !(await frameEl.isVisible()) && backOnButton);
   await bubble.click();
   await input.waitFor({ timeout: 30000 });
 
@@ -140,12 +140,41 @@ try {
   const ms = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage();
   await ms.goto(SITE);
   await ms.getByRole("button", { name: TITLE }).click();
-  await ms.frameLocator("#eversys-widget-frame").getByPlaceholder("Escribí tu consulta…").waitFor({ timeout: 30000 });
-  const box = await ms.locator("#eversys-widget-frame").boundingBox();
-  const btn = await ms.getByRole("button", { name: TITLE }).boundingBox();
-  const overlap = box && btn && !(btn.y >= box.y + box.height || btn.y + btn.height <= box.y || btn.x >= box.x + box.width || btn.x + btn.width <= box.x);
+  const mobileFrame = ms.locator("#eversys-widget-frame");
+  const mobileChat = mobileFrame.contentFrame();
+  const mobileInput = mobileChat.getByRole("textbox", { name: "Tu mensaje" });
+  await mobileChat.getByText(/Qué proyecto o zona te interesa/).waitFor({ timeout: 30000 });
+  const box = await mobileFrame.boundingBox();
+  const fullScreen = box && Math.abs(box.x) <= 1 && Math.abs(box.y) <= 1 && Math.abs(box.width - 390) <= 1 && Math.abs(box.height - 844) <= 1;
   await shot(ms, "05-widget-movil");
-  check("U9", "móvil 390px: bandeja sin scroll horizontal; widget sin superponerse al botón", inboxOk && (await noOverflow(ms)) && !overlap && box.width <= 390);
+  check("U9", "móvil 390px: bandeja sin scroll horizontal y widget a pantalla completa", inboxOk && (await noOverflow(ms)) && fullScreen);
+
+  const mobileDraft = "Quisiera consultar los horarios disponibles.\n".repeat(16);
+  await mobileInput.fill(mobileDraft);
+  // Simulate the browser reducing the visual viewport while the keyboard is open.
+  const reducedHeight = 200;
+  await ms.evaluate(height => {
+    const viewport = window.visualViewport;
+    Object.defineProperty(viewport, "height", { configurable: true, value: height });
+    viewport.dispatchEvent(new Event("resize"));
+  }, reducedHeight);
+  const reducedFrame = await mobileFrame.boundingBox();
+  const controls = await Promise.all([
+    mobileInput.boundingBox(),
+    mobileChat.getByRole("button", { name: "Enviar" }).boundingBox(),
+    mobileChat.getByRole("button", { name: "Cerrar chat" }).boundingBox(),
+  ]);
+  const controlsFit = controls.every(rect => rect && rect.width >= 44 && rect.height >= 44 &&
+    rect.x >= -1 && rect.x + rect.width <= 391 && rect.y >= -1 && rect.y + rect.height <= reducedHeight + 1);
+  await ms.evaluate(() => {
+    delete window.visualViewport.height;
+    window.visualViewport.dispatchEvent(new Event("resize"));
+  });
+  const restoredFrame = await mobileFrame.boundingBox();
+  check("U10", "un borrador largo y los controles siguen disponibles al reducir la altura visible",
+    reducedFrame && Math.abs(reducedFrame.height - reducedHeight) <= 1 && controlsFit && restoredFrame &&
+    Math.abs(restoredFrame.height - 844) <= 1 && await mobileInput.inputValue() === mobileDraft);
+
   // A public OAuth callback still restores the existing Sanctum session through GET /auth/me.
   // A fake cancellation exercises the browser boundary without a real provider request or credential.
   const restored = pp.waitForResponse(r => new URL(r.url()).pathname === "/api/v1/auth/me");
@@ -167,4 +196,4 @@ try {
 
 const passed = results.filter((r) => r.ok).length;
 console.log(`\n${passed}/${results.length} PASS`);
-process.exit(passed === results.length && results.length === 13 ? 0 : 1);
+process.exit(passed === results.length && results.length === 14 ? 0 : 1);

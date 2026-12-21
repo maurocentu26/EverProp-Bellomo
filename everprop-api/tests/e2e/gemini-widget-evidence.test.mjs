@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildEvidence } from "./gemini-widget-evidence.mjs";
-import { hasInventoryEvent, loadCorpus, unavailable, usesAdvisorFixture, usesProviderFixture } from "./gemini-widget-corpus.mjs";
+import { hasInventoryEvent, loadCorpus, matchesCaseBudget, unavailable, usesAdvisorFixture, usesProviderFixture } from "./gemini-widget-corpus.mjs";
 
 const fixture = { cases: [{ id: "SYN-001", critical: true }] };
 
@@ -68,6 +68,17 @@ test("the browser runner schedules quota denial and rejects a loopback fixture i
   });
   assert.equal(rejected.status, 1);
   assert.equal(rejected.stderr.trim(), "FIXTURE_SITE_ORIGIN_REJECTED");
+});
+
+test("a paid case must confirm its effective ledger cap before the browser sends a turn", () => {
+  assert.equal(matchesCaseBudget(100, 100), true);
+  assert.equal(matchesCaseBudget(100, 60), true);
+  assert.equal(matchesCaseBudget(0, 0), true);
+  for (const cap of [undefined, null, 0, -1, 100.5, 101, "100"]) {
+    assert.equal(matchesCaseBudget(100, cap), false);
+  }
+  assert.equal(matchesCaseBudget(0, 1), false);
+  assert.equal(matchesCaseBudget(Number.MAX_SAFE_INTEGER + 1, 1), false);
 });
 
 test("explicit fixture modes cover clock, dialect, inventory, provider and advisor cases without upgrading unsupported events", () => {
