@@ -53,6 +53,21 @@ final class ManualLeadContactTest extends TestCase
 
     }
 
+    public function test_walk_in_origin_is_accepted_on_create_and_edit_and_stays_apart_from_manual(): void
+    {
+        $this->actingAs($this->admin);
+        $walkIn = $this->postJson('/api/v1/admin/leads', ['phone' => '11 5555-0002', 'source_channel' => 'WALK_IN'])->assertCreated()
+            ->assertJsonPath('data.source_channel', 'WALK_IN')->json('data.id');
+        $manual = $this->postJson('/api/v1/admin/leads', ['phone' => '11 5555-0003'])->assertCreated()->json('data.id');
+        $this->putJson("/api/v1/admin/leads/{$walkIn}", ['name' => 'Laura Gómez'])->assertOk();
+        $this->getJson("/api/v1/admin/leads/{$walkIn}")->assertOk()->assertJsonPath('data.source_channel', 'WALK_IN');
+        $this->getJson("/api/v1/admin/leads/{$manual}")->assertOk()->assertJsonPath('data.source_channel', 'MANUAL');
+        $this->putJson("/api/v1/admin/leads/{$manual}", ['source_channel' => 'WALK_IN'])->assertOk();
+        $this->getJson("/api/v1/admin/leads/{$manual}")->assertOk()->assertJsonPath('data.source_channel', 'WALK_IN');
+        $this->putJson("/api/v1/admin/leads/{$manual}", ['source_channel' => 'OFICINA'])->assertUnprocessable()->assertJsonValidationErrors('source_channel');
+        $this->postJson('/api/v1/admin/leads', ['phone' => '11 5555-0004', 'source_channel' => 'OFICINA'])->assertUnprocessable()->assertJsonValidationErrors('source_channel');
+    }
+
     public function test_a_manual_lead_and_a_web_form_from_the_same_person_share_the_contact(): void
     {
         $this->actingAs($this->admin)->postJson('/api/v1/admin/leads', ['name' => 'Laura Gómez', 'phone' => '11 5555-0000'])->assertCreated();

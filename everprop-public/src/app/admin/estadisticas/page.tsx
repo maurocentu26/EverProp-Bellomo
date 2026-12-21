@@ -9,14 +9,15 @@ import { ArrowRight, BarChart3, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCurrentSession } from "@/hooks/use-current-session";
 import {
-  loadCommercialStatistics, readStatisticsProjects, writeStatisticsProjects,
+  loadCommercialStatistics, readStatisticsProjects, readStatisticsSources, writeStatisticsProjects, writeStatisticsSources,
   type CommercialStatistics, type StatisticsProjectSelection,
 } from "@/lib/commercial-statistics-api";
 import { StatisticsProjectFilter, StatisticsProjectChips, statisticsProjectLabel } from "@/components/admin/statistics/StatisticsProjectFilter";
+import { StatisticsSourceFilter, statisticsSourceLabel } from "@/components/admin/statistics/StatisticsSourceFilter";
 import { AdvisorChart, EvolutionChart, countLabel, durationTone, formatDuration, formatNumber, formatPercent, panelClass } from "@/components/admin/statistics/StatisticsCharts";
 import { StatisticsTable } from "@/components/admin/statistics/StatisticsTable";
 
-type Filters = { from: string; to: string; advisor: string; stage: string; allTime: boolean } & StatisticsProjectSelection;
+type Filters = { from: string; to: string; advisor: string; stage: string; allTime: boolean; sources: string[] } & StatisticsProjectSelection;
 const chartViews = ["Resumen", "Equipo", "Atención"] as const;
 const views = [...chartViews, "Tabla"] as const;
 type View = typeof views[number];
@@ -30,7 +31,7 @@ function dates(period: "today" | "week" | "month" | "quarter") {
   start.setUTCDate(start.getUTCDate() - (period === "week" ? 6 : period === "quarter" ? 89 : 0));
   return { from: period === "month" ? `${to.slice(0, 7)}-01` : start.toISOString().slice(0, 10), to };
 }
-function initialFilters(): Filters { return { ...dates("month"), advisor: "", projectIds: [], withoutProject: false, stage: "", allTime: false }; }
+function initialFilters(): Filters { return { ...dates("month"), advisor: "", projectIds: [], withoutProject: false, stage: "", allTime: false, sources: [] }; }
 
 export default function CommercialStatisticsPage() {
   return <Suspense fallback={<p role="status">Cargando estadísticas…</p>}><CommercialStatisticsPanel /></Suspense>;
@@ -44,7 +45,7 @@ function CommercialStatisticsPanel() {
   const [period, setPeriod] = useState<Period>("month");
   const [filters, setFilters] = useState(() => ({
     ...initialFilters(),
-    ...(searchParams ? readStatisticsProjects(searchParams) : {}),
+    ...(searchParams ? { ...readStatisticsProjects(searchParams), sources: readStatisticsSources(searchParams) } : {}),
   }));
   const [draft, setDraft] = useState(filters);
   const [data, setData] = useState<CommercialStatistics | null>(null);
@@ -53,6 +54,7 @@ function CommercialStatisticsPanel() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [appliedStage, setAppliedStage] = useState("");
+  const [appliedSources, setAppliedSources] = useState<string[]>([]);
   const [appliedAllTime, setAppliedAllTime] = useState(false);
   const includeTable = view === "Tabla";
   useEffect(() => {
@@ -67,6 +69,7 @@ function CommercialStatisticsPanel() {
         setAppliedAdvisor(filters.advisor);
         setAppliedProjects({ projectIds: filters.projectIds, withoutProject: filters.withoutProject });
         setAppliedStage(filters.stage);
+        setAppliedSources(filters.sources);
         setAppliedAllTime(filters.allTime);
         setError("");
         setLoading(false);
@@ -79,6 +82,7 @@ function CommercialStatisticsPanel() {
   function apply(next: Filters) {
     const url = new URL(window.location.href);
     writeStatisticsProjects(url.searchParams, next);
+    writeStatisticsSources(url.searchParams, next.sources);
     if (url.href !== window.location.href) window.history.replaceState(null, "", url);
     setDraft(next);
     setLoading(true);
@@ -89,6 +93,10 @@ function CommercialStatisticsPanel() {
   function selectProjects(projects: StatisticsProjectSelection) {
     if (period === "custom") setDraft({ ...draft, ...projects });
     else apply({ ...filters, ...projects });
+  }
+  function selectSources(sources: string[]) {
+    if (period === "custom") setDraft({ ...draft, sources });
+    else apply({ ...filters, sources });
   }
   function choosePeriod(next: Period) {
     setPeriod(next);
@@ -126,6 +134,7 @@ function CommercialStatisticsPanel() {
         <label className="stats-advisor"><span>Asesor</span><select value={period === "custom" ? draft.advisor : filters.advisor} onChange={e => period === "custom" ? setDraft({ ...draft, advisor: e.target.value }) : apply({ ...filters, advisor: e.target.value })}><option value="">Todo el equipo</option><option value="unassigned">Sin asignar</option>{data?.advisor_options.map(advisor => <option key={advisor.id} value={advisor.id}>{advisor.name}</option>)}</select></label>
         <StatisticsProjectFilter options={projectOptions} selection={projectSelection} onChange={selectProjects} />
         <label className="stats-advisor"><span>Etapa</span><select value={period === "custom" ? draft.stage : filters.stage} onChange={e => period === "custom" ? setDraft({ ...draft, stage: e.target.value }) : apply({ ...filters, stage: e.target.value })}><option value="">Todas las etapas</option>{data?.stage_options?.map(stage => <option key={stage.code} value={stage.code}>{stage.name}</option>)}</select></label>
+        <StatisticsSourceFilter options={data?.source_options ?? []} selected={period === "custom" ? draft.sources : filters.sources} onChange={selectSources} />
       </div>
     </header>
     <StatisticsProjectChips options={projectOptions} selection={projectSelection} onChange={selectProjects} />
@@ -138,8 +147,8 @@ function CommercialStatisticsPanel() {
       <Tabs.List aria-label="Vistas de estadísticas" className="stats-pills stats-views">
         {views.map(item => <Tabs.Tab key={item} value={item}>{item}</Tabs.Tab>)}
       </Tabs.List>
-      {data && <p aria-live="polite">{appliedAllTime ? `Todo el historial (${periodText})` : periodText[0].toUpperCase() + periodText.slice(1)} · {advisorName} · {projectName}{stageName ? ` · ${stageName}` : ""}</p>}
-      {(period !== "month" || filters.advisor || filters.projectIds.length > 0 || filters.withoutProject || filters.stage) && <button type="button" className="stats-link" onClick={() => { setPeriod("month"); apply(initialFilters()); }}><X aria-hidden="true" size={18} />Restablecer filtros</button>}
+      {data && <p aria-live="polite">{appliedAllTime ? `Todo el historial (${periodText})` : periodText[0].toUpperCase() + periodText.slice(1)} · {advisorName} · {projectName}{stageName ? ` · ${stageName}` : ""}{appliedSources.length ? ` · ${statisticsSourceLabel(appliedSources, data.source_options ?? [])}` : ""}</p>}
+      {(period !== "month" || filters.advisor || filters.projectIds.length > 0 || filters.withoutProject || filters.stage || filters.sources.length > 0) && <button type="button" className="stats-link" onClick={() => { setPeriod("month"); apply(initialFilters()); }}><X aria-hidden="true" size={18} />Restablecer filtros</button>}
     </div>
     {loading && <p role="status" className="stats-muted">Consultando métricas…</p>}
     {error && <div role="alert" className="stats-panel"><p>{error}</p><Button variant="outline" className="mt-3" onClick={() => apply({ ...filters })}>Reintentar</Button></div>}
@@ -176,7 +185,7 @@ function CommercialStatisticsPanel() {
           <div className="stats-panel-head">
             <div>
               <h2>Estado actual de la cartera (hoy)</h2>
-              <p className="stats-muted">Leads actuales sin límite de fecha de ingreso · filtrados por proyecto, asesor y etapa</p>
+              <p className="stats-muted">Leads actuales sin límite de fecha de ingreso · filtrados por proyecto, asesor, etapa y origen</p>
             </div>
           </div>
           <dl className="stats-text-values">
@@ -218,7 +227,7 @@ function CommercialStatisticsPanel() {
           {!data.advisors.length && <p className="stats-muted"><BarChart3 aria-hidden="true" className="inline size-5" /> Sin actividad para estos filtros.</p>}
         </section>
         {view === "Equipo" && current && <section className={`${panelClass} stats-compare`}>
-          <div className="stats-panel-head"><div><h2>Cartera actual por asesor (hoy)</h2><p className="stats-muted">Stock vigente sin límite de fecha de ingreso, según filtros de proyecto, asesor y etapa</p></div></div>
+          <div className="stats-panel-head"><div><h2>Cartera actual por asesor (hoy)</h2><p className="stats-muted">Stock vigente sin límite de fecha de ingreso, según filtros de proyecto, asesor, etapa y origen</p></div></div>
           <div className="stats-table"><table><thead><tr>{["Asesor", "Activos hoy", "Con seguimiento", "Ganados", "Descartados", "Total histórico"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{current.by_advisor.map(row => <tr key={row.id || "unassigned"}><th scope="row">{row.id ? <button type="button" className="stats-link" onClick={() => apply({ ...filters, advisor: row.id as string })}>{row.name}</button> : row.name}</th><td data-label="Activos hoy"><strong>{formatNumber(row.active)}</strong></td><td data-label="Con seguimiento">{formatNumber(row.active_contacted)}</td><td data-label="Ganados">{formatNumber(row.won)}</td><td data-label="Descartados">{formatNumber(row.lost)}</td><td data-label="Total histórico">{formatNumber(row.total_leads)}</td></tr>)}</tbody></table></div>
           {!current.by_advisor.length && <p className="stats-muted"><BarChart3 aria-hidden="true" className="inline size-5" /> Sin leads actuales para estos filtros.</p>}
         </section>}
@@ -228,8 +237,8 @@ function CommercialStatisticsPanel() {
         <details className={panelClass}><summary className="cursor-pointer text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600">Cómo se calculan estas métricas</summary><div className="mt-4 space-y-3 text-sm leading-relaxed text-muted-foreground">
           <p>Ventas representa leads ganados (WON), no contratos ni facturación. Cierres del período usa su fecha de cierre registrada y el estado actual; si se reabre un lead deja de contar. No se reconstruyen cierres antiguos sin fecha.</p>
           <p>La cohorte incluye leads creados entre las fechas elegidas (o todo el historial al seleccionar «Todo»). Conversión = ganados / ingresados. Tasa de cierre = ganados / (ganados + descartados). Activos + ganados + descartados = ingresados. Contactados exige al menos un seguimiento comercial, excluyendo notas.</p>
-          <p>«Estado actual de la cartera (hoy)» muestra todos los leads vigentes de la empresa sin límite de fecha de ingreso, filtrados por proyecto, asesor y etapa. Un lead cuenta una vez si tiene propiedades vinculadas o intereses activos en cualquiera de los proyectos seleccionados. «Sin proyecto» incluye leads sin vínculos con proyectos vigentes.</p>
-          <p>Respuesta y resolución usan conversaciones cuya primera consulta ingresó en el período (en «Todo», todas). Con filtro de proyecto o etapa, cuentan las conversaciones de contactos con un lead que cumple esos filtros. La primera respuesta es el primer mensaje humano enviado, entregado o leído posterior a la consulta; excluye bots, fallidos y mensajes pendientes. Se usa la fecha de envío; para registros antiguos sin esa fecha se usa entrega, lectura o registro del mensaje. Las medias se ponderan por conversaciones, no por asesores. Los tiempos son minutos corridos, incluyendo noches y fines de semana.</p>
+          <p>«Estado actual de la cartera (hoy)» muestra todos los leads vigentes de la empresa sin límite de fecha de ingreso, filtrados por proyecto, asesor, etapa y origen. Un lead cuenta una vez si tiene propiedades vinculadas o intereses activos en cualquiera de los proyectos seleccionados. «Sin proyecto» incluye leads sin vínculos con proyectos vigentes.</p>
+          <p>Respuesta y resolución usan conversaciones cuya primera consulta ingresó en el período (en «Todo», todas). Con filtro de proyecto, etapa u origen, cuentan las conversaciones de contactos con un lead que cumple esos filtros; si el contacto tiene leads de distintos orígenes, cuentan en cada uno. La primera respuesta es el primer mensaje humano enviado, entregado o leído posterior a la consulta; excluye bots, fallidos y mensajes pendientes. Se usa la fecha de envío; para registros antiguos sin esa fecha se usa entrega, lectura o registro del mensaje. Las medias se ponderan por conversaciones, no por asesores. Los tiempos son minutos corridos, incluyendo noches y fines de semana.</p>
           <p>Resolución mide desde la primera consulta hasta el cierre de conversaciones actualmente resueltas. Las reabiertas no cuentan; no mide cada ciclo histórico. Sin muestra, las tasas y los tiempos muestran “Sin datos”.</p>
           <p>La atribución corresponde al responsable asignado actualmente, incluso para conversaciones. Una reasignación modifica la comparativa; no representa el autor histórico de la venta o de cada respuesta. Se excluyen leads eliminados.</p>
         </div></details>

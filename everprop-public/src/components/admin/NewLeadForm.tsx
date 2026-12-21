@@ -102,7 +102,7 @@ const CATEGORIES: AssetCategoryOption[] = [
   },
 ];
 
-const ORIGINS = ["Web", "WhatsApp", "Portal", "Referido", "Instagram", "Web / Formulario", "Carga manual"];
+const ORIGINS = ["Web", "WhatsApp", "Portal", "Referido", "Instagram", "Presencial", "Web / Formulario", "Carga manual"];
 
 const formSchema = z
   .object({

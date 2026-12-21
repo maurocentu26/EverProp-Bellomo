@@ -6,6 +6,7 @@ import type {
   MonthlyStatisticsMatrix,
   MonthlyStatisticsRow,
   StatisticsProjectSelection,
+  StatisticsSource,
 } from "@/lib/commercial-statistics-api";
 
 const advisorOptions = [
@@ -35,9 +36,19 @@ const stageOptions = [
   { code: "LOST", name: "Descartado", category: "LOST" },
 ];
 
+const sourceOptions: StatisticsSource[] = [
+  { code: "WHATSAPP", name: "WhatsApp", group: "Redes sociales" },
+  { code: "INSTAGRAM", name: "Instagram", group: "Redes sociales" },
+  { code: "WEB_FORM", name: "Formulario web", group: "Web" },
+  { code: "WEB_CHAT", name: "Chat web", group: "Web" },
+  { code: "PORTAL", name: "Portales", group: null },
+  { code: "WALK_IN", name: "Presencial", group: null },
+  { code: "MANUAL", name: "Carga manual", group: null },
+];
+
 // A fixed 90-day window relative to today keeps previews useful as the calendar changes.
 export function loadSampleCommercialStatistics(filters: {
-  from: string; to: string; advisor: string; projectId?: string; stage?: string; allTime?: boolean;
+  from: string; to: string; advisor: string; projectId?: string; stage?: string; allTime?: boolean; sources?: string[];
 } & Partial<StatisticsProjectSelection>): { data: CommercialStatistics } {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit",
@@ -78,6 +89,7 @@ export function loadSampleCommercialStatistics(filters: {
       for (let lead = 0; lead < baseLeads; lead++) {
         const membership = day + index + lead;
         if (!matchesProject(membership)) continue;
+        if (filters.sources?.length && !filters.sources.includes(sourceOptions[membership % sourceOptions.length].code)) continue;
         const stage = lead < baseWon ? "WON" : lead < baseWon + baseLost ? "LOST" : "OPEN";
         if (stageFilter && stage !== (stageFilter === "WON" || stageFilter === "LOST" ? stageFilter : "OPEN")) continue;
         if (bucket !== undefined) {
@@ -194,6 +206,7 @@ export function loadSampleCommercialStatistics(filters: {
       advisor_options: advisorOptions,
       project_options: projectOptions,
       stage_options: stageOptions,
+      source_options: sourceOptions,
       current: { ...currentTotal, by_stage: byStage, by_advisor: byAdvisor },
       table: {
         months,

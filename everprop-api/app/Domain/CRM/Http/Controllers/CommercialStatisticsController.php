@@ -16,6 +16,28 @@ use Illuminate\Validation\ValidationException;
 
 final class CommercialStatisticsController
 {
+    /**
+     * EVP-304: origins offered by the filter, in display order, with the leads.source_channel values each one covers.
+     * The assistant stores the channel type (INSTAGRAM_DM) and the panel a short code (INSTAGRAM): same origin.
+     */
+    private const SOURCES = [
+        'WHATSAPP' => ['WhatsApp', 'Redes sociales', ['WHATSAPP']],
+        'INSTAGRAM' => ['Instagram', 'Redes sociales', ['INSTAGRAM', 'INSTAGRAM_DM', 'INSTAGRAM_COMMENT']],
+        'FACEBOOK_MESSENGER' => ['Messenger', 'Redes sociales', ['FACEBOOK_MESSENGER']],
+        'FACEBOOK' => ['Facebook', 'Redes sociales', ['FACEBOOK', 'FACEBOOK_COMMENT']],
+        'WEB_FORM' => ['Formulario web', 'Web', ['WEB_FORM']],
+        'WEB_CHAT' => ['Chat web', 'Web', ['WEB_CHAT']],
+        'WEB_TRACKING' => ['Seguimiento web', 'Web', ['WEB_TRACKING']],
+        'PORTAL' => ['Portales', null, ['PORTAL']],
+        'REFERRAL' => ['Referidos', null, ['REFERRAL']],
+        'WALK_IN' => ['Presencial', null, ['WALK_IN']],
+        'MANUAL' => ['Carga manual', null, ['MANUAL']],
+        self::OTHER_SOURCE => ['Otro', null, []],
+    ];
+
+    /** Any value outside the catalog, NULL included. */
+    private const OTHER_SOURCE = 'OTHER';
+
     public function __construct(private readonly TenantContext $tenantContext) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -36,6 +58,8 @@ final class CommercialStatisticsController
             'project_ids.*' => ['required', 'uuid'],
             'without_project' => ['nullable', 'boolean'],
             'stage' => ['nullable', 'string', 'max:40'],
+            'source_channels' => ['sometimes', 'array', 'list', 'max:'.count(self::SOURCES)],
+            'source_channels.*' => ['required', 'string', Rule::in(array_keys(self::SOURCES))],
         ]);
 
         $advisorId = null;
@@ -64,6 +88,13 @@ final class CommercialStatisticsController
             abort_if($matchedStage === null, 404);
             $stageId = (int) $matchedStage->id;
         }
+        $sources = $input['source_channels'] ?? [];
+        $filterSources = fn (Builder $query, string $alias): Builder => $query->where(function (Builder $matches) use ($sources, $alias): void {
+            $matches->whereIn($alias.'.source_channel', array_merge(...array_map(fn (string $source): array => self::SOURCES[$source][2], $sources)));
+            if (in_array(self::OTHER_SOURCE, $sources, true)) {
+                $matches->orWhereNotIn($alias.'.source_channel', array_merge(...array_column(self::SOURCES, 2)))->orWhereNull($alias.'.source_channel');
+            }
+        });
         $portfolioAvailable = Schema::hasColumn('leads', 'in_portfolio');
         $projectProperties = DB::table('lead_properties as lp')
             ->join('properties as p', fn ($j) => $j->on('p.id', '=', 'lp.property_id')->on('p.tenant_id', '=', 'lp.tenant_id'))
@@ -102,7 +133,8 @@ final class CommercialStatisticsController
             ->where('l.tenant_id', $tenantId)
             ->whereNull('l.deleted_at')
             ->when($stageId !== null, fn ($q) => $q->where('l.stage_id', $stageId))
-            ->when($projectFilter, fn ($q) => $filterProjects($q, 'l'));
+            ->when($projectFilter, fn ($q) => $filterProjects($q, 'l'))
+            ->when($sources !== [], fn ($q) => $filterSources($q, 'l'));
 
         $baseLeads = (clone $attributedLeads)
             ->when($advisorId !== null, fn ($q) => $q->where('l.assigned_user_id', $advisorId))
@@ -208,7 +240,7 @@ final class CommercialStatisticsController
             }
         }
 
-        // Conversations are not leads: project and stage apply through a lead of the same contact (same lead for both),
+        // Conversations are not leads: project, stage and origin apply through a lead of the same contact (same lead for all),
         // the advisor through the conversation's own assignee, and all_time drops the window like it does for leads.
         $responses = DB::table('messages')->where('tenant_id', $tenantId)->where('direction', 'OUTBOUND')->where('sender_type', 'USER')
             ->whereIn('delivery_status', ['SENT', 'DELIVERED', 'READ'])->whereRaw('COALESCE(sent_at, delivered_at, read_at, occurred_at) >= c.first_inbound_at')
@@ -217,10 +249,11 @@ final class CommercialStatisticsController
             ->when(! $allTime, fn ($q) => $q->where('c.first_inbound_at', '>=', $from)->where('c.first_inbound_at', '<', $to))
             ->when($advisorId !== null, fn ($q) => $q->where('c.assigned_user_id', $advisorId))
             ->when($advisorOnlyUnassigned, fn ($q) => $q->whereNull('c.assigned_user_id'))
-            ->when($projectFilter || $stageId !== null, fn ($q) => $q->whereExists(DB::table('leads as cl')->where('cl.tenant_id', $tenantId)
+            ->when($projectFilter || $stageId !== null || $sources !== [], fn ($q) => $q->whereExists(DB::table('leads as cl')->where('cl.tenant_id', $tenantId)
                 ->whereNull('cl.deleted_at')->whereColumn('cl.contact_id', 'c.contact_id')
                 ->when($stageId !== null, fn ($q) => $q->where('cl.stage_id', $stageId))
                 ->when($projectFilter, fn ($q) => $filterProjects($q, 'cl'))
+                ->when($sources !== [], fn ($q) => $filterSources($q, 'cl'))
                 ->selectRaw('1')))
             ->select(['c.assigned_user_id', 'c.first_inbound_at', 'c.closed_at', 'c.status'])
             ->selectSub($responses->whereColumn('conversation_id', 'c.id'), 'first_response');
@@ -313,6 +346,7 @@ final class CommercialStatisticsController
             'advisor_options' => $users->map(fn ($u) => ['id' => $u->public_id, 'name' => $u->display_name])->values(),
             'project_options' => $projects->map(fn ($p) => ['id' => $p->public_id, 'name' => $p->name])->values(),
             'stage_options' => $stages->map(fn ($s) => ['code' => $s->code, 'name' => $s->name, 'category' => $s->category])->values(),
+            'source_options' => $this->sourceOptions($tenantId),
             'current' => $currentTotal + [
                 'by_stage' => array_values($stageCounts),
                 'by_advisor' => $currentByAdvisor,
@@ -325,10 +359,30 @@ final class CommercialStatisticsController
         if ($request->boolean('include_table')) {
             $tableFrom = $allTime ? $toDate->subDay()->startOfMonth()->subMonths(11) : $fromDate;
             $data['table'] = (new CommercialStatisticsTable($tenantId, $tableFrom, $toDate, $advisorId, $advisorOnlyUnassigned))
-                ->build($attributedLeads, $baseLeads, $advisorLabels, $stageId !== null || $projectFilter);
+                ->build($attributedLeads, $baseLeads, $advisorLabels, $stageId !== null || $projectFilter || $sources !== []);
         }
 
         return response()->json(['data' => $data]);
+    }
+
+    /**
+     * Origins that have leads in the tenant, whatever the other filters are.
+     *
+     * @return list<array{code: string, name: string, group: string|null}>
+     */
+    private function sourceOptions(int $tenantId): array
+    {
+        $used = DB::table('leads')->where('tenant_id', $tenantId)->whereNull('deleted_at')->distinct()->pluck('source_channel')
+            ->map(fn (?string $channel): string => strtoupper((string) $channel))->all();
+        $options = [];
+        foreach (self::SOURCES as $code => [$name, $group, $channels]) {
+            $matches = $code === self::OTHER_SOURCE ? array_diff($used, array_merge(...array_column(self::SOURCES, 2))) : array_intersect($used, $channels);
+            if ($matches !== []) {
+                $options[] = ['code' => $code, 'name' => $name, 'group' => $group];
+            }
+        }
+
+        return $options;
     }
 
     /** @param array<string, mixed> $row
