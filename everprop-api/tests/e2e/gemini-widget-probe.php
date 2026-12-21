@@ -305,6 +305,7 @@ final class WidgetEvalProbe
                 'gemini' => $row->model_provider === 'gemini' && $row->model_name === $model,
                 'providerFixture' => $row->model_provider === 'gemini' && $row->model_name === WidgetEvalProviderFixtures::MODEL,
                 'knowledgeUnavailable' => ($trace['knowledge_unavailable'] ?? false) === true,
+                'catalogSnapshotChanged' => in_array('STALE_CATALOG_LOOKUP', $trace['adjusted'] ?? [], true),
                 'retryWaitMs' => $trace['retry_wait_ms'] ?? null,
                 'clockMatched' => $expectedClock === null ? null : CarbonImmutable::parse($row->started_at, 'UTC')->equalTo($expectedClock),
                 'tools' => $tools, 'guard' => array_values(array_filter(array_map($this->code(...), $trace['guard'] ?? []))),

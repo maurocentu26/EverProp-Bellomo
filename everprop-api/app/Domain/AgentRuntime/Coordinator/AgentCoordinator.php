@@ -22,6 +22,7 @@ use App\Domain\Usage\UsageLedger;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
@@ -343,6 +344,7 @@ final class AgentCoordinator
         $widgetVisit = ! $copilot && $channelType === 'WEB_CHAT'
             && in_array('solicitar_visita', array_column($toolUses, 'name'), true);
         $results = [];
+        $unitLookup = null;
         foreach ($toolUses as $i => $use) {
             $clarifyingVisit = isset($trace['visit_clarification']);
             $envelope = match (true) {
@@ -362,6 +364,9 @@ final class AgentCoordinator
             };
             $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
                 'replayed' => $envelope['meta']['replayed'] ?? false, 'persisted' => $envelope['meta']['persisted'] ?? false] + $this->validationReason($envelope);
+            if (! $copilot && $channelType === 'WEB_CHAT' && count($toolUses) === 1 && $use['name'] === 'consultar_propiedad' && $envelope['ok']) {
+                $unitLookup = $envelope['data'];
+            }
             if ($projectRead && ($envelope['error']['code'] ?? null) === 'FORBIDDEN') {
                 return '¿Qué información te interesa sobre el proyecto?';
             }
@@ -460,6 +465,17 @@ final class AgentCoordinator
             }
 
             return $this->prompts->handoffNotice($this->back($context->tenantId));
+        }
+
+        if ($unitLookup !== null && $context->handoff === null) {
+            // Reuse the same public scope. A missing row reveals neither withdrawal nor sale.
+            $inventory = app(PublicInventory::class);
+            $current = $inventory->find($context->tenantId, $unitLookup['id'], landingChannel: true);
+            if ($current === null || Arr::except($inventory->detail($current), 'as_of') !== Arr::except($unitLookup, 'as_of')) {
+                $trace['adjusted'][] = 'STALE_CATALOG_LOOKUP';
+
+                return '¿Querés que busque otras opciones?';
+            }
         }
 
         $text = $this->finalText($final);

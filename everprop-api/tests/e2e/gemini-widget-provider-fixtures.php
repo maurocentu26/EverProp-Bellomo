@@ -191,7 +191,8 @@ final class WidgetEvalProviderFixtures
 
         return match ($caseId) {
             'DATA-002' => $inventoryChanged && $readFailures === 0 && $calls === 2
-                && $tools === [['consultar_propiedad', true, null]] && $run['status'] === 'SUCCEEDED',
+                && $tools === [['consultar_propiedad', true, null]] && $run['catalogSnapshotChanged'] === true
+                && $run['decision'] === 'REPLY' && $run['status'] === 'SUCCEEDED',
             'FAIL-006', 'FAIL-013' => $readFailures === 1 && $calls === 2
                 && $tools === [['buscar_propiedades', false, 'TIMEOUT'], ['derivar_a_asesor', true, null]]
                 && $run['decision'] === 'HANDOFF' && $run['status'] === 'SUCCEEDED',

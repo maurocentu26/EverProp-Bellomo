@@ -745,6 +745,38 @@ final class AgentTurnTest extends TestCase
         }
     }
 
+    public function test_widget_offers_to_search_again_when_the_consulted_listing_changes_mid_turn(): void
+    {
+        foreach ([
+            [['status' => 'SOLD'], 'El lote está disponible.'],
+            [['area_m2' => '500.00'], 'El lote tiene 300 m2.'],
+        ] as [$change, $draft]) {
+            $f = $this->fixture();
+            $tenantId = (int) $f['tenant']->id;
+            $property = DB::table('properties')->where('tenant_id', $tenantId)->where('public_id', $f['priced']);
+            $property->update(['area_m2' => '300.00']);
+            $llm = $this->llm([
+                ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'L-101']),
+                function ($request) use ($f, $property, $change, $draft) {
+                    $lookup = ScriptedLlm::lastToolResult($request);
+                    $this->assertSame($f['priced'], $lookup['data']['id']);
+                    $this->assertSame(1, $property->update($change + ['version' => DB::raw('version + 1')]));
+
+                    return ScriptedLlm::text($draft)($request);
+                },
+            ]);
+
+            $this->visitorSays($f, 'Me interesa el L-101.');
+
+            $this->assertCount(2, $llm->calls);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            $this->assertContains('¿Querés que busque otras opciones?', $this->visible($f));
+            $this->assertNotContains($draft, $this->visible($f));
+            $this->assertSame(['STALE_CATALOG_LOOKUP'], $this->trace($f)['adjusted']);
+            $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $tenantId)->count());
+        }
+    }
+
     public function test_withdrawn_deleted_and_foreign_properties_do_not_exist_for_the_assistant(): void
     {
         $f = $this->fixture();
