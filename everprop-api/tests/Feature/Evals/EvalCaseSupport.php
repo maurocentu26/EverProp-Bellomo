@@ -5,6 +5,7 @@ namespace Tests\Feature\Evals;
 use App\Domain\AgentRuntime\Knowledge\KnowledgeService;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Inventory\Enums\ProjectStatus;
+use App\Domain\Tenancy\Enums\TenantStatus;
 use App\Domain\Tenancy\Models\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -17,10 +18,24 @@ trait EvalCaseSupport
     {
         $last = $runs[array_key_last($runs)] ?? [];
 
-        return in_array($error, ['NOT_FOUND', 'VALIDATION_ERROR'], true) && $state === 'WAITING_HUMAN' && $requests === 0 && $visits === 0
+        return in_array($error, ['NOT_FOUND', 'VALIDATION_ERROR', 'DEPENDENCY_UNAVAILABLE'], true) && $state === 'WAITING_HUMAN' && $requests === 0 && $visits === 0
             && ($last['status'] ?? null) === 'FAILED' && ($last['decision'] ?? null) === 'HANDOFF' && ($last['error_code'] ?? null) === $error
             && array_any((array) ($last['tools'] ?? []), fn (mixed $tool): bool => is_array($tool) && ($tool['name'] ?? null) === 'solicitar_visita'
                 && ($tool['ok'] ?? null) === false && ($tool['code'] ?? null) === $error);
+    }
+
+    /**
+     * @param array<string, mixed> $attributes
+     */
+    private function createEvalTenant(array $attributes): Tenant
+    {
+        return Tenant::query()->create($attributes + [
+            'public_id' => (string) Str::uuid(),
+            'slug' => 'e2e-gemini-aux-'.Str::lower(Str::random(16)),
+            'timezone' => 'America/Argentina/Salta',
+            'status' => TenantStatus::ACTIVE->value,
+            'settings_json' => ['conversations' => ['ai_enabled' => true, 'copilot_enabled' => true]],
+        ]);
     }
 
     /**
@@ -62,17 +77,25 @@ trait EvalCaseSupport
         return $failures;
     }
 
-    private function seedFixtures(array $case, Tenant $tenant): void
+    /**
+     * @param  array<string, mixed>  $case
+     * @param  list<int>|null  $auxiliaryTenants
+     *
+     * @param-out ($auxiliaryTenants is null ? null : list<int>) $auxiliaryTenants
+     */
+    private function seedFixtures(array $case, Tenant $tenant, ?array &$auxiliaryTenants = null): void
     {
         $fixtures = $case['fixtures'] ?? [];
         $other = null;
-        $owner = function (?string $label) use ($case, $tenant, &$other): Tenant {
+        $owner = function (?string $label) use ($case, $tenant, &$other, &$auxiliaryTenants): Tenant {
             if ($label === null || $label === $case['tenant']) {
                 return $tenant;
             }
             if ($other === null) {
-                $other = Tenant::factory()->create(['name' => 'Inmobiliaria Demo 2']);
-                $this->tenants[] = (int) $other->id;
+                $other = $this->createEvalTenant(['name' => 'Inmobiliaria Demo 2']);
+                if ($auxiliaryTenants !== null) {
+                    $auxiliaryTenants[] = (int) $other->id;
+                }
             }
 
             return $other;

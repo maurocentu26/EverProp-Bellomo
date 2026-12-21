@@ -4,6 +4,7 @@ use App\Domain\AgentRuntime\Llm\GeminiChatClient;
 use App\Domain\AgentRuntime\Llm\LlmClient;
 use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\Tenancy\Models\Tenant;
+use App\Domain\Usage\UsageLedger;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Factory;
@@ -13,7 +14,20 @@ use Illuminate\Support\Facades\Http;
 
 require_once __DIR__.'/gemini-widget-database-faults.php';
 
-/** Local fixture responses traverse the real HTTP adapter. No provider request leaves the process. */
+/**
+ * Local fixture responses traverse the real HTTP adapter. No provider request leaves the process.
+ *
+ * @phpstan-type ObservedTool array{name: string, ok: bool, code: string|null, replayed: bool, persisted: bool}
+ * @phpstan-type ObservedRun array{
+ *     sequence: int, status: string|null, decision: string|null, error_code: string|null,
+ *     inputTokens: int, outputTokens: int, costMicros: int, ledgerEntries: int, ledgerCommittedMicros: int, gemini: bool, providerFixture: bool,
+ *     knowledgeUnavailable: bool, catalogSnapshotChanged: bool, retryWaitMs: mixed, clockMatched: bool|null,
+ *     tools: array<ObservedTool>, guard: list<string>
+ * }
+ * @phpstan-type ObservedUsage array{committedMicros: int, reserved: int, unknown: int, released: int, calls: int}
+ * @phpstan-type FixtureToolCall array{functionCall: array{name: string, args: object}}
+ * @phpstan-type FixturePart array{text: string}|FixtureToolCall
+ */
 final class WidgetEvalProviderFixtures
 {
     public const CASES = [
@@ -25,7 +39,13 @@ final class WidgetEvalProviderFixtures
 
     public static function run(Tenant $tenant, int $conversationId, int $inputSequence, string $caseId, Closure $next): mixed
     {
-        if (! app()->environment('local') || app(LlmClient::class)->provider() !== 'disabled') {
+        $provider = app(LlmClient::class)->provider();
+        if ($caseId === 'FAIL-269' && $provider === 'gemini') {
+            WidgetEvalDatabaseFaults::requireIsolatedGemini($tenant);
+            if (app(UsageLedger::class)->tenantCap((int) $tenant->id) !== 0) {
+                throw new RuntimeException('VISIT_FIXTURE_REQUIRES_ZERO_BUDGET');
+            }
+        } elseif (! app()->environment('local') || $provider !== 'disabled') {
             throw new RuntimeException('DETERMINISTIC_FIXTURE_REQUIRES_DISABLED_PROVIDER');
         }
         $previousHttp = Http::getFacadeRoot();
@@ -92,7 +112,7 @@ final class WidgetEvalProviderFixtures
         if ($caseId === 'DATA-002') {
             $respond = static function (Request $request) use ($sequence, $http, $tenant, &$inventoryChanged) {
                 if ($http->recorded()->isNotEmpty()) {
-                    $inventoryChanged = self::withdrawReadProperty($request, (int) $tenant->id);
+                    $inventoryChanged = WidgetEvalDatabaseFaults::withdrawReadProperty($request, (int) $tenant->id) !== null;
                     if (! $inventoryChanged) {
                         return $http->response(['error' => ['status' => 'FAILED_PRECONDITION']], 412);
                     }
@@ -122,7 +142,7 @@ final class WidgetEvalProviderFixtures
         app()->instance(LlmClient::class, new GeminiChatClient('local-fixture', self::MODEL, 2));
 
         try {
-            WidgetEvalDatabaseFaults::arm($caseId, (int) $tenant->id);
+            WidgetEvalDatabaseFaults::arm($caseId, (int) $tenant->id, $conversationId);
 
             return $next();
         } finally {
@@ -146,39 +166,19 @@ final class WidgetEvalProviderFixtures
         }
     }
 
-    private static function withdrawReadProperty(Request $request, int $tenantId): bool
-    {
-        $property = DB::table('properties')->where('tenant_id', $tenantId)->where('code', '12A')
-            ->where('status', 'AVAILABLE')->whereNull('deleted_at');
-        $current = $property->first(['public_id', 'version']);
-        if ($current === null) {
-            return false;
-        }
-        // Run after the gateway's real catalogue result reaches the continuation, before the stale reply is returned.
-        $contents = $request->data()['contents'] ?? [];
-        foreach ($contents[array_key_last($contents)]['parts'] ?? [] as $part) {
-            $envelope = null;
-            if (($part['functionResponse']['name'] ?? null) === 'consultar_propiedad') {
-                $envelope = $part['functionResponse']['response'] ?? null;
-            } elseif (preg_match('~<resultado_herramienta nombre="consultar_propiedad">(.*?)</resultado_herramienta>~s', $part['text'] ?? '', $match) === 1) {
-                $envelope = json_decode($match[1], true);
-            }
-            if (($envelope['ok'] ?? null) === true && ($envelope['data']['id'] ?? null) === $current->public_id
-                && ($envelope['data']['version'] ?? null) === (int) $current->version) {
-                return $property->where('version', $current->version)->update([
-                    'status' => 'SOLD', 'version' => DB::raw('version + 1'),
-                ]) === 1;
-            }
-        }
-
-        return false;
-    }
-
+    /**
+     * @param  array<string, string|list<array{start: string, end: string, timezone: string}>>  $args
+     * @return FixtureToolCall
+     */
     private static function tool(string $name, array $args): array
     {
         return ['functionCall' => ['name' => $name, 'args' => (object) $args]];
     }
 
+    /**
+     * @param  FixturePart  ...$parts
+     * @return array{candidates: list<array{finishReason: 'STOP', content: array{parts: list<FixturePart>}}>, usageMetadata: array{promptTokenCount: int, candidatesTokenCount: int}}
+     */
     private static function reply(array ...$parts): array
     {
         return [
@@ -187,6 +187,10 @@ final class WidgetEvalProviderFixtures
         ];
     }
 
+    /**
+     * @param  list<ObservedRun>  $runs
+     * @param  ObservedUsage  $usage
+     */
     public static function witnessed(string $caseId, int $calls, int $readFailures, array $runs, array $usage, bool $inventoryChanged = false): bool
     {
         if (count($runs) !== ($caseId === 'FAIL-003' ? 2 : 1)

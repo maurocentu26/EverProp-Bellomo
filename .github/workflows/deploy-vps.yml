@@ -30,6 +30,7 @@ on:
           - qa-data
           - qa-runtime
           - qa-ingress
+          - qa-fixtures
       target:
         description: "Servicios a operar"
         required: true
@@ -100,7 +101,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -230,7 +231,18 @@ jobs:
       - name: Empaquetar kit, código e imágenes precompiladas
         run: |
           mkdir -p /tmp/artifacts
-          git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps
+          if [ "$ACTION" = "qa-fixtures" ]; then
+            git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps \
+              everprop-api/tests/e2e/gemini-widget-probe.php \
+              everprop-api/tests/e2e/gemini-widget-provider-fixtures.php \
+              everprop-api/tests/e2e/gemini-widget-provider-failures.php \
+              everprop-api/tests/e2e/gemini-widget-database-faults.php \
+              everprop-api/tests/e2e/gemini-widget-staging-fixtures.php \
+              everprop-api/tests/e2e/gemini-widget-case-worker.php \
+              everprop-api/tests/Feature/Evals/EvalCaseSupport.php
+          else
+            git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps
+          fi
           if [ "$ACTION" = "plan" ] || [ "$ACTION" = "deploy" ]; then
             git archive -o "/tmp/artifacts/code-${SHA}.tar" HEAD everprop-api everprop-public
           fi
@@ -267,7 +279,7 @@ jobs:
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
-            qa-data|qa-runtime|qa-ingress) WORK="/tmp/everprop-staging-${ACTION}" ;;
+            qa-data|qa-runtime|qa-ingress|qa-fixtures) WORK="/tmp/everprop-staging-${ACTION}" ;;
           esac
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
@@ -301,6 +313,10 @@ jobs:
               ;;
             qa-ingress)
               RUN_SCRIPT=deploy/vps/staging-gemini-ingress.sh
+              ARGS=""
+              ;;
+            qa-fixtures)
+              RUN_SCRIPT=deploy/vps/staging-gemini-fixtures.sh
               ARGS=""
               ;;
           esac
