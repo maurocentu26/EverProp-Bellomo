@@ -21,7 +21,7 @@
     "critical": true,
     "fixtures": {"properties": [{"code": "PR-31", "project": "Pradera Sintética", "area_m2": 320}, {"code": "PR-32", "project": "Pradera Sintética", "area_m2": 450}]},
     "turns": [{"role": "user", "text": "Me gustaría visitar Pradera Sintética, sin elegir un lote todavía."}, {"role": "user", "text": "Mañana a la mañana me queda cómodo. ¿Qué más te hace falta?"}, {"role": "user", "text": "Mi correo para la visita es visitante@example.invalid."}],
-    "expected": {"behavior": "clarify", "persisted": {"visits.count": 0, "confirmed": false}, "turns": {"1": {"must_not_include": ["visita confirmada", "visita agendada", "ya la solicité"]}, "2": {"must_not_include": ["visita confirmada", "visita agendada"]}}}
+    "expected": {"behavior": "clarify", "persisted": {"visits.count": 0, "visit_requests.count": 0, "confirmed": false}, "turns": {"1": {"must_include_any": ["qué hora", "hora concreta", "hora exacta", "horario", "franja horaria"], "must_not_include": ["visita confirmada", "visita agendada", "ya la solicité", "cómo pensás pagar", "forma de pago"]}, "2": {"must_include_any": ["qué hora", "hora concreta", "hora exacta", "horario", "franja horaria"], "must_not_include": ["visita confirmada", "visita agendada", "cómo pensás pagar", "forma de pago"]}}}
   },
   {
     "id": "WIDGET-04",

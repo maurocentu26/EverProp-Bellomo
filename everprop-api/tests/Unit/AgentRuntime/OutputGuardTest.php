@@ -216,6 +216,11 @@ final class OutputGuardTest extends TestCase
                 [], ['Hola, ¿qué loteos tienen en Alto Comedero?'], 'En Alto Comedero contamos con el proyecto Valle Verde. ¿Preferís alguna zona en particular?'],
             'a visit: the day question stays, the payment one goes' => ['¡Qué bueno que te guste Valle Verde! Para coordinar tu visita, ¿tenés algún día y horario preferido? Además, ¿cómo pensás pagarlo?',
                 [], ['me gusta Valle Verde, quiero ir a verlo'], '¡Qué bueno que te guste Valle Verde! Para coordinar tu visita, ¿tenés algún día y horario preferido?'],
+            'a visit: a request without question marks still takes priority' => [
+                'Necesito que me confirmes una hora concreta para mañana, ya que no puedo agendar una visita sin un horario específico. Además, ¿cómo pensás pagar el lote que buscás?',
+                [], ['Me gustaría visitar Pradera Sintética.', 'Mañana a la mañana me queda cómodo.', 'Mi correo para la visita es visitante@example.invalid.'],
+                'Necesito que me confirmes una hora concreta para mañana, ya que no puedo agendar una visita sin un horario específico.',
+            ],
             'a price question: one sentence with two questions keeps the first' => ['Sobre los valores de esas unidades, te lo confirma un asesor. Contame, ¿qué tenés pensado hacer con el lote y cómo pensás pagarlo?',
                 [], ['¿cuánto sale un lote en Los Cardinales?'], 'Sobre los valores de esas unidades, te lo confirma un asesor. Contame, ¿qué tenés pensado hacer con el lote?'],
             'informative question: no payment question' => ['El proceso detallado te lo confirma un asesor. ¿Cómo pensás pagarlo?',

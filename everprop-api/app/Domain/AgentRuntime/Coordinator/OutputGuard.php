@@ -439,6 +439,7 @@ final class OutputGuard
     private function isQuestion(string $sentence): bool
     {
         return str_contains($sentence, '?')
+            || preg_match('/^(?:necesito|preciso|me\s++hace\s++falta)\s++que\s++(?:me\s++)?+(?:confirmes|indiques|digas|pases|des|compartas)\b/iu', $sentence) === 1
             || preg_match('/^(?:\p{L}++,?\s++)?+(?:contame|cont[aá]nos|decime|me\s++cont[aá]s|me\s++dec[ií]s)\b/iu', $sentence) === 1;
     }
 
