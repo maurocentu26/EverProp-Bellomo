@@ -45,7 +45,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(StartSession::class, StartRevocableSession::class);
         $this->app->singleton(TransportRegistry::class);
-        // Explicit rates and budget are required; Gemini additionally permits an opted-in staging deployment.
+        // Explicit rates and budget are required; Gemini additionally permits an opted-in staging or production deployment.
         if (config('agent.llm_provider') === 'openai') {
             config(['agent.input_micros_per_token' => (float) config('services.openai.input_rate'),
                 'agent.output_micros_per_token' => (float) config('services.openai.output_rate')]);
