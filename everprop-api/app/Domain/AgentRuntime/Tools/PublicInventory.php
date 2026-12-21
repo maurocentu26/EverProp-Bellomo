@@ -135,6 +135,8 @@ final class PublicInventory
         $projects = (clone $baseQuery)
             ->whereNotNull('pr.id')
             ->select(['pr.public_id as project_id', 'pr.name as project', 'p.city', 'p.neighborhood', 'p.category', 'p.operation'])
+            ->selectRaw('MIN(CASE WHEN p.area_m2 > 0 THEN p.area_m2 END) OVER (PARTITION BY pr.id, p.category, p.operation) AS area_m2_min')
+            ->selectRaw('MAX(CASE WHEN p.area_m2 > 0 THEN p.area_m2 END) OVER (PARTITION BY pr.id, p.category, p.operation) AS area_m2_max')
             ->distinct()
             ->orderBy('pr.name')
             ->orderBy('p.city')
@@ -146,6 +148,8 @@ final class PublicInventory
             ->map(static fn (object $row): array => [
                 'project_id' => $row->project_id,
                 'project' => $row->project,
+                'area_m2_min' => $row->area_m2_min,
+                'area_m2_max' => $row->area_m2_max,
                 'city' => $row->city,
                 'neighborhood' => $row->neighborhood,
                 'category' => $row->category,

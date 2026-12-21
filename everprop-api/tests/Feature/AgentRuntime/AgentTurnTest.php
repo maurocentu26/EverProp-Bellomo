@@ -54,6 +54,35 @@ final class AgentTurnTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_hallucinated_contact_coordinates_trigger_a_question_instead_of_writes(): void
+    {
+        foreach (['registrar_contacto', 'solicitar_visita'] as $tool) {
+            $f = $this->fixture();
+            $zone = 'America/Argentina/Jujuy';
+            $start = CarbonImmutable::now($zone)->addDay()->setTime(10, 0);
+            $request = ['contact_phone' => '+1 202 555 0168'];
+            if ($tool === 'solicitar_visita') {
+                $request += ['unit_code' => 'L-101', 'preferred_slots' => [[
+                    'start' => $start->format('Y-m-d\TH:i'), 'end' => $start->addHour()->format('Y-m-d\TH:i'), 'timezone' => $zone,
+                ]]];
+            }
+
+            $this->llm([ScriptedLlm::tool($tool, $request), ScriptedLlm::text('Ya tengo tu teléfono del chat.')]);
+            $this->visitorSays($f, $tool === 'solicitar_visita' ? 'Quiero visitar el lote L-101 mañana a las 10.' : 'Quiero que anotes mi consulta.');
+
+            $this->assertSame('VALIDATION_ERROR', $this->trace($f)['tools'][0]['code']);
+            $this->assertStringContainsString('teléfono', last($this->visible($f)));
+            $this->assertStringNotContainsString('0168', last($this->visible($f)));
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            foreach (['tool_executions', 'leads', 'visit_requests'] as $table) {
+                $this->assertSame(0, DB::table($table)->where('tenant_id', $f['tenant']->id)->count());
+            }
+            $this->assertNull(DB::table('contacts')->where('tenant_id', $f['tenant']->id)->value('phone_e164'));
+            $state = json_decode((string) DB::table('chatbot_sessions')->where('tenant_id', $f['tenant']->id)->value('state_json'), true);
+            $this->assertArrayNotHasKey('contact_confirmation', $state);
+        }
+    }
+
     public function test_a_registration_claim_without_a_mutation_is_not_delivered(): void
     {
         foreach (['Ya registré tu interés para que avancemos.', 'Esa solicitud queda registrada en el sistema.',
@@ -1177,7 +1206,7 @@ final class AgentTurnTest extends TestCase
     {
         $f = $this->fixture();
         $gateway = app(ToolGateway::class);
-        $context = $this->context($f);
+        $context = $this->context($f, input: 'Mi correo es ana@example.test');
         $tz = 'America/Argentina/Jujuy';
         $tomorrow = CarbonImmutable::now($tz)->addDay()->setTime(10, 0);
         $slot = fn (CarbonImmutable $start, string $zone = 'America/Argentina/Jujuy') => ['start' => $start->format('Y-m-d\TH:i'), 'end' => $start->addHour()->format('Y-m-d\TH:i'), 'timezone' => $zone];
@@ -1214,7 +1243,7 @@ final class AgentTurnTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
         $f = $this->fixture();
         $f['tenant']->update(['timezone' => 'America/Argentina/Jujuy']);
-        $context = $this->context($f);
+        $context = $this->context($f, input: 'Mi correo es visita@example.test');
         $gateway = app(ToolGateway::class);
         $args = ['property_id' => $f['priced'], 'contact_email' => 'visita@example.test', 'preferred_slots' => [[
             'start' => '2030-01-09T10:00'.$offset, 'end' => '2030-01-09T11:00'.$offset, 'timezone' => $zone,
@@ -1243,7 +1272,7 @@ final class AgentTurnTest extends TestCase
     {
         $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
         $f = $this->fixture();
-        $context = $this->context($f);
+        $context = $this->context($f, input: 'Mi correo es visita@example.test');
         $gateway = app(ToolGateway::class);
         $schema = collect($gateway->definitions())->firstWhere('name', 'solicitar_visita')['input_schema']['properties']['preferred_slots']['items']['properties'];
         $this->assertArrayNotHasKey('format', $schema['start'], 'RFC3339 date-time requires an offset, while this tool takes local time');
@@ -1262,7 +1291,7 @@ final class AgentTurnTest extends TestCase
     {
         $f = $this->fixture();
         $gateway = app(ToolGateway::class);
-        $context = $this->context($f);
+        $context = $this->context($f, input: 'Mi correo es ana@example.test');
         $start = CarbonImmutable::now('America/Argentina/Jujuy')->addDays(2)->setTime(9, 0);
         $request = fn (string $property, int $hour) => $gateway->execute($context, 'solicitar_visita', ['property_id' => $property, 'contact_email' => 'ana@example.test',
             'preferred_slots' => [['start' => $start->setTime($hour, 0)->format('Y-m-d\TH:i'), 'end' => $start->setTime($hour + 1, 0)->format('Y-m-d\TH:i'), 'timezone' => 'America/Argentina/Jujuy']]]);
@@ -2423,7 +2452,14 @@ final class AgentTurnTest extends TestCase
         DB::table('properties')->insert([
             'tenant_id' => $t, 'project_id' => $colinas, 'public_id' => (string) Str::uuid(),
             'code' => '74-CP2-1', 'title' => 'Lote 74-CP2-1', 'operation' => 'SALE', 'category' => 'LOT',
-            'status' => 'AVAILABLE', 'price' => '14500000.00', 'currency_code' => 'ARS',
+            'status' => 'AVAILABLE', 'price' => '14500000.00', 'currency_code' => 'ARS', 'area_m2' => '300.00',
+            'city' => 'Palpalá', 'province' => 'Jujuy', 'neighborhood' => 'Alto Padilla',
+            'updated_at' => $older->format('Y-m-d H:i:s.v'),
+        ]);
+        DB::table('properties')->insert([
+            'tenant_id' => $t, 'project_id' => $colinas, 'public_id' => (string) Str::uuid(),
+            'code' => '74-CP2-2', 'title' => 'Lote 74-CP2-2', 'operation' => 'SALE', 'category' => 'LOT',
+            'status' => 'AVAILABLE', 'area_m2' => '412.00',
             'city' => 'Palpalá', 'province' => 'Jujuy', 'neighborhood' => 'Alto Padilla',
             'updated_at' => $older->format('Y-m-d H:i:s.v'),
         ]);
@@ -2435,7 +2471,7 @@ final class AgentTurnTest extends TestCase
             'updated_at' => $older->format('Y-m-d H:i:s.v'),
         ]);
 
-        $reply = 'Trabajamos lotes en Huasi Sintético (San Salvador de Jujuy, Reyes), Colinas Sintético (Palpalá, Alto Padilla) y en Yala (Lozano). Si querés, contame si preferís alguna zona o un presupuesto aproximado para orientarte mejor.';
+        $reply = 'Trabajamos lotes en Huasi Sintético (San Salvador de Jujuy, Reyes), Colinas Sintético (Palpalá, Alto Padilla) y en Yala (Lozano). En Colinas Sintético hay lotes de 300 a 412 m². Si querés, contame si preferís alguna zona o un presupuesto aproximado para orientarte mejor.';
         $llm = $this->llm([
             ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
             function (array $request) use ($reply) {
@@ -2444,6 +2480,9 @@ final class AgentTurnTest extends TestCase
                 $this->assertSame(['Huasi Sintético'], array_values(array_unique(array_column($data['items'], 'project'))));
                 $this->assertSame(['Colinas Sintético', 'Huasi Sintético', 'Yala'], array_column($data['projects'], 'project'));
                 $this->assertContains('Alto Padilla', array_column($data['zones'], 'neighborhood'));
+                $this->assertSame('300.00', $data['projects'][0]['area_m2_min']);
+                $this->assertSame('412.00', $data['projects'][0]['area_m2_max']);
+                $this->assertStringNotContainsString('73-AP1-', json_encode($data, JSON_THROW_ON_ERROR));
 
                 return ScriptedLlm::text($reply)($request);
             },
@@ -2456,13 +2495,14 @@ final class AgentTurnTest extends TestCase
         $this->assertSame([], $this->trace($f)['guard']);
         $this->assertCount(2, $llm->calls);
 
-        // An ungrounded unit code in a general reply is still blocked by OutputGuard.
+        // Project replies never repeat even a valid unit code the visitor named.
         $this->llm([
-            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
-            ScriptedLlm::text('Tenemos lotes en Colinas Sintético como el 99-FAKE.'),
+            ScriptedLlm::tool('buscar_propiedades', ['project' => 'Colinas Sintético', 'category' => 'LOT']),
+            ScriptedLlm::text('En Colinas Sintético hay lotes desde 300 m². El código es 74-CP2-1.'),
         ]);
-        $this->visitorSays($f, 'solo quería saber qué tienen');
-        $this->assertSame(['UNSUPPORTED_UNIT'], $this->trace($f)['guard']);
+        $this->visitorSays($f, '¿Cuánto miden los lotes de Colinas Sintético? Yo vi el 74-CP2-1.');
+        $trace = $this->trace($f);
+        $this->assertContains('UNIT_CODE', $trace['guard'], json_encode($trace, JSON_THROW_ON_ERROR));
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
     }
 
@@ -2878,11 +2918,11 @@ final class AgentTurnTest extends TestCase
      *
      * @param  array<string, mixed>  $f
      */
-    private function context(array &$f, int $epochOffset = 0): ToolContext
+    private function context(array &$f, int $epochOffset = 0, string $input = 'Hola'): ToolContext
     {
         config(['conversations.ai_enabled' => true]);
         $this->llm([ScriptedLlm::text('Hola')]);
-        $this->visitorSays($f, 'Hola');
+        $this->visitorSays($f, $input);
         $c = $this->state($f);
 
         return new ToolContext((int) $f['tenant']->id, (int) $c->id, (int) $c->contact_id, (int) $c->channel_account_id, 'WEB_CHAT',

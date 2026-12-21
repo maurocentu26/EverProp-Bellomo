@@ -101,13 +101,16 @@ final class AgentCoordinator
                 $result = $this->tools->execute($context, $confirmed['tool'], $confirmed['arguments']);
                 $trace['tools'][] = ['name' => $confirmed['tool'], 'ok' => $result['ok'], 'code' => $result['error']['code'] ?? null,
                     'replayed' => $result['meta']['replayed'] ?? false, 'persisted' => $result['meta']['persisted'] ?? false];
-                if (! $result['ok']) {
+                if ($result['ok']) {
+                    $back = $this->back($tenantId);
+                    $text = $back === null
+                        ? '¡Listo! Ya guardé tu consulta. Un asesor se va a comunicar con vos a la brevedad. ¿Te puedo ayudar en algo más?'
+                        : "¡Listo! Ya guardé tu consulta. Ahora estamos fuera del horario de atención: un asesor se va a comunicar con vos {$back}. ¿Te puedo ayudar en algo más?";
+                } elseif ($context->contactQuestion !== null) {
+                    $text = $context->contactQuestion;
+                } else {
                     return $this->failToHuman($context, $result['error']['code'], $trace, $usage);
                 }
-                $back = $this->back($tenantId);
-                $text = $back === null
-                    ? '¡Listo! Ya guardé tu consulta. Un asesor se va a comunicar con vos a la brevedad. ¿Te puedo ayudar en algo más?'
-                    : "¡Listo! Ya guardé tu consulta. Ahora estamos fuera del horario de atención: un asesor se va a comunicar con vos {$back}. ¿Te puedo ayudar en algo más?";
             } else {
                 $text = $this->converse($context, (string) $conversation->channel_type, $trace, $usage);
             }
@@ -573,7 +576,7 @@ final class AgentCoordinator
             }
             foreach ($data[$group] as $summary) {
                 if (is_array($summary)) {
-                    $trace['facts'][] = array_intersect_key($summary, array_flip(['project', 'city', 'neighborhood', 'category'])) + ['summary_only' => true];
+                    $trace['facts'][] = array_intersect_key($summary, array_flip(['project', 'city', 'neighborhood', 'category', 'area_m2_min', 'area_m2_max'])) + ['summary_only' => true];
                 }
             }
         }
@@ -690,7 +693,9 @@ final class AgentCoordinator
         $candidates = $this->guard->codeCandidates($text);
         $codes = [...array_filter(array_map(fn (array $f): string => trim((string) ($f['code'] ?? '')), $facts)),
             ...($candidates === [] ? [] : DB::table('properties')->where('tenant_id', $context->tenantId)->whereIn('code', $candidates)->pluck('code')->all())];
-        if ($this->guard->namesUnitCode($text, array_map('strval', $codes), (string) (last($visitor) ?: ''))) {
+        $projectOverview = array_any($facts, fn (array $f): bool => array_key_exists('area_m2_min', $f));
+        $lastVisitorMessage = $projectOverview ? '' : (string) (last($visitor) ?: '');
+        if ($this->guard->namesUnitCode($text, array_map('strval', $codes), $lastVisitorMessage)) {
             $violations[] = 'UNIT_CODE';
         }
 
