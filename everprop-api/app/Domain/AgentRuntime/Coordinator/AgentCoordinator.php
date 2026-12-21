@@ -101,13 +101,16 @@ final class AgentCoordinator
                 $result = $this->tools->execute($context, $confirmed['tool'], $confirmed['arguments']);
                 $trace['tools'][] = ['name' => $confirmed['tool'], 'ok' => $result['ok'], 'code' => $result['error']['code'] ?? null,
                     'replayed' => $result['meta']['replayed'] ?? false, 'persisted' => $result['meta']['persisted'] ?? false];
-                if (! $result['ok']) {
+                if ($result['ok']) {
+                    $back = $this->back($tenantId);
+                    $text = $back === null
+                        ? '¡Listo! Ya guardé tu consulta. Un asesor se va a comunicar con vos a la brevedad. ¿Te puedo ayudar en algo más?'
+                        : "¡Listo! Ya guardé tu consulta. Ahora estamos fuera del horario de atención: un asesor se va a comunicar con vos {$back}. ¿Te puedo ayudar en algo más?";
+                } elseif ($context->contactQuestion !== null) {
+                    $text = $context->contactQuestion;
+                } else {
                     return $this->failToHuman($context, $result['error']['code'], $trace, $usage);
                 }
-                $back = $this->back($tenantId);
-                $text = $back === null
-                    ? '¡Listo! Ya guardé tu consulta. Un asesor se va a comunicar con vos a la brevedad. ¿Te puedo ayudar en algo más?'
-                    : "¡Listo! Ya guardé tu consulta. Ahora estamos fuera del horario de atención: un asesor se va a comunicar con vos {$back}. ¿Te puedo ayudar en algo más?";
             } else {
                 $text = $this->converse($context, (string) $conversation->channel_type, $trace, $usage);
             }

@@ -3,6 +3,7 @@
 namespace App\Domain\AgentRuntime\Tools;
 
 use App\Domain\Conversations\Services\InboundMessageService;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -70,15 +71,99 @@ final class ContactDetails
         // Include messages whose agent job was superseded: the request exists before any model run.
         $first = (int) $registered + 1;
 
-        return self::requestsPhoneContact(DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
-            ->whereBetween('sequence', [$first, $context->inputSequence])
-            ->where('direction', 'INBOUND')->where('sender_type', 'CONTACT')->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)
+        return self::requestsPhoneContact($this->visitorMessages($context)->where('sequence', '>=', $first)
+            ->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)
             ->orderByDesc('sequence')->pluck('text_body')->map(fn ($text): string => (string) $text)->all());
+    }
+
+    /** @param array<string, mixed> $arguments */
+    public function assertEvidence(ToolContext $context, array $arguments): void
+    {
+        $phone = isset($arguments['contact_phone']) ? $this->digits($arguments['contact_phone']) : null;
+        $emailPattern = isset($arguments['contact_email']) ? '/(?<![\p{L}\p{N}\p{M}.!#$%&\'*+\/=?^_`{|}~@-])'
+            .preg_quote(strtolower($arguments['contact_email']), '/').'(?![\p{L}\p{N}\p{M}_@-]|\.+[\p{L}\p{N}\p{M}_-])/u' : null;
+        if ($phone !== null && '+'.$phone === $this->whatsAppPhone($context)) {
+            $phone = null;
+        }
+        if ($phone === null && $emailPattern === null) {
+            return;
+        }
+
+        $messages = $this->visitorMessages($context)->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)
+            ->whereNotNull('text_body')->orderByDesc('sequence')->select('text_body')->cursor();
+        foreach ($messages as $message) {
+            if ($phone !== null && $this->mentionsPhone($message->text_body, $phone)) {
+                $phone = null;
+            }
+            if ($emailPattern !== null && preg_match($emailPattern, strtolower($message->text_body)) === 1) {
+                $emailPattern = null;
+            }
+            if ($phone === null && $emailPattern === null) {
+                return;
+            }
+        }
+
+        $context->contactQuestion = match (true) {
+            $phone !== null && $emailPattern !== null => '¿A qué teléfono o correo te podemos contactar?',
+            $phone !== null => '¿A qué teléfono te podemos contactar?',
+            default => '¿A qué correo te podemos escribir?',
+        };
+        throw new ToolError('VALIDATION_ERROR', $context->contactQuestion);
+    }
+
+    public function whatsAppPhone(ToolContext $context): ?string
+    {
+        if ($context->channelType !== 'WHATSAPP') {
+            return null;
+        }
+
+        // The identity attached to an inbound message comes from the channel, independently of CRM phones.
+        $sender = $this->visitorMessages($context)->join('contact_identities as ci', fn ($join) => $join
+            ->on('ci.id', '=', 'messages.contact_identity_id')->on('ci.tenant_id', '=', 'messages.tenant_id'))
+            ->where('ci.contact_id', $context->contactId)->where('ci.channel_type', 'WHATSAPP')
+            ->orderByDesc('messages.sequence')->value('ci.provider_user_id');
+
+        return is_string($sender) && preg_match('/\A[1-9][0-9]{7,14}\z/', $sender) === 1 ? '+'.$sender : null;
+    }
+
+    private function visitorMessages(ToolContext $context): Builder
+    {
+        return DB::table('messages')->where('messages.tenant_id', $context->tenantId)->where('messages.conversation_id', $context->conversationId)
+            ->where('messages.channel_account_id', $context->channelAccountId)->where('messages.sequence', '<=', $context->inputSequence)
+            ->where('messages.direction', 'INBOUND')->where('messages.sender_type', 'CONTACT');
+    }
+
+    private function mentionsPhone(string $message, string $digits): bool
+    {
+        // Compare complete number tokens. Comparing digits after stripping punctuation from the whole message
+        // would accept a suffix of a longer number or concatenate numbers from separate parts of a message.
+        preg_match_all('/\+?(?:\([0-9]++\)|[0-9]++)(?:[\h.-]*+(?:\([0-9]++\)|[0-9]++))*+/u', $message, $matches, PREG_OFFSET_CAPTURE);
+        foreach ($matches[0] as [$number, $offset]) {
+            if ($digits !== $this->digits($number) || preg_match('/\A(?:\d{4}[.-]\d{1,2}[.-]\d{1,2}|\d{1,2}[.-]\d{1,2}[.-]\d{4})\z/', $number) === 1) {
+                continue;
+            }
+            $before = substr($message, 0, $offset);
+            $after = substr($message, $offset + strlen($number));
+            if (preg_match('/[\p{L}\p{N}\p{M}@+$-]\z|\b(?:d\.?\h*n\.?\h*i\.?|documento|c[eé]dula)\h*(?:(?:es|nro\.?|n[uú]m(?:ero)?\.?|n[°º])\h*)?[:#=]?\h*\z/iu', $before) === 0
+                && preg_match('/\A(?:[\p{L}\p{N}\p{M}@+]|-[\p{L}\p{N}\p{M}])/u', $after) === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function digits(string $phone): string
+    {
+        return (string) preg_replace('/[^0-9]/', '', $phone);
     }
 
     /** @param array<string, mixed> $arguments */
     public function assertReachable(ToolContext $context, array $arguments): void
     {
+        if (! isset($arguments['contact_phone']) && ! isset($arguments['contact_email']) && $this->whatsAppPhone($context) !== null) {
+            return;
+        }
         $contact = DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->first(['phone_e164', 'email', 'profile_json']);
         $declared = isset((json_decode((string) $contact?->profile_json, true) ?: [])['declared_phone']);
         if ($contact?->phone_e164 === null && $contact?->email === null && ! $declared && ! isset($arguments['contact_phone']) && ! isset($arguments['contact_email'])) {
@@ -89,7 +174,7 @@ final class ContactDetails
     /** Only unambiguous international numbers (+CC... or 54...) become E.164. */
     public function e164(string $raw): ?string
     {
-        $digits = (string) preg_replace('/\D/', '', $raw);
+        $digits = $this->digits($raw);
         $international = str_starts_with(trim($raw), '+') || str_starts_with($digits, '54');
         if (! $international || str_starts_with($digits, '0') || strlen($digits) < 10 || strlen($digits) > 15) {
             return null;

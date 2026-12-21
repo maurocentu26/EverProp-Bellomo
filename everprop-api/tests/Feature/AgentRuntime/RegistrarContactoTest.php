@@ -3,9 +3,11 @@
 namespace Tests\Feature\AgentRuntime;
 
 use App\Domain\AgentRuntime\Coordinator\AgentCoordinator;
+use App\Domain\AgentRuntime\Jobs\RunAgentJob;
 use App\Domain\AgentRuntime\Tools\ContactConfirmation;
 use App\Domain\AgentRuntime\Tools\ToolContext;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
+use App\Domain\Conversations\Jobs\DispatchOutboundJob;
 use App\Domain\Conversations\Notifications\ConversationNeedsAttention;
 use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\Identity\Enums\RoleCode;
@@ -13,6 +15,7 @@ use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Feature\Conversations\ConversationTestSupport;
 use Tests\TestCase;
@@ -37,9 +40,9 @@ final class RegistrarContactoTest extends TestCase
     }
 
     /** @return array{tenant: Tenant, advisor: User, conversation_id: int, contact_id: int, channel_id: int, public_id: string, run_id: int} */
-    private function setupConversation(): array
+    private function setupConversation(string $input = 'Hola', ?string $whatsAppSender = null): array
     {
-        ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration('WEB');
+        ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration($whatsAppSender === null ? 'WEB' : 'META');
         $this->tenants[] = (int) $tenant->id;
         $tenant->update(['settings_json' => ['conversations' => ['ai_enabled' => true]]]);
 
@@ -75,39 +78,64 @@ final class RegistrarContactoTest extends TestCase
             'status' => 'ACTIVE',
         ]);
 
-        $contactId = (int) DB::table('contacts')->insertGetId([
-            'tenant_id' => $tenant->id,
-            'public_id' => (string) Str::uuid(),
-            'display_name' => 'Visitante Web',
-            'first_seen_at' => now(),
-            'last_seen_at' => now(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        if ($whatsAppSender === null) {
+            $contactId = (int) DB::table('contacts')->insertGetId([
+                'tenant_id' => $tenant->id,
+                'public_id' => (string) Str::uuid(),
+                'display_name' => 'Visitante Web',
+                'first_seen_at' => now(),
+                'last_seen_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
 
-        $channelId = (int) DB::table('channel_accounts')->insertGetId([
-            'tenant_id' => $tenant->id,
-            'integration_id' => $integration,
-            'public_id' => (string) Str::uuid(),
-            'channel_type' => 'WEB_CHAT',
-            'provider_account_id' => 'web-test',
-            'display_name' => 'Web Chat',
-        ]);
+            $channelId = (int) DB::table('channel_accounts')->insertGetId([
+                'tenant_id' => $tenant->id,
+                'integration_id' => $integration,
+                'public_id' => (string) Str::uuid(),
+                'channel_type' => 'WEB_CHAT',
+                'provider_account_id' => 'web-test',
+                'display_name' => 'Web Chat',
+            ]);
 
-        $convPublicId = (string) Str::uuid();
-        $conversationId = (int) DB::table('conversations')->insertGetId([
-            'tenant_id' => $tenant->id,
-            'public_id' => $convPublicId,
-            'contact_id' => $contactId,
-            'channel_account_id' => $channelId,
-            'provider_thread_id' => 'web:'.$convPublicId,
-            'status' => 'OPEN',
-            'bot_mode' => 'BOT_FIRST',
-            'control_state' => 'AI_ACTIVE',
-            'control_epoch' => 1,
-            'next_sequence' => 2,
-            'last_activity_at' => now(),
-        ]);
+            $convPublicId = (string) Str::uuid();
+            $conversationId = (int) DB::table('conversations')->insertGetId([
+                'tenant_id' => $tenant->id,
+                'public_id' => $convPublicId,
+                'contact_id' => $contactId,
+                'channel_account_id' => $channelId,
+                'provider_thread_id' => 'web:'.$convPublicId,
+                'status' => 'OPEN',
+                'bot_mode' => 'BOT_FIRST',
+                'control_state' => 'AI_ACTIVE',
+                'control_epoch' => 1,
+                'next_sequence' => 2,
+                'last_activity_at' => now(),
+            ]);
+
+            $inputMsgId = (int) DB::table('messages')->insertGetId([
+                'tenant_id' => $tenant->id,
+                'conversation_id' => $conversationId,
+                'channel_account_id' => $channelId,
+                'sequence' => 1,
+                'direction' => 'INBOUND',
+                'sender_type' => 'CONTACT',
+                'message_type' => 'TEXT',
+                'text_body' => $input,
+                'occurred_at' => now(),
+            ]);
+        } else {
+            Queue::fake([RunAgentJob::class, DispatchOutboundJob::class]);
+            config(['services.meta.app_secret' => self::APP_SECRET]);
+            $phoneId = 'PN-EVP327-'.$tenant->id;
+            $channelId = $this->whatsappChannel((int) $tenant->id, $integration, $phoneId);
+            $this->postWebhook($this->waPayload($phoneId, [$this->waText('wamid.evp327', $input, $whatsAppSender)]))->assertOk();
+            $conversation = DB::table('conversations')->where('tenant_id', $tenant->id)->where('channel_account_id', $channelId)->first();
+            $conversationId = (int) $conversation->id;
+            $convPublicId = (string) $conversation->public_id;
+            $contactId = (int) $conversation->contact_id;
+            $inputMsgId = (int) DB::table('messages')->where('tenant_id', $tenant->id)->where('conversation_id', $conversationId)->value('id');
+        }
 
         $sessionId = (int) DB::table('chatbot_sessions')->insertGetId([
             'tenant_id' => $tenant->id,
@@ -123,18 +151,6 @@ final class RegistrarContactoTest extends TestCase
             'status' => 'ACTIVE',
             'started_at' => now(),
             'last_activity_at' => now(),
-        ]);
-
-        $inputMsgId = (int) DB::table('messages')->insertGetId([
-            'tenant_id' => $tenant->id,
-            'conversation_id' => $conversationId,
-            'channel_account_id' => $channelId,
-            'sequence' => 1,
-            'direction' => 'INBOUND',
-            'sender_type' => 'CONTACT',
-            'message_type' => 'TEXT',
-            'text_body' => 'Hola',
-            'occurred_at' => now(),
         ]);
 
         $runId = (int) DB::table('chatbot_runs')->insertGetId([
@@ -205,7 +221,7 @@ final class RegistrarContactoTest extends TestCase
         $this->assertStringNotContainsString('Teléfono:', $summary);
 
         // Tenant 2 must remain isolated and likewise avoid reading unsubmitted profile data.
-        $otherSetup = $this->setupConversation();
+        $otherSetup = $this->setupConversation('Mi número es +54 9 388 444-5555');
         $otherTenantId = (int) $otherSetup['tenant']->id;
         DB::table('contacts')->where('tenant_id', $otherTenantId)->where('id', $otherSetup['contact_id'])
             ->update(['display_name' => 'Tenant Dos Secreto', 'email' => 'tenant2@example.test']);
@@ -229,7 +245,7 @@ final class RegistrarContactoTest extends TestCase
 
     public function test_free_text_contact_and_handoff_summaries_do_not_repeat_a_third_partys_contact(): void
     {
-        $setup = $this->setupConversation();
+        $setup = $this->setupConversation('Mi número es +54 9 388 555-0155');
         $tenantId = (int) $setup['tenant']->id;
         $context = new ToolContext($tenantId, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
             'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
@@ -266,42 +282,45 @@ final class RegistrarContactoTest extends TestCase
         $this->assertSame('+5493885550155', DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])->value('phone_e164'));
     }
 
-    public function test_contact_confirmation_includes_whatsapp_sender_phone_even_if_unsubmitted(): void
+    public function test_contact_confirmation_uses_whatsapp_identity_even_if_the_crm_phone_is_different(): void
     {
-        $setup = $this->setupConversation();
-        $tenantId = (int) $setup['tenant']->id;
-        $context = new ToolContext(
-            $tenantId,
-            $setup['conversation_id'],
-            $setup['contact_id'],
-            $setup['channel_id'],
-            'WHATSAPP',
-            $setup['run_id'],
-            1,
-            1,
-            (string) Str::uuid()
-        );
+        foreach ([true, false] as $explicit) {
+            $setup = $this->setupConversation('Hola', '12025550109');
+            $tenantId = (int) $setup['tenant']->id;
+            $context = new ToolContext($tenantId, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+                'WHATSAPP', $setup['run_id'], 1, 1, (string) Str::uuid());
+            DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $context->contactId)
+                ->update(['phone_e164' => '+12025550121']);
 
-        // Pre-fill the contact with existing data.
-        DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])
-            ->update([
-                'phone_e164' => '+5493881112222',
-            ]);
+            $gateway = app(ToolGateway::class);
+            $confirmation = app(ContactConfirmation::class);
+            $this->assertSame('VALIDATION_ERROR',
+                $gateway->execute($context, 'registrar_contacto', ['contact_phone' => '+12025550121'])['error']['code']);
+            $this->assertNull($confirmation->summary($context));
 
-        $gateway = app(ToolGateway::class);
-        $service = app(ContactConfirmation::class);
+            $context = $this->appendInput($context, 'Anotá mi consulta.');
+            $arguments = $explicit ? ['contact_phone' => '+12025550109'] : [];
+            $this->assertFalse($gateway->execute($context, 'registrar_contacto', $arguments)['ok']);
+            $summary = $confirmation->summary($context);
+            $this->assertNotNull($summary);
+            $this->assertStringStartsWith("¿Anoto tu consulta así?\n\n", $summary);
+            $this->assertStringContainsString('Teléfono: "+12025550109"', $summary);
+            $this->assertStringNotContainsString('+12025550121', $summary);
 
-        $args = ['notes' => 'Test whatsapp phone'];
-        $this->assertFalse($gateway->execute($context, 'registrar_contacto', $args)['ok']);
-        $summary = $service->summary($context);
-
-        $this->assertStringContainsString('+5493881112222', $summary);
-        $this->assertStringContainsString('Teléfono:', $summary);
+            $reply = app(ConversationControl::class)->proposeBotReply($tenantId, $context->conversationId, 1, $summary, 'summary:whatsapp');
+            $confirmation->bind($context, $summary, $reply);
+            DB::table('messages')->where('tenant_id', $tenantId)->where('id', $reply['message_id'])->update(['delivery_status' => 'SENT']);
+            $yes = $this->appendInput($context, 'sí');
+            $confirmed = $confirmation->receive($yes);
+            $this->assertSame($arguments, $confirmed['arguments']);
+            $this->assertTrue($gateway->execute($yes, $confirmed['tool'], $confirmed['arguments'])['ok']);
+            $this->assertSame('+12025550121', DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $context->contactId)->value('phone_e164'));
+        }
     }
 
     public function test_creates_lead_without_property_and_assigns_conversation_to_advisor(): void
     {
-        $setup = $this->setupConversation();
+        $setup = $this->setupConversation('Mi número es +54 9 388 555-1234');
         $tenantId = (int) $setup['tenant']->id;
         $context = new ToolContext(
             $tenantId,
@@ -354,7 +373,7 @@ final class RegistrarContactoTest extends TestCase
 
     public function test_replay_is_idempotent(): void
     {
-        $setup = $this->setupConversation();
+        $setup = $this->setupConversation('Mi número es +54 9 388 444-5678');
         $tenantId = (int) $setup['tenant']->id;
         $context = new ToolContext(
             $tenantId,
@@ -389,7 +408,7 @@ final class RegistrarContactoTest extends TestCase
 
     public function test_does_not_override_existing_assigned_user(): void
     {
-        $setup = $this->setupConversation();
+        $setup = $this->setupConversation('Mi número es +54 9 388 111-2222');
         $tenantId = (int) $setup['tenant']->id;
 
         $otherAdvisor = User::factory()->create([
@@ -426,6 +445,113 @@ final class RegistrarContactoTest extends TestCase
         $this->assertSame($otherAdvisor->id, (int) $conv->assigned_user_id);
     }
 
+    public function test_rejects_web_contact_coordinates_without_visitor_evidence(): void
+    {
+        $setup = $this->setupConversation(
+            'Consulté por +54 9 388 555 0123 99 y por mia@ejemplo.test.otro; pregunté por noana@example.test. '
+            .'La fecha es 20-12-2026. Mi D.N.I. es 20.345.678. El código es 3885550188-A.'
+        );
+        $tenant = (int) $setup['tenant']->id;
+        $context = new ToolContext($tenant, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+        DB::table('contacts')->where('tenant_id', $tenant)->where('id', $context->contactId)->update([
+            'phone_e164' => '+5493885550111',
+            'email' => 'crm@example.test',
+            'profile_json' => json_encode(['declared_phone' => '0388 15 555 0115'], JSON_THROW_ON_ERROR),
+        ]);
+        $gateway = app(ToolGateway::class);
+        $future = $this->appendInput($context, 'Mi teléfono es +54 9 388 555 0133');
+        $advisor = $this->appendInput($future, 'Su correo es asesor@example.test');
+        DB::table('messages')->where('tenant_id', $tenant)->where('conversation_id', $context->conversationId)
+            ->where('sequence', $advisor->inputSequence)->update(['direction' => 'OUTBOUND', 'sender_type' => 'USER']);
+        $foreign = $this->setupConversation('Mi correo es otro@example.test');
+        $other = (int) DB::table('conversations')->insertGetId([
+            'tenant_id' => $tenant, 'contact_id' => $context->contactId, 'channel_account_id' => $context->channelAccountId,
+            'public_id' => (string) Str::uuid(), 'provider_thread_id' => 'web:other', 'status' => 'OPEN', 'bot_mode' => 'BOT_FIRST',
+            'control_state' => 'AI_ACTIVE', 'control_epoch' => 1, 'next_sequence' => 1, 'last_activity_at' => now(),
+        ]);
+        $this->appendInput(new ToolContext($tenant, $other, $context->contactId, $context->channelAccountId,
+            'WEB_CHAT', $context->runId, 1, 0, $context->traceId), 'Escribime a fuera@example.test');
+
+        foreach ([
+            ['contact_phone' => '+5493885550123'],
+            ['contact_email' => 'mia@ejemplo.test'],
+            ['contact_email' => 'ana@example.test'],
+            ['contact_phone' => '20122026'],
+            ['contact_phone' => '20345678'],
+            ['contact_phone' => '3885550188'],
+            ['contact_phone' => '+5493885550111'],
+            ['contact_email' => 'crm@example.test'],
+            ['contact_phone' => '0388155550115'],
+            ['contact_phone' => '+5493885550133'],
+            ['contact_email' => 'otro@example.test'],
+            ['contact_email' => 'fuera@example.test'],
+        ] as $arguments) {
+            $result = $gateway->execute($context, 'registrar_contacto', $arguments);
+            $this->assertSame('VALIDATION_ERROR', $result['error']['code']);
+            $this->assertNull(app(ContactConfirmation::class)->summary($context));
+        }
+        $this->assertSame('VALIDATION_ERROR', $gateway->execute($advisor, 'registrar_contacto', ['contact_email' => 'asesor@example.test'])['error']['code']);
+        $this->assertNull(app(ContactConfirmation::class)->summary($advisor));
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenant)->count());
+        $this->assertSame(0, DB::table('tool_executions')->whereIn('tenant_id', [$tenant, $foreign['tenant']->id])->count());
+    }
+
+    public function test_accepts_normalized_phone_and_email_written_in_visitor_messages(): void
+    {
+        $setup = $this->setupConversation('Mi teléfono es +54 9 (388) 555-0155. Mi correo es Ana+Lotes@Ejemplo.test.');
+        $context = new ToolContext((int) $setup['tenant']->id, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+        $arguments = ['contact_phone' => '5493885550155', 'contact_email' => 'ana+lotes@ejemplo.test'];
+
+        $confirmed = $this->confirm($context, $arguments);
+        $this->assertTrue(app(ToolGateway::class)->execute($confirmed, 'registrar_contacto', $arguments)['ok']);
+        $contact = DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->first();
+        $this->assertSame('+5493885550155', $contact->phone_e164);
+        $this->assertSame('ana+lotes@ejemplo.test', $contact->email);
+    }
+
+    public function test_accepts_a_local_phone_sent_on_its_own(): void
+    {
+        $setup = $this->setupConversation('(0388) 15 412-3456');
+        $context = new ToolContext((int) $setup['tenant']->id, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+        $arguments = ['contact_phone' => '0388 15 412-3456'];
+
+        $confirmed = $this->confirm($context, $arguments);
+        $this->assertTrue(app(ToolGateway::class)->execute($confirmed, 'registrar_contacto', $arguments)['ok']);
+        $contact = DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->first();
+        $this->assertNull($contact->phone_e164);
+        $this->assertSame('0388 15 412-3456', json_decode($contact->profile_json, true)['declared_phone']);
+    }
+
+    public function test_a_yes_cannot_commit_a_preexisting_unfounded_proposal(): void
+    {
+        $setup = $this->setupConversation();
+        $context = new ToolContext((int) $setup['tenant']->id, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+        $summary = '¿Anoto el teléfono +12025550155?';
+        $confirmation = app(ContactConfirmation::class);
+        DB::table('chatbot_sessions')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->update(['state_json' => json_encode(['contact_confirmation' => [
+                'run_id' => $context->runId, 'epoch' => 1, 'tool' => 'registrar_contacto', 'summary' => $summary,
+                'arguments' => ['contact_phone' => '+12025550155'],
+            ]], JSON_THROW_ON_ERROR)]);
+        $reply = app(ConversationControl::class)->proposeBotReply($context->tenantId, $context->conversationId, 1, $summary, 'legacy-summary');
+        $confirmation->bind($context, $summary, $reply);
+        DB::table('messages')->where('tenant_id', $context->tenantId)->where('id', $reply['message_id'])->update(['delivery_status' => 'SENT']);
+        $yes = $this->appendInput($context, 'sí');
+        $this->assertSame('REPLIED', app(AgentCoordinator::class)->handle($yes->tenantId, $yes->conversationId, $yes->inputSequence));
+        $this->assertSame('¿A qué teléfono te podemos contactar?', DB::table('messages')->where('tenant_id', $yes->tenantId)
+            ->where('conversation_id', $yes->conversationId)->where('sender_type', 'BOT')->orderByDesc('sequence')->value('text_body'));
+        $this->assertSame('AI_ACTIVE', DB::table('conversations')->where('tenant_id', $yes->tenantId)
+            ->where('id', $yes->conversationId)->value('control_state'));
+        $this->assertSame(0, DB::table('domain_outbox')->where('tenant_id', $yes->tenantId)->where('aggregate_type', 'LEAD')->count());
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $context->tenantId)->count());
+        $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $context->tenantId)->count());
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $context->tenantId)->value('phone_e164'));
+    }
+
     public function test_requires_reachable_contact_on_web_chat(): void
     {
         $setup = $this->setupConversation();
@@ -454,7 +580,7 @@ final class RegistrarContactoTest extends TestCase
 
     public function test_rejects_premature_calls_corrections_and_model_changes_without_crm_effects(): void
     {
-        $setup = $this->setupConversation();
+        $setup = $this->setupConversation('Mi correo es ana@example.test');
         $context = new ToolContext((int) $setup['tenant']->id, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
             'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
         $args = ['contact_name' => 'Ana', 'contact_email' => 'ana@example.test', 'notes' => 'Consulta departamento'];
@@ -481,6 +607,7 @@ final class RegistrarContactoTest extends TestCase
             $this->assertNull(DB::table('contacts')->where('id', $context->contactId)->value('email'));
         }
         $args['contact_email'] = 'other@example.test';
+        $context = $this->appendInput($context, 'Te paso mi correo nuevo, other@example.test.');
         $context = $this->confirm($context, $args);
         $altered = array_replace($args, ['contact_email' => 'model-change@example.test']);
         $this->assertFalse($gateway->execute($context, 'registrar_contacto', $altered)['ok']);
@@ -493,7 +620,7 @@ final class RegistrarContactoTest extends TestCase
 
     public function test_a_foreign_conversation_or_stale_epoch_cannot_reuse_confirmation(): void
     {
-        $a = $this->setupConversation();
+        $a = $this->setupConversation('Mi correo es ana@example.test');
         $b = $this->setupConversation();
         $context = new ToolContext((int) $a['tenant']->id, $a['conversation_id'], $a['contact_id'], $a['channel_id'],
             'WEB_CHAT', $a['run_id'], 1, 1, (string) Str::uuid());
