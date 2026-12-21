@@ -28,6 +28,7 @@ on:
           - rollback
           - status
           - qa-data
+          - qa-runtime
       target:
         description: "Servicios a operar"
         required: true
@@ -98,7 +99,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -121,9 +122,9 @@ jobs:
             exit 1
           fi
 
-          if [ "$ACTION" = "qa-data" ] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
+          if { [ "$ACTION" = "qa-data" ] || [ "$ACTION" = "qa-runtime" ]; } && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
               [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ] || [ "$TARGET" != "all" ]; }; then
-            echo '::error::La base descartable de Gemini se prepara solo desde la candidata en staging.'
+            echo '::error::Las acciones de QA requieren la rama candidata, staging y destino all.'
             exit 1
           fi
 
@@ -264,9 +265,9 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
-          if [ "$ACTION" = "qa-data" ]; then
-            WORK="/tmp/everprop-staging-qa-data"
-          fi
+          case "$ACTION" in
+            qa-data|qa-runtime) WORK="/tmp/everprop-staging-${ACTION}" ;;
+          esac
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
           DEST="${VPS_USER}@${VPS_HOST}"
@@ -292,6 +293,10 @@ jobs:
               scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-schema.sql "$DEST:$WORK/qa-schema.sql"
               RUN_SCRIPT=deploy/vps/staging-gemini-data.sh
               ARGS="$WORK/qa-schema.sql $schema_sha"
+              ;;
+            qa-runtime)
+              RUN_SCRIPT=deploy/vps/staging-gemini-runtime.sh
+              ARGS=""
               ;;
           esac
 

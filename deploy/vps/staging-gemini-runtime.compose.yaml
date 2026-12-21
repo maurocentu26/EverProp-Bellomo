@@ -1,0 +1,108 @@
+name: everprop-staging-e2e-runtime
+
+x-backend: &backend
+  image: ${E2E_GEMINI_API_IMAGE:?Supply the attested QA API image}
+  env_file: ${E2E_GEMINI_RUNTIME_ENV_FILE:?Supply the private QA runtime environment file}
+  environment:
+    APP_ENV: production
+    APP_DEBUG: "false"
+    APP_URL: https://api-staging.everprop.app
+    PORT: "8080"
+    LOG_CHANNEL: stderr
+    EVERPROP_DEPLOY_ENV: staging
+    RAILWAY_ENVIRONMENT_NAME: staging
+    AGENT_LLM_PROVIDER: gemini
+    GEMINI_STAGING_ENABLED: "true"
+    GEMINI_PRODUCTION_ENABLED: "false"
+    CONVERSATIONS_AI_ENABLED: "true"
+    CONVERSATIONS_COPILOT_ENABLED: "false"
+    CONVERSATIONS_WEB_NEW_CONVERSATION_ALERTS_PER_10_MINUTES: "0"
+    META_SEND_ENABLED: "false"
+    WEBPUSH_PUBLIC_KEY: ""
+    WEBPUSH_PRIVATE_KEY: ""
+    MAIL_MAILER: array
+    FILESYSTEM_DISK: local
+    DB_CONNECTION: mysql
+    DB_URL: ""
+    DB_HOST: mysql
+    DB_PORT: "3306"
+    DB_SOCKET: ""
+    DB_DATABASE: everprop_staging_e2e
+    DB_USERNAME: everprop_e2e
+    REDIS_URL: ""
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    CACHE_STORE: redis
+    CACHE_PREFIX: everprop_staging_e2e_runtime
+    SESSION_DRIVER: redis
+    SESSION_SECURE_COOKIE: "true"
+    SESSION_HTTP_ONLY: "true"
+    SESSION_ENCRYPT: "true"
+    QUEUE_CONNECTION: database
+    QUEUE_WORKER_CONNECTION: database
+    DB_QUEUE_CONNECTION: mysql
+    TRUSTED_HOSTS: api-staging.everprop.app
+    TRUSTED_PROXIES: ""
+    TENANT_ALLOW_LOCAL_RESOLVER: "false"
+    TENANT_HOST_MAP_JSON: '{"api-staging.everprop.app":"e2e-gemini-staging-slot"}'
+    CORS_ALLOWED_ORIGINS: https://staging.everprop.app
+    SANCTUM_STATEFUL_DOMAINS: staging.everprop.app,api-staging.everprop.app
+  volumes:
+    - qa_storage:/var/www/html/storage/app
+
+services:
+  api:
+    <<: *backend
+    mem_limit: 288m
+    networks: [data, web]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "-H", "Host: api-staging.everprop.app", "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *backend
+    mem_limit: 256m
+    command: ["worker"]
+    networks: [data, egress]
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - >-
+          exit(str_starts_with((string) file_get_contents("/proc/1/cmdline"),
+          implode(chr(0), ["php", "artisan", "queue:work", "database", ""])) ? 0 : 1);
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  panel:
+    image: ${E2E_GEMINI_PANEL_IMAGE:?Supply the attested QA panel image}
+    mem_limit: 224m
+    networks: [web]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch("http://127.0.0.1:3000/login", {signal: AbortSignal.timeout(4000)})
+          .then(response => process.exit(response.ok ? 0 : 1), () => process.exit(1));
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+networks:
+  data:
+    name: everprop-staging-e2e-data
+    external: true
+  web:
+    name: everprop-staging-e2e-web
+    internal: true
+  egress:
+    driver: bridge
+
+volumes:
+  qa_storage: {}
