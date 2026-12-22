@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CalendarCheck, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -38,10 +38,15 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
   const [metadataWarning, setMetadataWarning] = useState("");
   const [asOf, setAsOf] = useState(() => Date.now());
 
+  // Alerts reload the board on their own: a slow older answer must not overwrite a newer one.
+  const latest = useRef(0);
+
   const refresh = useCallback(async () => {
+    const run = ++latest.current;
     try {
       const requested = await listVisitRequests("REQUESTED");
       if (conversationId) {
+        if (run !== latest.current) return;
         setItems(requested.data);
       } else {
         const responses = await Promise.all([listVisitRequests("CONFIRMED"), listVisitRequests("DECLINED"), listVisitRequests("CANCELLED")]);
@@ -49,6 +54,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
         for (const item of rows) item.slots = [...item.slots].sort((a, b) => Date.parse(a.start_utc) - Date.parse(b.start_utc));
         if (!isMockDataMode) {
           const [visits, conversations] = await Promise.allSettled([loadEverpropVisits(), listConversations("all")]);
+          if (run !== latest.current) return;
           for (const item of rows) {
             const visit = visits.status === "fulfilled" ? visits.value.find(v => v.id === item.visit_id) : undefined;
             const conversation = conversations.status === "fulfilled" ? conversations.value.data.find(c => c.id === item.conversation_id) : undefined;
@@ -71,14 +77,16 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
           }
           setMetadataWarning(visits.status === "rejected" || conversations.status === "rejected" ? "Algunos horarios o canales no se pudieron cargar. Usá Actualizar para reintentar." : "");
         }
+        if (run !== latest.current) return;
         setItems(rows);
       }
       setError("");
       setAsOf(Date.now());
     } catch {
+      if (run !== latest.current) return;
       setError("No se pudieron cargar las solicitudes. Usá Actualizar para reintentar.");
     } finally {
-      setLoading(false);
+      if (run === latest.current) setLoading(false);
     }
   }, [conversationId]);
 
@@ -133,6 +141,8 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
     (Date.parse(a.slots[0]?.start_utc) || Infinity) - (Date.parse(b.slots[0]?.start_utc) || Infinity));
   const confirmed = visibleItems.filter(item => item.status === "CONFIRMED" && !past.includes(item));
   const selected = tab === "past" ? past : confirmed;
+  // A failed reload keeps what was already on screen, open editor included.
+  const ready = !loading && (!error || items.length > 0);
   const scheduledLabel = (item: VisitRequest) => item.scheduled_at
     ? new Date(item.scheduled_at).toLocaleString("es-AR", { weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" })
     : "Horario acordado no disponible";
@@ -216,7 +226,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
         {error && <p role="alert" className="visit-alert">{error}</p>}
         {metadataWarning && <p role="status" className="visit-alert">{metadataWarning}</p>}
         {loading && <p role="status">Cargando solicitudes…</p>}
-        {!loading && !error && tab === "pending" && <ul className="visit-grid" aria-label="Solicitudes por confirmar">
+        {ready && tab === "pending" && <ul className="visit-grid" aria-label="Solicitudes por confirmar">
           {!pending.length && <li className="visit-empty"><CalendarCheck aria-hidden /><h2>No hay solicitudes pendientes</h2><p>Los nuevos pedidos del asistente aparecerán acá.</p></li>}
           {pending.map((item, index) => <li key={item.id} className={`visit-card ${index === 0 ? "visit-featured" : "visit-pending"}`}>
             {index === 0 && <p>La más cercana</p>}
@@ -233,7 +243,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
             <Link className="visit-conversation" href={`/admin/conversaciones?c=${item.conversation_id}`}>Ver conversación</Link>
           </li>)}
         </ul>}
-        {!loading && !error && <section className="visit-confirmed">
+        {ready && <section className="visit-confirmed">
           <header><h2>{tab === "past" ? "Solicitudes pasadas" : "Visitas confirmadas"}</h2><span>{selected.length}</span></header>
           <div className="visit-table" role="table" aria-label={tab === "past" ? "Solicitudes pasadas" : "Visitas confirmadas"}>
             <div className="visit-table-head" role="row">{["Día y hora", "Cliente", "Qué va a ver", "Estado", "Conversación"].map(label => <span role="columnheader" key={label}>{label}</span>)}</div>

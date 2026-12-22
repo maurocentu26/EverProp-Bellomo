@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Notifications\Events\NotificationSending;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -180,6 +181,33 @@ final class VisitRequestAlertsTest extends TestCase
         Event::forget(NotificationSending::class);
         $this->artisan('everprop:visit-requests:remind')->assertSuccessful();
         $this->assertCount(1, $this->alerts($advisor));
+    }
+
+    public function test_a_request_made_before_a_long_closure_is_still_reminded_once(): void
+    {
+        [$tenant, $request] = $this->request();
+        $advisor = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        DB::table('visit_requests')->where('id', $request->id)->update(['preferred_slots_json' => $this->slots('2027-01-10 10:00')]);
+
+        $this->travel(12)->days();
+        $this->artisan('everprop:visit-requests:remind')->assertSuccessful();
+        $this->artisan('everprop:visit-requests:remind')->assertSuccessful();
+
+        $this->assertCount(1, $this->alerts($advisor));
+    }
+
+    public function test_a_broken_push_queue_neither_loses_the_alerts_nor_skips_the_next_person(): void
+    {
+        [$tenant, $request] = $this->request();
+        $team = [$this->user($tenant, RoleCode::SALES_ADVISOR), $this->user($tenant, RoleCode::SALES_MANAGER)];
+        Queue::fake([RunAgentJob::class]);
+        config(['webpush.private_key' => 'configured', 'webpush.connection' => 'missing']);
+        Exceptions::fake();
+
+        $this->alert($request);
+
+        $this->assertSame([1, 1], array_map(fn (User $u) => count($this->alerts($u)), $team));
+        Exceptions::assertReportedCount(2);
     }
 
     public function test_answering_a_request_clears_the_alert_for_everyone(): void

@@ -7,16 +7,16 @@ import ts from 'typescript';
 // Exercise the component handlers with hook state; no browser or API is required.
 class EverpropApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
 
-function board({ fail = false, readOnly = false, conversationId, extraItems = [], mock = true, apiItems = [], visits = [], conversations = [] } = {}) {
+function board({ fail = false, readOnly = false, conversationId, extraItems = [], mock = true, apiItems = [], visits = [], conversations = [], list } = {}) {
   const item = { id: 'request-1', status: 'REQUESTED', created_at: '2026-10-24T12:00:00Z', property: { code: '12B', title: 'Unidad completa' }, contact: { name: 'Cliente de prueba', unverified: [] }, slots: [], conversation_id: 'conversation-1' };
   const other = { ...item, id: "other-request", conversation_id: "conversation-2", contact: { ...item.contact, name: "Otra conversación" } };
   const state = [[item, other, ...extraItems], '', { 'request-1': '2026-10-26T10:30' }, null, false, '', 'pending', null, false, ''];
-  let cursor = 0;
+  let cursor = 0, ref;
   const calls = [];
   const jsx = (type, props) => ({ type, props });
   const dependencies = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useState: initial => { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial; return [state[index], value => { state[index] = value; }]; }, useEffect: () => {}, useCallback: fn => fn },
+    react: { useState: initial => { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial; return [state[index], value => { state[index] = value; }]; }, useEffect: () => {}, useCallback: fn => fn, useRef: current => ref ??= { current } },
     'next/link': { default: 'Link' },
     'lucide-react': { CalendarCheck: 'Icon', RefreshCw: 'Icon' },
     sonner: { toast: { success: () => {}, error: () => {} } },
@@ -28,7 +28,7 @@ function board({ fail = false, readOnly = false, conversationId, extraItems = []
     '@/lib/conversations-api': { listConversations: async () => ({ data: conversations }) },
     '@/lib/assistant-api': {
       confirmVisitRequest: async (...args) => { calls.push(args); if (fail) throw fail === true ? new Error('network') : fail; },
-      listVisitRequests: async status => ({ data: apiItems.filter(item => item.status === status) }),
+      listVisitRequests: list ?? (async status => ({ data: apiItems.filter(item => item.status === status) })),
       formatSlot: () => '', slotToLocalInput: value => value,
     },
   };
@@ -98,6 +98,25 @@ test('a conflict tells the advisor who follows the client instead of a generic e
   view.button('Confirmar y agendar').props.onClick();
   await new Promise(resolve => setImmediate(resolve));
   assert.match(view.text(view.render()), /lo sigue otro asesor/);
+});
+
+test('a slow older reload never overwrites a newer one, and a failed one keeps the list on screen', async () => {
+  const waiting = [];
+  const view = board({ list: status => status === 'REQUESTED' ? new Promise((resolve, reject) => waiting.push({ resolve, reject })) : Promise.resolve({ data: [] }) });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  view.button('Actualizar').props.onClick();
+  view.button('Actualizar').props.onClick();
+  waiting[1].resolve({ data: [{ ...view.state[0][0], id: 'newer' }] });
+  await settle();
+  waiting[0].resolve({ data: [{ ...view.state[0][0], id: 'older' }] });
+  await settle();
+  assert.equal(view.state[0].map(row => row.id).join(), 'newer');
+  view.button('Actualizar').props.onClick();
+  waiting[2].reject(new Error('network'));
+  await settle();
+  assert.match(view.text(view.render()), /No se pudieron cargar las solicitudes/);
+  assert.match(view.text(view.render()), /Cliente de prueba/);
+  assert.ok(view.button('Confirmar'));
 });
 
 test('read-only role keeps confirmation action hidden', () => {

@@ -2,6 +2,7 @@
 
 namespace App\Domain\AgentRuntime\VisitRequests;
 
+use App\Console\Commands\PruneDomainOutbox;
 use App\Domain\CRM\Notifications\FollowUpNotification;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Models\User;
@@ -26,9 +27,6 @@ final class VisitRequestAlerts
 
     /** A visit that starts within the hour cannot wait that long. */
     private const REMIND_SOON_AFTER_MINUTES = 15;
-
-    /** Not longer than PruneDomainOutbox::MIN_RETENTION_DAYS: past that the claim is gone and it would be sent again. */
-    private const REMIND_WITHIN_DAYS = 7;
 
     private const MAX_REMINDERS_PER_RUN = 30;
 
@@ -55,11 +53,18 @@ final class VisitRequestAlerts
     public function remind(int $tenantId): int
     {
         $now = CarbonImmutable::now('UTC');
+        // As far back as the claims are kept: past that it would be sent again.
+        $days = max(PruneDomainOutbox::MIN_RETENTION_DAYS, (int) config('conversations.outbox_retention_days'));
         $waiting = $this->pending($tenantId)
-            ->whereBetween('vr.created_at', [$now->subDays(self::REMIND_WITHIN_DAYS), $now->subMinutes(self::REMIND_SOON_AFTER_MINUTES)])
+            ->whereBetween('vr.created_at', [$now->subDays($days), $now->subMinutes(self::REMIND_SOON_AFTER_MINUTES)])
             ->orderBy('vr.id')->get();
+        $reminded = DB::table('domain_outbox')->where('tenant_id', $tenantId)
+            ->whereIn('idempotency_key', $waiting->map(fn (object $request) => $this->reminderKey($request->public_id)))->pluck('idempotency_key')->all();
         $sent = 0;
         foreach ($waiting as $request) {
+            if (in_array($this->reminderKey($request->public_id), $reminded, true)) {
+                continue;
+            }
             $next = $this->nextSlot($request);
             $due = $next !== null && ($now->subMinutes(self::REMIND_AFTER_MINUTES)->greaterThanOrEqualTo(CarbonImmutable::parse($request->created_at, 'UTC'))
                 || $now->addHour()->greaterThanOrEqualTo($next['start_utc']));
@@ -115,10 +120,15 @@ final class VisitRequestAlerts
     {
         return DB::table('domain_outbox')->insertOrIgnore([
             'tenant_id' => $tenantId, 'aggregate_type' => 'VISIT_REQUEST', 'aggregate_id' => $request->id,
-            'event_type' => 'VISIT_REQUEST_REMINDED', 'idempotency_key' => 'visit-request-reminded:'.$request->public_id,
+            'event_type' => 'VISIT_REQUEST_REMINDED', 'idempotency_key' => $this->reminderKey($request->public_id),
             'payload_json' => json_encode(['schema_version' => 1, 'visit_request_id' => (int) $request->id], JSON_THROW_ON_ERROR),
             'status' => 'PENDING', 'available_at' => CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v'),
         ]) === 1;
+    }
+
+    private function reminderKey(string $requestPublicId): string
+    {
+        return 'visit-request-reminded:'.$requestPublicId;
     }
 
     private function notificationId(bool $reminder, string $requestPublicId, int $userId): string
