@@ -307,7 +307,8 @@ final class ToolGateway
     private function visitProjectReference(ToolContext $context, array $arguments): array
     {
         if (count(array_intersect_key($arguments, array_flip(['project_id', 'project', 'property_id', 'unit_code']))) !== 1) {
-            throw new ToolError('VALIDATION_ERROR', 'Indicá una sola referencia para la solicitud de visita.');
+            return $this->visitUnitWithProjectContext($context, $arguments)
+                ?? throw new ToolError('VALIDATION_ERROR', 'Indicá una sola referencia para la solicitud de visita.');
         }
         if (isset($arguments['project'])) {
             $ids = $this->inventory->projects($context->tenantId, $context->channelType === 'WEB_CHAT')
@@ -321,6 +322,47 @@ final class ToolGateway
         $arguments['project_id'] = strtolower($arguments['project_id']);
 
         return $arguments;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>|null
+     */
+    private function visitUnitWithProjectContext(ToolContext $context, array $arguments): ?array
+    {
+        if ($context->channelType !== 'WEB_CHAT' || $context->actor !== 'VISITOR'
+            || isset($arguments['unit_code']) === isset($arguments['property_id'])
+            || isset($arguments['project']) === isset($arguments['project_id'])) {
+            return null;
+        }
+
+        $unit = $this->propertyReference($context, $arguments);
+        $property = $this->inventory->find($context->tenantId, $unit['property_id'], true);
+        $code = trim((string) ($property->code ?? ''));
+        $visitor = $this->visitorMessage($context);
+        // A project's name alone cannot authorize a visit to a unit with the same title.
+        if ($property === null || $code === '' || $visitor === null
+            || ! preg_match('/(?<![\p{L}\p{N}-])'.preg_quote($code, '/').'(?![\p{L}\p{N}-])/iu', $visitor)) {
+            return null;
+        }
+
+        $projects = $this->inventory->projects($context->tenantId, true)
+            ->where(isset($arguments['project_id']) ? 'public_id' : 'name', trim($arguments['project_id'] ?? $arguments['project']))
+            ->limit(2)->pluck('public_id')->all();
+        $sameProject = $property->project_public_id !== null && $projects === [$property->project_public_id];
+        // A title sent in the project field is safe only when it names this unit alone.
+        $sameTitle = $projects === [] && isset($arguments['project']) && $property->title !== null
+            && mb_strtolower(trim($arguments['project'])) === mb_strtolower(trim($property->title))
+            && $this->inventory->query($context->tenantId, true)->where('p.title', $property->title)
+                ->limit(2)->pluck('p.public_id')->all() === [$property->public_id];
+        if (! $sameProject && ! $sameTitle) {
+            return null;
+        }
+
+        unset($unit['project'], $unit['project_id']);
+        $unit['property_id'] = $property->public_id;
+
+        return $unit;
     }
 
     /** @param array<string, mixed> $data

@@ -421,6 +421,69 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(0, DB::table('visit_requests')->whereIn('tenant_id', [$f['tenant']->id, $foreignTenant])->count());
     }
 
+    /** @return array<string, array{string, bool}> */
+    public static function redundantVisitReferences(): array
+    {
+        return [
+            'unit title in project field' => ['title', true],
+            'parent by name' => ['parentName', true],
+            'parent by id' => ['parentId', true],
+            'unrelated project with the unit title' => ['homonym', false],
+            'visitor named only the homonymous parent' => ['projectOnly', false],
+            'another unit with the same title' => ['duplicateTitle', false],
+            'withdrawn unit' => ['withdrawn', false],
+        ];
+    }
+
+    #[DataProvider('redundantVisitReferences')]
+    public function test_redundant_visit_references_require_one_public_unit(string $variant, bool $accepted): void
+    {
+        $f = $this->fixture();
+        $tenant = (int) $f['tenant']->id;
+        $title = 'Casa del Mirador';
+        [$parentId, $parent] = $this->visitProject($tenant, $variant === 'projectOnly' ? $title : 'Barrio Los Álamos');
+        $properties = DB::table('properties')->where('tenant_id', $tenant);
+        (clone $properties)->where('public_id', $f['priced'])->update([
+            'project_id' => $parentId, 'title' => $title, 'status' => $variant === 'withdrawn' ? 'SOLD' : 'AVAILABLE',
+        ]);
+        if ($variant === 'homonym') {
+            $this->visitProject($tenant, $title);
+        }
+        if ($variant === 'duplicateTitle') {
+            (clone $properties)->where('public_id', $f['no_price'])->update(['title' => $title]);
+        }
+        $target = match ($variant) {
+            'parentName' => ['project' => 'Barrio Los Álamos', 'unit_code' => 'L-101'],
+            'parentId', 'projectOnly' => ['project_id' => strtoupper($parent), 'property_id' => strtoupper($f['priced'])],
+            default => ['project' => $title, 'unit_code' => 'L-101'],
+        };
+        $llm = $this->llm([ScriptedLlm::tool('solicitar_visita', $target + [
+            'preferred_slots' => [$this->visitSlot()], 'contact_email' => 'visitor@example.test',
+        ])]);
+        $destination = $variant === 'projectOnly' ? $title : 'el lote L-101, '.$title;
+        $this->visitorSays($f, 'Quiero visitar '.$destination.' mañana a las 10. Mi correo es visitor@example.test.');
+
+        $summary = last($this->visible($f));
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $tenant)->count());
+        $this->assertFalse(DB::table('tool_executions')->where('tenant_id', $tenant)->exists());
+        $this->assertFalse(DB::table('contacts')->where('tenant_id', $tenant)->whereNotNull('email')->exists());
+        if (! $accepted) {
+            $this->assertStringNotContainsString('respondé «sí»', $summary);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+
+            return;
+        }
+        $this->assertStringContainsString('Destino: '.$title, $summary);
+        $this->assertStringContainsString('respondé «sí»', $summary);
+        $this->visitorSays($f, 'Sí, confirmo.');
+        $request = DB::table('visit_requests')->where('tenant_id', $tenant)->sole();
+        $this->assertSame((clone $properties)->where('public_id', $f['priced'])->value('id'), $request->property_id);
+        $this->assertNull($request->project_id);
+        $this->assertSame('REQUESTED', $request->status);
+        $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $tenant)->where('event_type', 'VISIT_REQUESTED')->count());
+        $this->assertCount(1, $llm->calls);
+    }
+
     public function test_project_visit_missing_contact_or_invalid_slot_returns_to_model(): void
     {
         foreach ([false, true] as $invalidSlot) {

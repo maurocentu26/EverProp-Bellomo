@@ -80,7 +80,7 @@ on:
         required: false
         type: string
       qa_reuse_data_from:
-        description: "SHA completo del QA activo para conservar su base cuando cambia solo la evaluación"
+        description: "SHA completo del QA activo para conservar su base con un parche de visitas compatible"
         required: false
         type: string
         default: ""
@@ -348,8 +348,9 @@ jobs:
             if [[ -n "$QA_REUSE_DATA_FROM" ]]; then
               git merge-base --is-ancestor "$QA_REUSE_DATA_FROM" "$GITHUB_SHA"
               git diff --quiet --no-ext-diff "$QA_REUSE_DATA_FROM" "$GITHUB_SHA" -- everprop-api everprop-public \
-                'deploy/vps/staging-gemini-data*' deploy/vps/staging-gemini-schema.sh ':(exclude)everprop-api/tests' || \
-                { echo '::error::Reutilizar datos requiere el mismo código de aplicación y esquema.'; exit 1; }
+                'deploy/vps/staging-gemini-data*' deploy/vps/staging-gemini-schema.sh ':(exclude)everprop-api/tests' \
+                ':(exclude,top,literal)everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php' || \
+                { echo '::error::Reutilizar datos admite pruebas y ToolGateway con el mismo esquema.'; exit 1; }
             fi
           elif [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
             if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then

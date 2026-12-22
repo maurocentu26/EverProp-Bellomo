@@ -225,6 +225,42 @@ test("a derived release remeasures space for the compact database and its exact 
   assert.ok(data.indexOf("SELECT @@innodb_redo_log_capacity") < data.indexOf('mv -- "$selection"'));
 });
 
+test("reusing the private database allows only the visit gateway and tests to change in the release sources", (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-reuse-paths-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const gate = workflow.match(/git diff --quiet --no-ext-diff "\$QA_REUSE_DATA_FROM" "\$GITHUB_SHA" -- ([\s\S]+?)\|\|/)?.[1];
+  assert.ok(gate);
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: directory, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "--quiet");
+  const empty = git("write-tree");
+  for (const [filename, status] of [
+    ["everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php", 0],
+    ["everprop-api/tests/e2e/gemini-widget.mjs", 0],
+    ["everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php.bak", 1],
+    ["everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php", 1],
+    ["everprop-api/composer.lock", 1],
+    ["everprop-public/index.html", 1],
+    ["deploy/vps/staging-gemini-data-grant.sql", 1],
+    ["deploy/vps/staging-gemini-schema.sh", 1],
+  ]) {
+    const file = path.join(directory, filename);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "changed\n");
+    git("add", "--", filename);
+    const candidate = git("write-tree");
+    const result = spawnSync("bash", ["-c", `git diff --quiet --no-ext-diff "$1" "$2" -- ${gate}`, "guard", empty, candidate], {
+      cwd: directory, encoding: "utf8",
+    });
+    assert.equal(result.status, status, `${filename}: ${result.stderr}`);
+    git("rm", "--quiet", "--cached", "--", filename);
+  }
+});
+
 function checkActivation(t, { reuse, success = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-recover-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
