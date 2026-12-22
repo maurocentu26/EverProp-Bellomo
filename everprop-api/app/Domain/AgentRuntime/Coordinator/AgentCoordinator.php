@@ -386,13 +386,18 @@ final class AgentCoordinator
         $toolUses = $response->toolUses();
         if ($expense !== null) {
             $text = $this->finalText($response);
-            if ($toolUses === [] && KnowledgeService::supportsExpenseSchedule($text, $expense)) {
-                return $text;
+            $source = array_search($expense['source_id'], $trace['sources'], true);
+            if ($source === false) {
+                throw new \LogicException('The expense schedule source was not offered.');
+            }
+            $alias = 'F'.($source + 1);
+            $citation = '[fuente: '.$alias.']';
+            if ($toolUses === [] && KnowledgeService::supportsExpenseSchedule($text, $expense, $alias)) {
+                return preg_match('/\[fuente:/i', $text) ? $text : $text.' '.$citation;
             }
             $trace['adjusted'][] = 'PROJECT_EXPENSE_SCHEDULE';
-            $source = array_search($expense['source_id'], $trace['sources'], true);
 
-            return 'En '.$expense['project'].' las expensas se pagan de forma '.$expense['period'].'. [fuente: F'.((int) $source + 1).']';
+            return 'En '.$expense['project'].' las expensas se pagan de forma '.$expense['period'].'. '.$citation;
         }
         if ($toolUses === []) {
             return $this->finalText($response);

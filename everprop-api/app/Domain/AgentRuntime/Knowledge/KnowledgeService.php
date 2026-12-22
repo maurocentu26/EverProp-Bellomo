@@ -2,6 +2,7 @@
 
 namespace App\Domain\AgentRuntime\Knowledge;
 
+use App\Domain\Inventory\Enums\ProjectStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -224,7 +225,12 @@ final class KnowledgeService
                 $complete[$row->public_id.'#'.$row->ordinal] = true;
             }
         }
-        $scope = self::scopeExpenseSources($query, $previousTopic, $sources, $projects, $complete);
+        $publicProjects = DB::table('projects as p')
+            ->join('project_landing as l', fn ($join) => $join->on('l.project_id', '=', 'p.id')->on('l.tenant_id', '=', 'p.tenant_id'))
+            ->where('p.tenant_id', $tenantId)->whereNull('p.deleted_at')
+            ->whereIn('p.status', ProjectStatus::publicValues())->where('l.is_visible', true)->whereNotNull('l.slug')
+            ->pluck('p.id')->map(static fn ($id): int => (int) $id)->all();
+        $scope = self::scopeExpenseSources($query, $previousTopic, $sources, $projects, $publicProjects, $complete);
         $sources = array_slice($scope['sources'], 0, $limit);
         if ($scope['fact'] !== null && ! in_array($scope['fact']['source_id'], array_column($sources, 'source_id'), true)) {
             $source = array_column($scope['sources'], null, 'source_id')[$scope['fact']['source_id']];
@@ -242,10 +248,11 @@ final class KnowledgeService
     /**
      * @param  list<Source>  $sources  approved candidates in relevance order, before the limit
      * @param  array<int, string>  $projects
+     * @param  list<int>  $publicProjects
      * @param  array<string, true>  $complete  source ids whose excerpt is the whole approved document
      * @return array{sources: list<Source>, fact: ?Fact}
      */
-    private static function scopeExpenseSources(string $query, string $previous, array $sources, array $projects, array $complete): array
+    private static function scopeExpenseSources(string $query, string $previous, array $sources, array $projects, array $publicProjects, array $complete): array
     {
         $query = self::plainExpenseText($query);
         $original = ['sources' => $sources, 'fact' => null];
@@ -254,6 +261,7 @@ final class KnowledgeService
         }
 
         $projectNames = array_map(self::plainExpenseText(...), $projects);
+        $nonpublic = array_diff_key($projectNames, array_fill_keys($publicProjects, true));
         $labels = $projects === [] ? [] : array_combine($projectNames, array_values($projects));
         $owners = [];
         foreach ($sources as $index => $source) {
@@ -264,15 +272,20 @@ final class KnowledgeService
             }
         }
         $mentioned = self::namedExpenseProjects($query, $labels);
-        if ($mentioned === [] && preg_match('/\b(?:en general|por lo general)\b/', $query)) {
+        if ($mentioned === [] && preg_match('/^(?:en general|por lo general) (?:que (?:son|cubren|incluyen) las expensas(?: de un loteo)?|cada cuanto se (?:pagan|abonan|cobran) las expensas)$/', $query)) {
             return ['sources' => array_values(array_diff_key($sources, $owners)), 'fact' => null];
         }
 
-        $focus = $mentioned === [] ? self::namedExpenseProjects(self::plainExpenseText($previous), $labels) : $mentioned;
+        $previous = self::plainExpenseText($previous);
+        $focus = $mentioned === [] ? self::namedExpenseProjects($previous, $labels) : $mentioned;
         if (count($focus) !== 1 || count(array_keys($projectNames, $focus[0], true)) > 1) {
             return $original;
         }
         $project = $focus[0];
+        if ($mentioned === [] && preg_match('/^(?:(?:mejor |ahora )?(?:(?:quiero saber|quisiera saber|contame|informacion) (?:sobre|de)|me interesa|hablemos de) (?:el proyecto )?)?'
+            .preg_quote($project, '/').'$/', $previous) !== 1) {
+            return $original;
+        }
         $question = $mentioned === [] ? $query : self::plainExpenseText((string) preg_replace(
             '/\b(?:en|del?)(?: el proyecto)? '.preg_quote($project, '/').'\b/', '', $query,
         ));
@@ -284,7 +297,8 @@ final class KnowledgeService
         $periods = [];
         foreach ($sources as $index => $source) {
             $owner = $owners[$index] ?? null;
-            if ($owner !== null && $owner !== $project) {
+            if (($source['project_id'] !== null && ! in_array($source['project_id'], $publicProjects, true))
+                || ($owner !== null && ($owner !== $project || in_array($owner, $nonpublic, true)))) {
                 continue;
             }
             $scoped[] = $source;
@@ -303,9 +317,9 @@ final class KnowledgeService
     }
 
     /** @param Fact $fact */
-    public static function supportsExpenseSchedule(string $text, array $fact): bool
+    public static function supportsExpenseSchedule(string $text, array $fact, string $alias): bool
     {
-        $text = (string) preg_replace('/\[fuente:\s*F\d+\]/i', '', $text);
+        $text = (string) preg_replace('/\[fuente:\s*'.preg_quote($alias, '/').'\]/i', '', $text);
         $project = preg_quote(self::plainExpenseText($fact['project']), '/');
         $period = preg_quote($fact['period'], '/');
 

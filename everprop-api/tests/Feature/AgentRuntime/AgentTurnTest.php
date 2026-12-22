@@ -2424,6 +2424,7 @@ final class AgentTurnTest extends TestCase
         $knowledge = app(KnowledgeService::class);
         $tenant = (int) $f['tenant']->id;
         $author = (int) $this->user($f['tenant'], RoleCode::SALES_MANAGER)->id;
+        $approved = [];
         foreach ([
             'Expensas Arenales Sintético' => 'En Arenales Sintético las expensas se pagan en forma mensual.',
             'Expensas Huasi Sintético' => 'En Huasi Sintético las expensas se pagan en forma trimestral.',
@@ -2431,6 +2432,7 @@ final class AgentTurnTest extends TestCase
         ] as $title => $body) {
             $id = $knowledge->create($tenant, $author, ['title' => $title, 'body' => $body, 'audience' => 'PUBLIC']);
             $this->assertTrue($knowledge->approve($tenant, $id, $author));
+            $approved[$title] = $id.'#0';
         }
 
         $both = 'En Huasi Sintético las expensas se pagan de forma trimestral y en Arenales Sintético de forma mensual.';
@@ -2441,6 +2443,7 @@ final class AgentTurnTest extends TestCase
             ScriptedLlm::text($both),
             ScriptedLlm::text('Las expensas cubren los gastos comunes de mantenimiento.'),
             ScriptedLlm::text('En Arenales Sintético las expensas se pagan en forma mensual.'),
+            ScriptedLlm::text('En Huasi Sintético las expensas se pagan en forma trimestral. [fuente: F2]'),
         ]);
         $this->visitorSays($f, 'quiero saber de Arenales Sintético');
         $this->visitorSays($f, 'mejor contame de Huasi Sintético');
@@ -2466,7 +2469,10 @@ final class AgentTurnTest extends TestCase
         $this->assertStringNotContainsString('Expensas Huasi Sintético', $llm->calls[5]['system']);
         $this->assertSame('En Arenales Sintético las expensas se pagan en forma mensual.', last($this->visible($f)));
         $this->assertArrayNotHasKey('adjusted', $this->trace($f));
-        $this->assertCount(6, $llm->calls);
+        $this->visitorSays($f, '¿Cada cuánto se pagan las expensas en Huasi Sintético?');
+        $this->assertSame([$approved['Expensas Huasi Sintético']], $this->trace($f)['cited']);
+        $this->assertContains('PROJECT_EXPENSE_SCHEDULE', $this->trace($f)['adjusted']);
+        $this->assertCount(7, $llm->calls);
         $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
         $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $tenant)->count());
     }
@@ -2488,6 +2494,8 @@ final class AgentTurnTest extends TestCase
         $right = $approve('Frecuencia de pago', 'Las expensas se pagan de forma trimestral.', $huasi);
         $wrong = $approve('Otro calendario', 'Las expensas se abonan en forma mensual.', $arenales);
         $general = $approve('Reglamento', 'Las expensas cubren los gastos comunes.', null);
+        DB::table('projects')->where('tenant_id', $tenant)->where('id', $huasi)->update(['assistant_financing_allowed' => true]);
+        $financing = $approve('Financiación del proyecto', 'Este proyecto se financia en 36 cuotas.', $huasi);
         $question = '¿Cada cuánto se pagan las expensas?';
         $previous = 'Quiero saber de Huasi Sintético';
 
@@ -2496,6 +2504,10 @@ final class AgentTurnTest extends TestCase
         $this->assertSame([$right.'#0'], array_column($scoped['sources'], 'source_id'));
         $generalOnly = $knowledge->widgetSources($tenant, 'En general, ¿qué son las expensas?', $previous, 10);
         $this->assertSame([$general.'#0'], array_column($generalOnly['sources'], 'source_id'));
+        $mixed = $knowledge->widgetSources($tenant, 'En general, ¿qué son las expensas? Y ¿cómo se financia este proyecto?', $previous, 10);
+        $this->assertContains($right.'#0', array_column($mixed['sources'], 'source_id'));
+        $this->assertTrue(array_column($mixed['sources'], 'financing', 'source_id')[$financing.'#0'] ?? false);
+        $this->assertNull($mixed['fact']);
         $comparison = $knowledge->widgetSources($tenant, '¿Cómo se comparan las expensas con Arenales Sintético?', $previous, 10);
         $this->assertContains($right.'#0', array_column($comparison['sources'], 'source_id'));
         $this->assertContains($wrong.'#0', array_column($comparison['sources'], 'source_id'));
@@ -2503,6 +2515,15 @@ final class AgentTurnTest extends TestCase
         $this->assertNull($knowledge->widgetSources($tenant, $question.' Y quiero que me llames.', $previous, 10)['fact']);
         $this->assertNull($knowledge->widgetSources($tenant, $question.str_repeat(' ', 300).'Y quiero que me llames.', $previous, 10)['fact']);
         $this->assertNull($knowledge->widgetSources($tenant, '¿Cada cuánto se pagan las expensas en El Pinar?', $previous, 10)['fact']);
+        $this->assertNull($knowledge->widgetSources($tenant, $question, 'No me interesa Huasi Sintético', 10)['fact']);
+
+        [$hidden] = $this->visitProject($tenant, 'Proyecto Oculto', visible: false);
+        $unpublished = $approve('Calendario interno publicable', 'Las expensas se pagan de forma trimestral.', $hidden);
+        $legacy = $approve('Expensas Proyecto Oculto', 'En Proyecto Oculto las expensas se pagan de forma mensual.', null);
+        $hiddenScope = $knowledge->widgetSources($tenant, '¿Cada cuánto se pagan las expensas en Proyecto Oculto?', $previous, 10);
+        $this->assertNull($hiddenScope['fact']);
+        $this->assertNotContains($unpublished.'#0', array_column($hiddenScope['sources'], 'source_id'));
+        $this->assertNotContains($legacy.'#0', array_column($hiddenScope['sources'], 'source_id'));
 
         $approve('Excepción de frecuencia', 'Las expensas se pagan de forma trimestral. La periodicidad cambia durante el primer año.', $huasi);
         $this->assertNull($knowledge->widgetSources($tenant, $question, $previous, 10)['fact']);
