@@ -4,9 +4,16 @@ set -euo pipefail
 die() { printf 'ERROR [staging QA runtime]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 
-[[ ${DEPLOY_ENV:-} == staging && $# -le 1 ]] || die 'se requiere staging y, si corresponde, la revisión privada'
+[[ ${DEPLOY_ENV:-} == staging && ( $# -le 1 || $# == 3 ) ]] ||
+    die 'se requiere staging, y para una release derivada también sus dos IDs de imagen'
 release=${1:-}
 [[ -z $release || $release =~ ^[a-f0-9]{40}$ ]] || die 'la revisión privada debe ser completa'
+declare -A derived_ids
+if [[ $# == 3 ]]; then
+    [[ -n $release && $2 =~ ^sha256:[a-f0-9]{64}$ && $3 =~ ^sha256:[a-f0-9]{64}$ ]] ||
+        die 'se requieren los dos IDs acreditados de la release derivada'
+    derived_ids=([api]="$2" [panel]="$3")
+fi
 kit=$(cd "$(dirname "$0")" && pwd)
 state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
 runtime_dir="$state/runtime"
@@ -59,7 +66,10 @@ for service in api panel; do
     IFS='|' read -r image_id image_revision build_source <<< "$image_info"
     [[ $image_id =~ ^sha256:[a-f0-9]{64}$ && $image_revision == "$revision" ]] ||
         die "la imagen $service no corresponde a la revisión solicitada"
-    if [[ -n $release ]]; then
+    if [[ -n ${derived_ids[$service]:-} ]]; then
+        [[ $build_source == staging-qa-delta && $image_id == "${derived_ids[$service]}" ]] ||
+            die "la imagen $service no corresponde a la derivación acreditada de QA"
+    elif [[ -n $release ]]; then
         [[ $build_source == github-actions ]] || die "la imagen $service no se generó en GitHub Actions"
     else
         [[ $image_id == $(docker_local inspect --type container --format '{{.Image}}' "everprop-staging-$service") ]] ||

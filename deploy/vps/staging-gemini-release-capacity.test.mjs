@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./staging-gemini-release-capacity.sh", import.meta.url));
+const reuseSource = fileURLToPath(new URL("./staging-gemini-reuse-source.sh", import.meta.url));
 
 function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker = false, containerd = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-release-capacity-"));
@@ -93,4 +94,65 @@ test("qa-release meters and streams image loads without a second copy on the VPS
   assert.doesNotMatch(writtenFiles, /img-|-api-|-panel-/);
   assert.match(workflow, /image_bytes=\$\(python3[^\n]+\n\s+[^\n]+img-api-[^\n]+img-panel-/);
   assert.match(workflow, /if \[ "\$ACTION" = "qa-release" \]; then\n\s+ssh [^\n]+bash -o pipefail -c 'gunzip -c \| sudo -n docker load'[^\n]+< "\$img_tar"\n\s+else\n\s+scp [^\n]+"\$img_tar"/);
+});
+
+test("a private release derives images only after the capacity check and before preparing QA data", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const upload = workflow.slice(workflow.indexOf("- name: Subir artefactos"));
+  assert.ok(upload.indexOf("staging-gemini-release-capacity.sh") < upload.indexOf("staging-gemini-reuse-images.sh"));
+  assert.ok(upload.indexOf("staging-gemini-reuse-images.sh") < upload.indexOf("PREPARE=\"bash deploy/vps/staging-gemini-data.sh"));
+  assert.match(upload, /image_bytes=\$\(\(64 \* 1024 \* 1024\)\)/);
+  assert.match(upload, /qa-derived-images:/);
+  assert.match(workflow, /- name: Compilar imagen Panel en GitHub Actions\n[^\n]+env\.QA_RELEASE_BASE == ''/);
+});
+
+test("the patch contains only the two approved PHP files and rejects changed panel inputs", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-reuse-source-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, DEPLOY_ENV: "staging" };
+  const run = (command, args, override = {}) =>
+    spawnSync(command, args, { cwd: dir, env: { ...env, ...override }, encoding: "utf8" });
+  const git = (...args) => {
+    const result = run("git", args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const write = (file, content) => {
+    const absolute = path.join(dir, file);
+    fs.mkdirSync(path.dirname(absolute), { recursive: true });
+    fs.writeFileSync(absolute, content);
+  };
+  const commit = () => {
+    git("add", ".");
+    git("commit", "-qm", "Fixture");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  git("config", "user.name", "QA fixture");
+  git("config", "user.email", "qa@example.invalid");
+  const coordinator = "everprop-api/app/Domain/AgentRuntime/Coordinator";
+  const files = [coordinator + "/AgentCoordinator.php", coordinator + "/OutputGuard.php"];
+  const workflow = ".github/workflows/deploy-vps.yml";
+  const recipe = "      - name: Compilar imagen Panel en GitHub Actions\n        uses: docker/build-push-action@v6\n        with:\n          build-args: PANEL_QA_BUILD=true\n";
+  write(workflow, recipe);
+  for (const file of files) write(file, "<?php\n// Base\n");
+  const base = commit();
+  for (const file of files) write(file, "<?php\n// Candidata\n");
+  const head = commit();
+  const archive = path.join(dir, "patch.tar");
+  function prepare(revision, override) {
+    if (fs.existsSync(archive)) fs.unlinkSync(archive);
+    return run("bash", [reuseSource, base, revision, archive], override);
+  }
+  const ok = prepare(head);
+  assert.equal(ok.status, 0, ok.stderr);
+  const contents = run("tar", ["-tf", archive]);
+  assert.deepEqual(contents.stdout.trim().split("\n").filter((entry) => !entry.endsWith("/")), files);
+  assert.equal(prepare(head, { DEPLOY_ENV: "production" }).status, 1);
+
+  write(workflow, recipe.replace("PANEL_QA_BUILD=true", "PANEL_QA_BUILD=false"));
+  assert.match(prepare(commit()).stderr, /configuración de compilación del panel/);
+  write(workflow, recipe);
+  write("everprop-api/composer.lock", "changed");
+  assert.match(prepare(commit()).stderr, /requieren un release completo/);
 });

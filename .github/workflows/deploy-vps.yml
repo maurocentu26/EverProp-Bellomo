@@ -74,6 +74,11 @@ on:
         required: false
         type: string
         default: ""
+      qa_release_base:
+        description: "SHA completo del QA activo para reutilizar sus capas en qa-release"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -98,6 +103,7 @@ jobs:
       staging_gemini_preflight: ${{ steps.meta.outputs.staging_gemini_preflight }}
       widget_frame_ancestors: ${{ steps.meta.outputs.widget_frame_ancestors }}
       qa_widget_case: ${{ steps.meta.outputs.qa_widget_case }}
+      qa_release_base: ${{ steps.meta.outputs.qa_release_base }}
     steps:
       - id: meta
         env:
@@ -109,6 +115,7 @@ jobs:
           QA_WIDGET_REVISION: ${{ inputs.qa_widget_revision }}
           QA_WIDGET_CASE: ${{ inputs.qa_widget_case }}
           QA_WIDGET_BATCH: ${{ inputs.qa_widget_batch }}
+          QA_RELEASE_BASE: ${{ inputs.qa_release_base }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             ENV="$INPUT_ENVIRONMENT"
@@ -155,6 +162,11 @@ jobs:
           if [[ "$ACTION" == qa-* ]] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
               [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ] || [ "$TARGET" != "all" ]; }; then
             echo '::error::Las acciones de QA requieren la rama candidata, staging y destino all.'
+            exit 1
+          fi
+          if [[ -n "$QA_RELEASE_BASE" && ( "$ACTION" != qa-release ||
+                ! "$QA_RELEASE_BASE" =~ ^[a-f0-9]{40}$ || "$QA_RELEASE_BASE" == "$GITHUB_SHA" ) ]]; then
+            echo '::error::La reutilización requiere qa-release y el SHA completo de la base.'
             exit 1
           fi
           if [[ "$ACTION" == qa-widget || "$ACTION" == qa-widget-report ]]; then
@@ -206,6 +218,7 @@ jobs:
             echo "staging_gemini_preflight=$STAGING_GEMINI_PREFLIGHT"
             echo "widget_frame_ancestors=$WIDGET_FRAME_ANCESTORS"
             echo "qa_widget_case=$QA_WIDGET_CASE"
+            echo "qa_release_base=$QA_RELEASE_BASE"
           } >> "$GITHUB_OUTPUT"
 
   deploy:
@@ -227,6 +240,7 @@ jobs:
       WIDGET_FRAME_ANCESTORS: ${{ needs.resolve.outputs.widget_frame_ancestors }}
       QA_WIDGET_REVISION: ${{ inputs.qa_widget_revision }}
       QA_WIDGET_CASE: ${{ needs.resolve.outputs.qa_widget_case }}
+      QA_RELEASE_BASE: ${{ needs.resolve.outputs.qa_release_base }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -246,11 +260,11 @@ jobs:
           done
 
       - name: Configurar Docker Buildx
-        if: env.ACTION == 'deploy' || env.ACTION == 'qa-release'
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && env.QA_RELEASE_BASE == ''
         uses: docker/setup-buildx-action@v3
 
       - name: Compilar imagen API en GitHub Actions
-        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'api')
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'api') && env.QA_RELEASE_BASE == ''
         uses: docker/build-push-action@v6
         with:
           context: everprop-api
@@ -264,7 +278,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=everprop-api
 
       - name: Compilar imagen Panel en GitHub Actions
-        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'panel')
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'panel') && env.QA_RELEASE_BASE == ''
         uses: docker/build-push-action@v6
         with:
           context: everprop-public
@@ -308,7 +322,10 @@ jobs:
             git fetch --no-tags --depth=1 origin "$QA_WIDGET_REVISION"
             printf '%s\n' "$QA_WIDGET_REVISION" | git pack-objects --stdout --revs > /tmp/artifacts/qa-source.pack
           fi
-          if [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
+          if [[ -n "$QA_RELEASE_BASE" ]]; then
+            git fetch --no-tags --deepen=64 origin "$GITHUB_SHA"
+            bash deploy/vps/staging-gemini-reuse-source.sh "$QA_RELEASE_BASE" "$GITHUB_SHA" /tmp/artifacts/qa-patch.tar
+          elif [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
             if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then
               docker save "${IMAGE_PREFIX}-api:${SHA}" | gzip -1 > "/tmp/artifacts/img-api-${SHA}.tar.gz"
             fi
@@ -367,14 +384,25 @@ jobs:
               { echo '::error::Ruta de almacenamiento de QA inválida.'; exit 1; }
             # QA images go straight to Docker. Only the kit and schema are stored as files on the host.
             artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-schema.sql | awk '{n+=$1} END {printf "%.0f", n}')
-            image_bytes=$(python3 deploy/vps/staging-gemini-image-bytes.py \
-              "/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz")
+            if [[ -n "$QA_RELEASE_BASE" ]]; then
+              artifact_bytes=$((artifact_bytes + $(stat -c %s /tmp/artifacts/qa-patch.tar)))
+              # A <=1 MiB context produces one API layer and panel metadata. Reserve 64 MiB for Docker's writes.
+              image_bytes=$((64 * 1024 * 1024))
+            else
+              image_bytes=$(python3 deploy/vps/staging-gemini-image-bytes.py \
+                "/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz")
+            fi
             [[ "$artifact_bytes" =~ ^[1-9][0-9]{0,14}$ && "$image_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
             ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}'" \
               < deploy/vps/staging-gemini-release-capacity.sh
           fi
 
-          ssh "${SSH_OPTS[@]}" "$DEST" "rm -rf '$WORK' && mkdir -p '$WORK'"
+          if [[ -n "$QA_RELEASE_BASE" ]]; then
+            WORK="/tmp/everprop-staging-qa-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            ssh "${SSH_OPTS[@]}" "$DEST" "mkdir -m 700 '$WORK'"
+          else
+            ssh "${SSH_OPTS[@]}" "$DEST" "rm -rf '$WORK' && mkdir -p '$WORK'"
+          fi
           scp "${SCP_OPTS[@]}" /tmp/artifacts/kit.tar "$DEST:$WORK/kit.tar"
 
           RUN_SCRIPT=deploy/vps/remote-deploy.sh
@@ -398,6 +426,20 @@ jobs:
               if [ "$ACTION" = "qa-release" ]; then
                 RUN_SCRIPT=deploy/vps/staging-gemini-runtime.sh
                 ARGS="$GITHUB_SHA"
+                if [[ -n "$QA_RELEASE_BASE" ]]; then
+                  read -r patch_sha _ < <(sha256sum /tmp/artifacts/qa-patch.tar)
+                  [[ "$patch_sha" =~ ^[a-f0-9]{64}$ ]] || exit 1
+                  scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-patch.tar "$DEST:$WORK/qa-patch.tar"
+                  built=$(ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && sudo -n setsid --wait env DEPLOY_ENV=staging bash deploy/vps/staging-gemini-reuse-images.sh '$QA_RELEASE_BASE' '$GITHUB_SHA' '$WORK/qa-patch.tar' '$patch_sha'")
+                  if [[ ! "$built" =~ ^qa-derived-images:\ (sha256:[a-f0-9]{64})\ (sha256:[a-f0-9]{64})$ ]]; then
+                    echo '::error::Las imágenes derivadas no quedaron acreditadas.'
+                    exit 1
+                  fi
+                  ARGS="$GITHUB_SHA ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+                  printf '%s\n' "$built"
+                  ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}'" \
+                    < deploy/vps/staging-gemini-release-capacity.sh
+                fi
               fi
               ;;
             qa-runtime)
