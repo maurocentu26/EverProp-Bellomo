@@ -577,7 +577,6 @@ export default function ProbarAsistentePage() {
         setDetail({ ...created });
         setClosingNote("");
         setMobileShowThread(true);
-        toast.success("Nueva sesión creada");
         return;
       }
       const res = await createAssistantTestSession(newTitle);
@@ -586,7 +585,6 @@ export default function ProbarAsistentePage() {
       setSessions((prev) => [res.data, ...prev]);
       setSelectedId(res.data.id);
       setMobileShowThread(true);
-      toast.success("Nueva sesión creada");
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : "No se pudo crear la sesión.");
     } finally {
@@ -684,6 +682,9 @@ export default function ProbarAsistentePage() {
 
   return (
     <>
+      <p role="status" className="sr-only">
+        {detail && detail.id === selectedId ? <span key={detail.id}>Sesión seleccionada: {detail.title || "Sesión sin título"}.</span> : null}
+      </p>
       <section className="wa-inbox conversation-workspace-inbox h-dvh overflow-hidden">
         {/* Columna izquierda: sesiones de prueba */}
         <aside

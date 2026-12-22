@@ -37,6 +37,13 @@ test("EVP-215: the silent 3 s poll does not overwrite the closing note being typ
   assert.doesNotMatch(page, /^\s*setClosingNote\(res\.data\.closing_note/m);
 });
 
+test("session creation announces the selected session without a toast over the composer", () => {
+  const page = fs.readFileSync(path.join(root, "src/app/admin/probar-asistente/page.tsx"), "utf8");
+  assert.match(page, /role="status" className="sr-only">\s*\{detail && detail\.id === selectedId \? <span[^>]*>Sesión seleccionada:/);
+  assert.doesNotMatch(page, /toast\.success\("Nueva sesión creada"\)/);
+  assert.match(page, /toast\.error\([^\n]*"No se pudo crear la sesión\."\)/);
+});
+
 test("EVP-212: the handoff verdict is written at the start of the review note, not in a new field", () => {
   const api = fs.readFileSync(path.join(root, "src/lib/assistant-api.ts"), "utf8");
   const page = fs.readFileSync(path.join(root, "src/app/admin/probar-asistente/page.tsx"), "utf8");
