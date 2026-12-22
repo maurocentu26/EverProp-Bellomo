@@ -75,7 +75,11 @@ export type ProjectOption = {
   logo?: { url: string; alt: string } | null;
   gallery?: LandingImage[];
   features?: string[];
+  /** EVP-338: true si hay un borrador guardado sin publicar. APIs anteriores no lo envían. */
+  has_draft?: boolean;
 };
+
+export type LandingVideo = { title: string; url: string; poster: string; duration_seconds: number };
 
 export type LandingProject = {
   public_id: string; slug: string; name: string; summary: string; description: string;
@@ -89,12 +93,88 @@ export type LandingProject = {
   sort_order: number; featured_order: number; cover: LandingImage | null;
   logo: { url: string; alt: string } | null; gallery: LandingImage[];
   features: string[]; documents: { title: string; url: string }[]; updated_at: string | null;
+  videos?: LandingVideo[];
 };
 
 export function landingPayload(project: LandingProject) {
   const { public_id, updated_at, ...payload } = project;
   void public_id; void updated_at;
   return payload;
+}
+
+// EVP-341: borrador, publicación y versiones (contrato EVP-337 §1, implementado en EVP-338).
+// Si la API todavía no tiene esas rutas (404/405), se usa el PUT actual, que guarda y publica directo.
+export type LandingPayload = ReturnType<typeof landingPayload>;
+export type LandingMeta = { has_draft: boolean; draft_updated_at: string | null; published_version: number; first_published_at: string | null };
+export type LandingVersion = { version_no: number; published_at: string; published_by: { name: string } | null };
+export type LandingEditorData = { data: LandingProject; assets: LandingAsset[]; draft?: LandingPayload | null; meta?: LandingMeta };
+type DraftResult = { legacy: boolean; draft: LandingPayload | null; meta: LandingMeta | null; data?: LandingProject };
+
+const landingPath = (projectId: string) => `/api/v1/admin/projects/${encodeURIComponent(projectId)}/landing`;
+
+function isMissingRoute(reason: unknown) {
+  const status = (reason as { status?: unknown } | null)?.status;
+  return status === 404 || status === 405;
+}
+
+async function legacyPut(projectId: string, payload: LandingPayload): Promise<DraftResult> {
+  const { data } = await apiFetch<{ data: LandingProject }>(landingPath(projectId), { method: "PUT", body: JSON.stringify(payload) });
+  return { legacy: true, draft: null, meta: null, data };
+}
+
+export function loadLandingEditor(projectId: string, signal?: AbortSignal) {
+  return apiFetch<LandingEditorData>(landingPath(projectId), { signal });
+}
+
+/** Lo que se edita: el borrador si existe, si no lo publicado. */
+export function editableProject({ data, draft }: Pick<LandingEditorData, "data" | "draft">): LandingProject {
+  return draft ? { ...data, ...draft } : data;
+}
+
+export async function saveDraft(projectId: string, payload: LandingPayload): Promise<DraftResult> {
+  try {
+    const result = await apiFetch<{ draft: LandingPayload; meta: LandingMeta }>(`${landingPath(projectId)}/draft`, { method: "PUT", body: JSON.stringify(payload) });
+    return { legacy: false, draft: result.draft, meta: result.meta };
+  } catch (reason) {
+    if (isMissingRoute(reason)) return legacyPut(projectId, payload);
+    throw reason;
+  }
+}
+
+export async function discardDraft(projectId: string): Promise<{ legacy: boolean }> {
+  try {
+    await apiFetch(`${landingPath(projectId)}/draft`, { method: "DELETE" });
+    return { legacy: false };
+  } catch (reason) {
+    if (isMissingRoute(reason)) return { legacy: true };
+    throw reason;
+  }
+}
+
+/** Publica el borrador guardado. Con la API anterior publica `payload` con el PUT. */
+export async function publish(projectId: string, payload: LandingPayload): Promise<DraftResult> {
+  try {
+    const result = await apiFetch<{ data?: LandingProject; meta?: LandingMeta } | null>(`${landingPath(projectId)}/publish`, { method: "POST" });
+    return { legacy: false, draft: null, meta: result?.meta ?? null, data: result?.data };
+  } catch (reason) {
+    if (isMissingRoute(reason)) return legacyPut(projectId, payload);
+    throw reason;
+  }
+}
+
+export async function listVersions(projectId: string): Promise<{ legacy: boolean; versions: LandingVersion[] }> {
+  try {
+    const { data } = await apiFetch<{ data: LandingVersion[] }>(`${landingPath(projectId)}/versions`);
+    return { legacy: false, versions: data };
+  } catch (reason) {
+    if (isMissingRoute(reason)) return { legacy: true, versions: [] };
+    throw reason;
+  }
+}
+
+export async function restoreVersion(projectId: string, versionNo: number): Promise<DraftResult> {
+  const result = await apiFetch<{ draft: LandingPayload; meta: LandingMeta }>(`${landingPath(projectId)}/versions/${versionNo}/restore`, { method: "POST" });
+  return { legacy: false, draft: result.draft, meta: result.meta };
 }
 
 export async function uploadLandingAsset(projectId: string, file: File) {
