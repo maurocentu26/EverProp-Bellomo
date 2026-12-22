@@ -660,13 +660,14 @@ final class AgentTurnTest extends TestCase
     }
 
     #[DataProvider('catalogueVisitClarificationCases')]
-    public function test_catalogue_lookup_asks_for_the_missing_visit_slot_after_rejecting_a_fact(string $message, bool $askForSlot, bool $lookupSucceeds): void
-    {
+    public function test_catalogue_lookup_asks_only_for_the_missing_visit_slot(
+        string $message, bool $askForSlot, bool $lookupSucceeds, string $modelReply = 'Ese lote mide 473 m².',
+    ): void {
         $f = $this->fixture();
         DB::table('properties')->where('public_id', $f['priced'])->update(['code' => '12']);
-        $this->llm([
+        $llm = $this->llm([
             ScriptedLlm::tool('consultar_propiedad', ['property_id' => $f['priced']]),
-            ScriptedLlm::text('Ese lote mide 473 m².'),
+            ScriptedLlm::text($modelReply),
         ]);
 
         $this->visitorSays($f, $message);
@@ -676,10 +677,14 @@ final class AgentTurnTest extends TestCase
         if ($askForSlot) {
             $this->assertSame($question, $reply);
             $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
-            $this->assertSame(['UNSUPPORTED_FACT'], $this->trace($f)['rejected_guard']);
+            $this->assertTrue($this->trace($f)['visit_slot_missing']);
+            $this->assertCount(1, $llm->calls);
+            $this->assertSame(0, DB::table('domain_outbox')->where('tenant_id', $f['tenant']->id)
+                ->where('event_type', 'CONVERSATION_HANDOFF_REQUESTED')->count());
         } else {
             $this->assertNotSame($question, $reply);
             $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertCount(2, $llm->calls);
         }
         $this->assertStringNotContainsString('473', $reply);
         $this->assertSame('consultar_propiedad', $this->trace($f)['tools'][0]['name']);
@@ -689,11 +694,15 @@ final class AgentTurnTest extends TestCase
         }
     }
 
-    /** @return array<string, array{string, bool, bool}> */
+    /** @return array<string, array{string, bool, bool, 3?: string}> */
     public static function catalogueVisitClarificationCases(): array
     {
         return [
             'first visit request without a slot' => ['quiero ir a ver el 12', true, true],
+            'model would add contact questions' => ['quiero ir a ver el 12', true, true,
+                '¿Qué día y a qué hora te quedaría bien pasar? Además, ¿me indicarías tu nombre y teléfono?'],
+            'model would add a commercial question' => ['quiero ir a ver el 12', true, true,
+                '¿Qué día y en qué horario te quedaría bien pasar? Además, ¿cómo pensás realizar la operación?'],
             'explicit slot' => ['quiero ir a ver el 12 mañana a las 10', false, true],
             'different unit from lookup' => ['quiero ir a ver el 12A', false, false],
             'generic catalogue question' => ['cuánto mide el 12', false, true],

@@ -137,7 +137,6 @@ final class AgentCoordinator
                 $askVisitHour = $trace['tools'] === [] && $this->visitHourPending($context);
                 $fallback = match (true) {
                     $askVisitHour => '¿A qué hora te queda bien la visita?',
-                    ($trace['visit_slot_missing'] ?? false) && $violations === ['UNSUPPORTED_FACT'] => '¿Qué día y a qué hora te queda bien la visita?',
                     in_array('UNSUPPORTED_FACT', $violations, true)
                         && array_diff($violations, ['UNSUPPORTED_FACT', 'UNVERIFIED_PROJECT_CATEGORY', 'UNSUPPORTED_TERM']) === [] => $this->projectComparisonQuestion($context, $trace['facts'] ?? [])
                         ?? (in_array('UNSUPPORTED_TERM', $violations, true) ? null : $this->projectSurfaceReply($context, $trace)),
@@ -453,6 +452,23 @@ final class AgentCoordinator
             return $this->prompts->handoffNotice($this->back($context->tenantId));
         }
 
+        if ($unitLookup !== null && $context->handoff === null && $previous === '') {
+            // The exact opening request identifies the verified unit and supplies no schedule.
+            $unitCode = preg_quote(trim((string) $unitLookup['code']), '/');
+            if ($unitCode !== '' && preg_match(
+                '/^\s*(?:quiero|quisiera|me gustar[ií]a)\s+(?:ir\s+a\s+ver|visitar)\s+(?:el|la)\s+'.$unitCode.'\s*[.!?]?\s*$/iu', $query
+            ) === 1) {
+                if ($this->unitLookupStale($context, $unitLookup)) {
+                    $trace['adjusted'][] = 'STALE_CATALOG_LOOKUP';
+
+                    return '¿Querés que busque otras opciones?';
+                }
+                $trace['visit_slot_missing'] = true;
+
+                return '¿Qué día y a qué hora te queda bien la visita?';
+            }
+        }
+
         $messages[] = ['role' => 'assistant', 'content' => $response->content];
         $messages[] = ['role' => 'user', 'content' => $results];
         // A lookup may reveal the need for a human. Only this terminal action remains; no third model call.
@@ -520,23 +536,10 @@ final class AgentCoordinator
             return $this->prompts->handoffNotice($this->back($context->tenantId));
         }
 
-        if ($unitLookup !== null && $context->handoff === null) {
-            // Reuse the same public scope. A missing row reveals neither withdrawal nor sale.
-            $inventory = app(PublicInventory::class);
-            $current = $inventory->find($context->tenantId, $unitLookup['id'], landingChannel: true);
-            if ($current === null || Arr::except($inventory->detail($current), 'as_of') !== Arr::except($unitLookup, 'as_of')) {
-                $trace['adjusted'][] = 'STALE_CATALOG_LOOKUP';
+        if ($unitLookup !== null && $context->handoff === null && $this->unitLookupStale($context, $unitLookup)) {
+            $trace['adjusted'][] = 'STALE_CATALOG_LOOKUP';
 
-                return '¿Querés que busque otras opciones?';
-            }
-
-            // The exact opening request identifies the verified unit and supplies no schedule.
-            $unitCode = preg_quote(trim((string) $unitLookup['code']), '/');
-            if ($previous === '' && $unitCode !== '' && preg_match(
-                '/^\s*(?:quiero|quisiera|me gustar[ií]a)\s+(?:ir\s+a\s+ver|visitar)\s+(?:el|la)\s+'.$unitCode.'\s*[.!?]?\s*$/iu', $query
-            ) === 1) {
-                $trace['visit_slot_missing'] = true;
-            }
+            return '¿Querés que busque otras opciones?';
         }
 
         $text = $this->finalText($final);
@@ -544,6 +547,15 @@ final class AgentCoordinator
         return ! $copilot && $context->handoff === null
             && array_all($trace['tools'], fn (array $tool): bool => $tool['ok'] && in_array($tool['name'], self::COPILOT_TOOLS, true))
             ? $this->catalogReply($text, $trace['facts']) : $text;
+    }
+
+    /** @param array<string, mixed> $lookup */
+    private function unitLookupStale(ToolContext $context, array $lookup): bool
+    {
+        $inventory = app(PublicInventory::class);
+        $current = $inventory->find($context->tenantId, $lookup['id'], landingChannel: true);
+
+        return $current === null || Arr::except($inventory->detail($current), 'as_of') !== Arr::except($lookup, 'as_of');
     }
 
     /**
