@@ -429,6 +429,29 @@ jobs:
             printf '%s\n' 'QA' | bash deploy/vps/staging-gemini-review-cms.sh /tmp/artifacts/review-recipient.pem >/dev/null
           fi
 
+          if [[ "$ACTION" == deploy && "$DEPLOY_ENV" == staging ]]; then
+            set -o pipefail
+            [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ && "$QA_RELEASE_CONTAINERD_ROOT" =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] ||
+              { echo '::error::Falta acreditar la reserva o la ruta de almacenamiento de staging.'; exit 1; }
+            images=()
+            case "$TARGET" in
+              all) images=("/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz") ;;
+              api|panel) images=("/tmp/artifacts/img-${TARGET}-${SHA}.tar.gz") ;;
+              *) exit 1 ;;
+            esac
+            transfer_bytes=$(stat -c %s /tmp/artifacts/kit.tar "/tmp/artifacts/code-${SHA}.tar" | awk '{n += $1} END {printf "%.0f", n}')
+            # The kit and source archives coexist with their extracted files. Images stream directly to Docker.
+            extracted_bytes=$(git ls-tree -rtl HEAD -- deploy/vps everprop-api everprop-public | awk '
+              $2 == "tree" {n += 4096}
+              $2 == "blob" && $4 ~ /^[0-9]+$/ {n += 4096 * (int(($4 + 4095) / 4096) + 1)}
+              END {printf "%.0f", n}')
+            image_bytes=$(python3 deploy/vps/staging-gemini-image-bytes.py "${images[@]}")
+            [[ "$transfer_bytes" =~ ^[1-9][0-9]{0,14}$ && "$extracted_bytes" =~ ^[1-9][0-9]{0,14}$ && "$image_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+            artifact_bytes=$((transfer_bytes + extracted_bytes))
+            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '$QA_RELEASE_CONTAINERD_ROOT'" \
+              < deploy/vps/staging-gemini-release-capacity.sh
+          fi
+
           if [ "$ACTION" = "qa-release" ] || [ "$ACTION" = "qa-widget" ]; then
             set -o pipefail
             [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ ]] ||
@@ -576,7 +599,7 @@ jobs:
               [ -f "$img_tar" ] || continue
               base="$(basename "$img_tar")"
               echo "== Transfiriendo $base al VPS..."
-              if [ "$ACTION" = "qa-release" ]; then
+              if [ "$ACTION" = "qa-release" ] || [ "$DEPLOY_ENV" = "staging" ]; then
                 ssh "${SSH_OPTS[@]}" -T "$DEST" "bash -o pipefail -c 'gunzip -c | sudo -n docker load'" < "$img_tar"
               else
                 scp "${SCP_OPTS[@]}" "$img_tar" "$DEST:$WORK/$base"
