@@ -33,3 +33,37 @@ if [[ -n $volumes ]]; then
     done <<< "$volumes"
 fi
 printf 'QA MySQL volumes=%s allocated_bytes=%s unreferenced_bytes=%s\n' "$count" "$total" "$unreferenced"
+
+revision=cf8a2f5f617d7c66652da653dc064c904ea7f065
+mysql_container="$project-mysql-1"
+[[ $(cat /opt/everprop-staging/gemini-qa-data/database-active) == "$revision" ]] || exit 0
+identity=$(docker_local inspect --format '{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' "$mysql_container")
+[[ $identity == "true|$project|${project}_qa_mysql_$revision" ]] || exit 1
+docker_local exec -i "$mysql_container" sh -ec '
+    MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --protocol=TCP -h 127.0.0.1 -u everprop_e2e \
+      --batch --skip-column-names everprop_staging_e2e
+' <<'SQL'
+START TRANSACTION READ ONLY;
+SELECT 'QA scheduled jobs', queue, COUNT(*), SUM(available_at > UNIX_TIMESTAMP())
+FROM jobs GROUP BY queue;
+SELECT 'QA FAIL-017 validation', input_sequence, status, error_code,
+  CASE
+    WHEN tool_reason = 'campo no permitido' THEN 'UNEXPECTED_TOOL_FIELD'
+    WHEN tool_reason = 'Indicá una sola referencia para la solicitud de visita.' THEN 'MULTIPLE_DESTINATION_FIELDS'
+    WHEN tool_reason = 'Indicá property_id o unit_code, uno solo.' THEN 'MULTIPLE_UNIT_FIELDS'
+    WHEN tool_reason LIKE '$.preferred_slots%' THEN 'SLOT_SCHEMA'
+    WHEN tool_reason LIKE '$.contact_email%' THEN 'EMAIL_SCHEMA'
+    WHEN tool_reason LIKE 'El código indicado no coincide%' THEN 'UNIT_MISMATCH'
+    ELSE 'OTHER_OR_UNRECORDED'
+  END
+FROM (
+  SELECT r.input_sequence, r.status, r.error_code,
+    JSON_UNQUOTE(JSON_EXTRACT(r.trace_json, '$.tools[0].reason')) AS tool_reason
+  FROM chatbot_runs r JOIN tenants t ON t.id = r.tenant_id
+  WHERE t.slug = 'e2e-gemini-staging-slot'
+    AND JSON_UNQUOTE(JSON_EXTRACT(t.settings_json, '$.gemini_widget_eval.case_id')) = 'FAIL-017'
+    AND r.provider_run_id LIKE 'turn:%'
+  ORDER BY r.id DESC LIMIT 2
+) AS checked;
+ROLLBACK;
+SQL
