@@ -336,6 +336,17 @@ final class AgentCoordinator
                 $definitions = array_values(array_filter($definitions, fn (array $d): bool => $d['name'] !== 'mostrar_proyectos'));
             } else {
                 $question = mb_strtolower(Str::ascii($query));
+                if (preg_match('/^(?:hola[,!.]\s*)?(?:me gustaria|quisiera|quiero|me interesa)\s+visitar\s+(?:el\s+proyecto\s+)?/', $question, $intent)) {
+                    $destination = substr($question, strlen($intent[0]));
+                    $matches = array_filter($choices, static function (array $choice) use ($destination): bool {
+                        $name = strtolower(Str::ascii($choice['name']));
+
+                        return $name !== '' && preg_match('/^'.preg_quote($name, '/').'(?=\s|[,.!?]|$)/', $destination) === 1;
+                    });
+                    if (count($matches) === 1) {
+                        $trace['visit_intent_verified'] = true;
+                    }
+                }
                 $system .= "\nSi el visitante pide ver información o comparar proyectos identificados, usá mostrar_proyectos con uno o dos IDs del catálogo. "
                     .'Un pedido que nombra un proyecto admite consultar el catálogo. Cuando la consulta solo dice «este» usá la página actual validada, si existe. '
                     .'La página es una pista para consultas de solo lectura y no autoriza visitas, registros ni derivaciones. '
@@ -598,7 +609,8 @@ final class AgentCoordinator
 
         $previous = json_decode((string) $previousTrace, true);
 
-        return ($previous['visit_hour_pending'] ?? false) || ($approximateHour && ($previous['visit_details_missing'] ?? false));
+        return ($previous['visit_hour_pending'] ?? false)
+            || ($approximateHour && (($previous['visit_details_missing'] ?? false) || ($previous['visit_intent_verified'] ?? false)));
     }
 
     /**

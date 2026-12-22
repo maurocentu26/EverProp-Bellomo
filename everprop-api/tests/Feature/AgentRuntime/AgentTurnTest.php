@@ -549,19 +549,31 @@ final class AgentTurnTest extends TestCase
         }
     }
 
-    public function test_visit_follow_up_asks_for_an_exact_hour_after_rejecting_an_invented_slot(): void
+    public static function visitOpeningStyles(): array
+    {
+        return ['visit tool' => [false], 'catalogue lookup' => [true]];
+    }
+
+    #[DataProvider('visitOpeningStyles')]
+    public function test_visit_follow_up_asks_for_an_exact_hour_after_rejecting_an_invented_slot(bool $catalogueFirst): void
     {
         $f = $this->fixture();
-        [, $project] = $this->visitProject((int) $f['tenant']->id, 'Santa Emilia');
+        [$projectId, $project] = $this->visitProject((int) $f['tenant']->id, 'Santa Emilia');
+        DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $projectId]);
+        $firstAnswer = $catalogueFirst
+            ? 'Para coordinar la visita, indicame qué día y hora te vienen bien y un medio de contacto.'
+            : '¿Me pasás un teléfono o un correo para solicitar la visita?';
         $this->llm([
-            ScriptedLlm::tool('solicitar_visita', ['project_id' => $project, 'preferred_slots' => [$this->visitSlot()]]),
-            ScriptedLlm::text('¿Me pasás un teléfono o un correo para solicitar la visita?'),
+            $catalogueFirst
+                ? ScriptedLlm::tool('buscar_propiedades', ['project' => 'Santa Emilia'])
+                : ScriptedLlm::tool('solicitar_visita', ['project_id' => $project, 'preferred_slots' => [$this->visitSlot()]]),
+            ScriptedLlm::text($firstAnswer),
             ScriptedLlm::text('La visita para la unidad 998 quedó confirmada el 28/11 a las 17:45.'),
             ScriptedLlm::text('El horario de mañana para la visita es 16:35.'),
         ]);
 
         $this->visitorSays($f, 'Me gustaría visitar Santa Emilia, sin elegir un lote todavía.');
-        $this->assertSame('¿Me pasás un teléfono o un correo para solicitar la visita?', last($this->visible($f)));
+        $this->assertSame($firstAnswer, last($this->visible($f)));
         $this->visitorSays($f, 'Mañana a la mañana me queda cómodo. ¿Qué más te hace falta?');
 
         $this->assertSame('¿A qué hora te queda bien la visita?', last($this->visible($f)));
