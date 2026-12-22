@@ -52,7 +52,7 @@ function TextInput({ project, change, errors, name, label, max, hint, type = "te
   const value = project[name] ?? "";
   return <label className="block text-sm font-medium text-slate-900" htmlFor={name}>
     {label}{type === "text" && <span className="ml-2 font-normal text-slate-500">{value.length}/{max}</span>}
-    <input id={name} type={type} className={inputClass} maxLength={max} value={value} {...a11y(errors, name, name)}
+    <input id={name} data-field={name} type={type} className={inputClass} maxLength={max} value={value} {...a11y(errors, name, name)}
       onChange={(event) => change({ [name]: event.target.value || null })} />
     {hint}
     <ErrorText id={`${name}-error`} messages={errorsFor(errors, name)} />
@@ -68,7 +68,7 @@ export function StatusFields(props: FieldProps) {
   const status = project.commercial_status;
   const setStatus = (commercial_status: CommercialStatus | null) => change({ commercial_status, status_label: composeStatusLabel(commercial_status, project.status_detail) });
   return <div className="space-y-4">
-    <fieldset {...a11y(errors, "commercial_status", "commercial_status")}>
+    <fieldset data-field="commercial_status" {...a11y(errors, "commercial_status", "commercial_status")}>
       <legend className="sr-only">Estado comercial</legend>
       <div className="flex flex-wrap gap-2">
         {Object.entries(commercialStatuses).map(([key, label]) => <label key={key} className={chipClass}>
@@ -81,7 +81,7 @@ export function StatusFields(props: FieldProps) {
     </fieldset>
     <label className="block text-sm font-medium text-slate-900" htmlFor="status_detail">
       Detalle del estado <span className="font-normal text-slate-500">· opcional · {(project.status_detail ?? "").length}/100</span>
-      <input id="status_detail" className={inputClass} maxLength={100} placeholder="Obras casi finalizadas" value={project.status_detail ?? ""} {...a11y(errors, "status_detail", "status_detail")}
+      <input id="status_detail" data-field="status_detail" className={inputClass} maxLength={100} placeholder="Obras casi finalizadas" value={project.status_detail ?? ""} {...a11y(errors, "status_detail", "status_detail")}
         onChange={(event) => { const status_detail = event.target.value || null; change({ status_detail, status_label: composeStatusLabel(status, status_detail) }); }} />
       <ErrorText id="status_detail-error" messages={errorsFor(errors, "status_detail")} />
     </label>
@@ -99,7 +99,7 @@ export function LotFields({ project, change, errors }: FieldProps) {
     change({ lot_size: next.from_m2 == null && next.to_m2 == null ? null : next });
   };
   return <div className="space-y-5">
-    <div>
+    <div data-field="lot_size">
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-sm font-medium text-slate-900" htmlFor="lot_size.from_m2">Lotes desde, m²
           <input id="lot_size.from_m2" type="number" min="1" step="1" inputMode="numeric" className={inputClass} value={size?.from_m2 ?? ""}
@@ -112,7 +112,7 @@ export function LotFields({ project, change, errors }: FieldProps) {
       </div>
       <ErrorText id="lot_size-error" messages={errorsFor(errors, "lot_size")} />
     </div>
-    <fieldset {...a11y(errors, "services", "services")}>
+    <fieldset data-field="services" {...a11y(errors, "services", "services")}>
       <legend className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-900">
         Servicios
         <button type="button" className="min-h-9 rounded-lg border border-slate-300 px-3 text-sm font-normal text-slate-700 hover:bg-slate-50"
@@ -152,7 +152,7 @@ export function MapFields(props: FieldProps) {
         {project.maps_url && !mapsWarning && <> <a href={project.maps_url} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">Probar link</a></>}
       </span>} />
     <label className="block text-sm font-medium text-slate-900" htmlFor="coordinates">Coordenadas del pin
-      <input id="coordinates" inputMode="decimal" placeholder="-24.252904, -65.281082" className={inputClass} value={text}
+      <input id="coordinates" data-field="coordinates" inputMode="decimal" placeholder="-24.252904, -65.281082" className={inputClass} value={text}
         aria-invalid={invalidCoordinates || coordinateErrors.length > 0} aria-describedby="coordinates-hint coordinates-error"
         onChange={(event) => {
           setDraft(event.target.value);

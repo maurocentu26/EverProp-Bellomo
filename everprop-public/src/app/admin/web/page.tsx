@@ -1,5 +1,5 @@
-import ProjectWebEditor from "@/components/admin/ProjectWebEditor";
+import WebProjectList from "@/components/admin/web/WebProjectList";
 
 export default function WebPage() {
-  return <ProjectWebEditor />;
+  return <WebProjectList />;
 }
