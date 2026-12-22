@@ -1,6 +1,6 @@
 # EVP-334 — Estadísticas: «Sin proyecto» infla las fichas por proyecto, all_time cuenta conversaciones sin mensaje entrante y «En cartera» nunca se calcula
 
-Rama `ticket/EVP-334-estadisticas-datos` · base `origin/develop` (1a8c2d45) · sin commits (pendiente de autorización) · fecha 2026-12-22 · Claude Code con Mauro Centurión
+Rama `ticket/EVP-334-estadisticas-datos` · base `origin/develop` (1a8c2d45) · commits `4420c787`… · fecha 2026-12-22 · Claude Code con Mauro Centurión
 
 ## 1. Qué pedía el ticket
 El objetivo es que `/admin/estadisticas` muestre cifras coherentes con cualquier combinación de filtros. Hay tres cálculos de la API con errores. La prueba cruzada de EVP-322 los detectó: 164 de 766 combinaciones de filtros diferían, todas por los errores 1 y 2.
@@ -54,4 +54,4 @@ Entorno: instancia Compose aislada `everprop-evp334`, con MySQL 8.4 y PHP 8.4 en
 - Las cifras visibles cambian porque se corrigen. Sin filtro de proyecto, «Sin proyecto» baja y los proyectos o «Varios proyectos» suben. Con «Todo» bajan consultas y pendientes. «En cartera» pasa de «No disponible» a un número. Conviene avisarle al cliente.
 - «En cartera» es una foto del momento de la consulta, no del período: una ficha protegida en octubre y vencida hoy no cuenta.
 - Sigue igual que antes una diferencia previa con los proyectos dados de baja: las altas los excluyen y las operaciones sin filtro los cuentan.
-- Commit, push y PR sujetos a autorización expresa.
+- Commit, push y PR autorizados por el usuario el 2026-12-22. El merge a `develop` queda a cargo de una persona, después de revisar.
