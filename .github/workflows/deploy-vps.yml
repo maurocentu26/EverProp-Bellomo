@@ -448,12 +448,13 @@ jobs:
                 artifact_bytes=$((artifact_bytes + $(stat -c %s /tmp/artifacts/qa-patch.tar)))
                 # A <=1 MiB context produces one API layer and panel metadata. Reserve 64 MiB for Docker's writes.
                 image_bytes=$((64 * 1024 * 1024))
-                runtime_scratch_bytes=$(((192 + 32) * 1024 * 1024))
+                # A new database persists through the widget run. A reused database skips that allocation.
                 if [[ -n "$QA_REUSE_DATA_FROM" ]]; then
-                  runtime_scratch_bytes=$((32 * 1024 * 1024))
+                  remaining_bytes=$widget_scratch_bytes
+                else
+                  remaining_bytes=$((widget_scratch_bytes + (192 + 32) * 1024 * 1024))
                 fi
-                remaining_bytes=$((widget_scratch_bytes + runtime_scratch_bytes))
-                # Check both peaks before transfer. Verify the actual free space again after Docker writes.
+                # Check transfer and build capacity as well as the later widget peak.
                 if (( widget_artifact_bytes + remaining_bytes > artifact_bytes + image_bytes )); then
                   image_bytes=$((widget_artifact_bytes + remaining_bytes - artifact_bytes))
                 fi
@@ -507,17 +508,14 @@ jobs:
                   fi
                   ARGS="$GITHUB_SHA ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
                   printf '%s\n' "$built"
-                  # df now includes the actual image and kit writes. Allow 192 MiB for compact MySQL
-                  # and 32 MiB for runtime and fixtures, in addition to the subsequent widget peak.
                   if [[ -n "$QA_REUSE_DATA_FROM" ]]; then
-                    ARGS="$ARGS $QA_REUSE_DATA_FROM"
-                    if [[ -n "${QA_REUSE_PINNED_DATABASE:-}" ]]; then
-                      [[ "$QA_REUSE_PINNED_DATABASE" =~ ^[a-f0-9]{40}$ ]] || exit 1
-                      ARGS="$ARGS $QA_REUSE_PINNED_DATABASE"
-                    fi
+                    # Activation checks these budgets under its lock and verifies the widget still fits before accepting the release.
+                    ARGS="$ARGS $QA_REUSE_DATA_FROM ${QA_REUSE_PINNED_DATABASE:--}"
+                    ARGS="$ARGS $widget_artifact_bytes $widget_scratch_bytes $QA_RELEASE_RESERVE_BYTES ${QA_RELEASE_CONTAINERD_ROOT:--} $browser_digest"
+                  else
+                    ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $widget_artifact_bytes $remaining_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}' '$browser_digest'" \
+                      < deploy/vps/staging-gemini-release-capacity.sh
                   fi
-                  ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $widget_artifact_bytes $remaining_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}' '$browser_digest'" \
-                    < deploy/vps/staging-gemini-release-capacity.sh
                 fi
               fi
               ;;

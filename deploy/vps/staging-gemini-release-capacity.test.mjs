@@ -271,9 +271,8 @@ test("a derived release remeasures space for the compact database and its exact 
   const build = workflow.indexOf('built=$(ssh');
   const switchAt = workflow.indexOf('PREPARE="bash deploy/vps/staging-gemini-data.sh', build);
   const firstCheck = workflow.slice(workflow.indexOf('browser_check=""'), workflow.indexOf('WORK="/tmp/everprop-staging-qa-release-'));
-  assert.match(firstCheck, /runtime_scratch_bytes=.*192.*32/);
-  assert.match(firstCheck, /if \[\[ -n "\$QA_REUSE_DATA_FROM" \]\]; then\n\s+runtime_scratch_bytes=.*32/);
-  assert.match(firstCheck, /remaining_bytes=.*widget_scratch_bytes \+ runtime_scratch_bytes/);
+  assert.match(firstCheck, /if \[\[ -n "\$QA_REUSE_DATA_FROM" \]\]; then\n\s+remaining_bytes=\$widget_scratch_bytes/);
+  assert.match(firstCheck, /remaining_bytes=.*widget_scratch_bytes \+ \(192 \+ 32\) \* 1024 \* 1024/);
   assert.match(firstCheck, /if \(\( widget_artifact_bytes \+ remaining_bytes > artifact_bytes \+ image_bytes \)\); then\n\s+image_bytes=.*widget_artifact_bytes \+ remaining_bytes - artifact_bytes/);
   const check = workflow.slice(build, switchAt);
   assert.match(check, /\$widget_artifact_bytes \$remaining_bytes \$QA_RELEASE_RESERVE_BYTES[^\n]+\$browser_digest/);
@@ -395,7 +394,7 @@ test("reviewed application changes bind each release to its runtime and database
   }
 });
 
-function checkActivation(t, { reuse, success = false, pin = "" }) {
+function checkActivation(t, { reuse, success = false, pin = "", capacity = "" }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-recover-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const previous = "c".repeat(40);
@@ -489,14 +488,31 @@ case "$1 $2" in
     *) exit 2 ;;
 esac
 `, { mode: 0o700 });
+  fs.writeFileSync(path.join(dir, "staging-gemini-release-capacity.sh"), `
+set -euo pipefail
+[[ /proc/$$/fd/9 -ef $E2E_GEMINI_DATA_DIR/setup.lock ]]
+flock -n 9
+[[ "$1" == 1048576 && "$3" == 10737418240 && "$4" == "$QA_TEST_DIR" && -z "$5" && "$6" == "$QA_TEST_FINGERPRINT" ]]
+if grep -qx ORIGINAL_RUNTIME_CONFIGURATION "$E2E_GEMINI_DATA_DIR/runtime/runtime.env"; then
+    [[ $2 == 33554432 ]]
+    phase=before
+else
+    grep -qx NEXT_RUNTIME_CONFIGURATION "$E2E_GEMINI_DATA_DIR/runtime/runtime.env"
+    [[ $2 == 16777216 ]]
+    phase=after
+fi
+printf '%s\\n' "$phase" >> "$QA_TEST_DIR/capacity"
+[[ "$QA_TEST_CAPACITY" != "$phase" ]]
+`);
   const schemaHash = spawnSync("sha256sum", [schema], { encoding: "utf8" }).stdout.split(" ")[0];
   const result = spawnSync("bash", [path.join(dir, "staging-gemini-activate.sh"), schema,
     schemaHash, release, image, image, ...(reuse ? [previous] : []),
-    ...(pin ? [pin === "correct" ? previous : "a".repeat(40)] : [])], {
+    ...(pin || capacity ? [pin === "correct" ? previous : pin === "wrong" ? "a".repeat(40) : "-"] : []),
+    ...(capacity ? ["1048576", "16777216", "10737418240", "-", fingerprint] : [])], {
     env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, DEPLOY_ENV: "staging",
       E2E_GEMINI_DATA_DIR: state, QA_TEST_DIR: dir, QA_TEST_PREVIOUS: previous, QA_TEST_IMAGE: image,
       QA_TEST_FINGERPRINT: fingerprint, QA_TEST_REUSE: String(reuse), QA_TEST_SUCCESS: String(success),
-      QA_TEST_RELEASE: release }, encoding: "utf8",
+      QA_TEST_RELEASE: release, QA_TEST_CAPACITY: capacity }, encoding: "utf8",
   });
   if (pin === "wrong") {
     assert.equal(result.status, 1);
@@ -506,8 +522,17 @@ esac
     assert.equal(fs.readdirSync(runtime).some((name) => name.startsWith(".pre-activation.")), false);
     return;
   }
-  assert.equal(result.status, success ? 0 : 42, result.stderr);
-  if (success) {
+  if (capacity) {
+    assert.equal(fs.readFileSync(path.join(dir, "capacity"), "utf8"), capacity === "before" ? "before\n" : "before\nafter\n");
+  }
+  if (capacity === "before") {
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(fs.readFileSync(path.join(runtime, "runtime.env"), "utf8"), "ORIGINAL_RUNTIME_CONFIGURATION\n");
+    assert.equal(fs.existsSync(path.join(dir, "restored")), false);
+    return;
+  }
+  assert.equal(result.status, capacity === "after" ? 1 : success ? 0 : 42, result.stderr);
+  if (success && capacity !== "after") {
     assert.match(result.stdout, new RegExp("reused database_revision=" + previous + " runtime_revision=" + release));
     assert.equal(fs.existsSync(path.join(dir, "restored")), false);
   } else {
@@ -524,6 +549,12 @@ test("a failed runtime with reused data restores the app without restarting MySQ
 test("a compatible runtime keeps the physical database revision and fingerprint", (t) => checkActivation(t, { reuse: true, success: true }));
 test("a CRM-029 activation accepts the pinned database", (t) => checkActivation(t, { reuse: true, success: true, pin: "correct" }));
 test("a CRM-029 activation rejects a different database before touching the runtime", (t) => checkActivation(t, { reuse: true, pin: "wrong" }));
+test("a reused database measures capacity before and after activation under the same lock", (t) =>
+  checkActivation(t, { reuse: true, success: true, capacity: "available" }));
+test("insufficient capacity before reusing the database leaves the old runtime running", (t) =>
+  checkActivation(t, { reuse: true, success: true, capacity: "before" }));
+test("losing widget capacity during activation restores the previous runtime without restarting MySQL", (t) =>
+  checkActivation(t, { reuse: true, success: true, capacity: "after" }));
 
 test("the patch admits the pinned expense source alongside the three original files", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-reuse-source-"));

@@ -4,11 +4,24 @@ umask 077
 
 die() { printf 'ERROR [staging QA activation]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
-[[ ${DEPLOY_ENV:-} == staging && ( $# == 5 || $# == 6 || $# == 7 ) && $3 =~ ^[a-f0-9]{40}$ ]] || die 'se requiere staging y una release derivada'
+[[ ${DEPLOY_ENV:-} == staging && ( $# == 5 || $# == 6 || $# == 7 || $# == 12 ) && $3 =~ ^[a-f0-9]{40}$ ]] || die 'se requiere staging y una release derivada'
 reuse_from=${6:-}
 [[ -z $reuse_from || $reuse_from =~ ^[a-f0-9]{40}$ ]] || die 'revisión de origen inválida'
 pinned_database=${7:-}
 [[ $# != 7 || ( -n $reuse_from && $pinned_database =~ ^[a-f0-9]{40}$ ) ]] || die 'revisión física esperada inválida'
+
+if [[ $# == 12 ]]; then
+    [[ -n $reuse_from && ( $pinned_database == - || $pinned_database =~ ^[a-f0-9]{40}$ ) ]] ||
+        die 'la medición por fases requiere reutilizar una base privada'
+    if [[ $pinned_database == - ]]; then pinned_database=; fi
+    widget_artifacts=$8
+    widget_scratch=$9
+    reserve=${10}
+    containerd_root=${11}
+    browser_digest=${12}
+    [[ $widget_scratch =~ ^[1-9][0-9]{0,14}$ ]] || die 'presupuesto de trabajo del widget inválido'
+    if [[ $containerd_root == - ]]; then containerd_root=; fi
+fi
 kit=$(cd "$(dirname "$0")" && pwd)
 state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
 [[ $state == /* && -d $state && ! -L $state && -O $state && $(stat -c %a -- "$state") == 700 ]] || die 'directorio de QA inválido'
@@ -91,6 +104,16 @@ docker_local compose --project-name "$runtime_project" "${runtime_files[@]}" con
 fixture_id=$(docker_local ps --no-trunc --filter "label=com.docker.compose.project=$fixtures_project" \
     --filter "name=^/$fixtures_project$" --format '{{.ID}}')
 [[ -z $fixture_id || $fixture_id =~ ^[a-f0-9]{64}$ ]] || die 'ejecutor de fixtures ambiguo'
+check_widget_capacity() {
+    printf 'staging-qa-capacity phase=%s\n' "$1"
+    bash "$kit/staging-gemini-release-capacity.sh" "$widget_artifacts" "$2" "$reserve" "${state%/*}" "$containerd_root" "$browser_digest"
+}
+
+if [[ $# == 12 ]]; then
+    activation_scratch=$((32 * 1024 * 1024))
+    if (( widget_scratch > activation_scratch )); then activation_scratch=$widget_scratch; fi
+    check_widget_capacity before-reuse-activation "$activation_scratch"
+fi
 saved=$(mktemp "$runtime_dir/.pre-activation.XXXXXXXX")
 install -m 0600 -- "$E2E_GEMINI_RUNTIME_ENV_FILE" "$saved"
 fixtures_paused=false
@@ -145,6 +168,9 @@ if [[ -n $reuse_from ]]; then
     [[ $(cat "$active") == "$database_revision" && $(db_fingerprint) == "$previous_db" ]] || die 'cambió la base física de QA'
     verified=$(preflight "$3")
     [[ $(select_digest "$verified") == "$previous_fixture_fingerprint" ]] || die 'cambió la huella de la base activa'
+    if [[ $# == 12 ]]; then
+        check_widget_capacity after-reuse-activation "$widget_scratch"
+    fi
     printf 'staging-qa-data reused database_revision=%s runtime_revision=%s\n' "$database_revision" "$3"
 else
     bash "$kit/staging-gemini-data.sh" "$1" "$2" "$3" compact
