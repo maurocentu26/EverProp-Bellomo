@@ -5,6 +5,8 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 // Exercise the component handlers with hook state; no browser or API is required.
+class EverpropApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
+
 function board({ fail = false, readOnly = false, conversationId, extraItems = [], mock = true, apiItems = [], visits = [], conversations = [] } = {}) {
   const item = { id: 'request-1', status: 'REQUESTED', created_at: '2026-10-24T12:00:00Z', property: { code: '12B', title: 'Unidad completa' }, contact: { name: 'Cliente de prueba', unverified: [] }, slots: [], conversation_id: 'conversation-1' };
   const other = { ...item, id: "other-request", conversation_id: "conversation-2", contact: { ...item.contact, name: "Otra conversación" } };
@@ -22,10 +24,10 @@ function board({ fail = false, readOnly = false, conversationId, extraItems = []
     '@/components/ui/dialog': Object.fromEntries(['Dialog', 'DialogContent', 'DialogDescription', 'DialogTitle'].map(key => [key, key])),
     '@/components/ui/button': { Button: 'Button' },
     '@/lib/data-mode': { isMockDataMode: mock },
-    '@/lib/everprop-api': { loadEverpropVisits: async () => visits },
+    '@/lib/everprop-api': { EverpropApiError, loadEverpropVisits: async () => visits },
     '@/lib/conversations-api': { listConversations: async () => ({ data: conversations }) },
     '@/lib/assistant-api': {
-      confirmVisitRequest: async (...args) => { calls.push(args); if (fail) throw new Error('network'); },
+      confirmVisitRequest: async (...args) => { calls.push(args); if (fail) throw fail === true ? new Error('network') : fail; },
       listVisitRequests: async status => ({ data: apiItems.filter(item => item.status === status) }),
       formatSlot: () => '', slotToLocalInput: value => value,
     },
@@ -88,6 +90,14 @@ test('confirm sends the reviewed request and date once; error leaves review open
   await new Promise(resolve => setImmediate(resolve));
   assert.match(view.text(view.render()), /No se pudo confirmar/);
   assert.ok(view.button('Confirmar y agendar'));
+});
+
+test('a conflict tells the advisor who follows the client instead of a generic error', async () => {
+  const view = board({ fail: new EverpropApiError('El lead de este cliente lo sigue otro asesor. Avisale a tu gerente.', 409) });
+  view.button('Confirmar').props.onClick();
+  view.button('Confirmar y agendar').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(view.text(view.render()), /lo sigue otro asesor/);
 });
 
 test('read-only role keeps confirmation action hidden', () => {
