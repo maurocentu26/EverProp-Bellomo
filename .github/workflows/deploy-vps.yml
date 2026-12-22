@@ -350,12 +350,12 @@ jobs:
           set -euo pipefail
           export LC_ALL=C
           date -u +'%Y-%m-%dT%H:%M:%SZ'
-          df -Ph / /tmp /opt/everprop-staging
+          df -P -B1 / /tmp /opt/everprop-staging
           df -Pi / /tmp /opt/everprop-staging
 
           if [[ -r /var/run/docker.sock && -w /var/run/docker.sock ]] &&
             docker_root=$(timeout 10s docker info --format '{{.DockerRootDir}}'); then
-            df -Ph -- "$docker_root"
+            df -P -B1 -- "$docker_root"
             df -Pi -- "$docker_root"
             timeout 20s docker system df || echo 'El desglose de Docker superó el límite o no está disponible.'
           else
