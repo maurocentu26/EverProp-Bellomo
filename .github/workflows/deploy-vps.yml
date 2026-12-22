@@ -81,7 +81,7 @@ permissions:
 
 # Un solo deploy a la vez sobre el VPS compartido (evita superponer staging y producción).
 concurrency:
-  group: deploy-vps
+  group: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/evp331-vps-capacity' && inputs.environment == 'staging' && inputs.action == 'qa-capacity' && 'everprop-vps-capacity-readonly' || 'deploy-vps' }}
   cancel-in-progress: false
 
 jobs:
