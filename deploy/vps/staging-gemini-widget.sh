@@ -33,8 +33,18 @@ flock -n 9 || die 'hay otra operación de QA'
 
 run_root="$state/widget-runs"
 work="$run_root"
-if [[ -f $state/database-active && ! -L $state/database-active && $(cat "$state/database-active") == "$revision" ]]; then
+run_owner="$run_root"
+if [[ -e $state/database-active || -L $state/database-active ]]; then
+    [[ -f $state/database-active && ! -L $state/database-active && -O $state/database-active &&
+        $(stat -c %a -- "$state/database-active") == 600 ]] || die 'la revisión física de QA no es válida'
+    database_revision=$(cat "$state/database-active")
+    [[ $database_revision =~ ^[a-f0-9]{40}$ ]] || die 'la revisión física de QA no es válida'
     work="$work/$revision"
+    run_owner="$run_root/$database_revision"
+    if [[ $database_revision != "$revision" ]]; then
+        [[ -f $run_owner/run-id && ! -L $run_owner && -O $run_owner && $(stat -c %a -- "$run_owner") == 700 ]] ||
+            die 'falta la identidad de la base reutilizada'
+    fi
 fi
 mkdir -p -m 0700 -- "$work"
 [[ ! -L $work && -O $work && $(stat -c %a -- "$work") == 700 ]] || die 'el directorio de corridas debe ser privado'
@@ -121,7 +131,7 @@ JS
 curl --noproxy '*' --silent --show-error --fail --retry 5 --retry-connrefused --retry-delay 1 --max-time 3 \
     --output /dev/null "http://$ip:3000/json"
 
-run_file="$work/run-id"
+run_file="$run_owner/run-id"
 if [[ ! -e $run_file && ! -L $run_file ]]; then openssl rand -hex 16 > "$run_file"; fi
 [[ -f $run_file && ! -L $run_file && -O $run_file && $(stat -c %a -- "$run_file") == 600 ]] || die 'la identidad de la corrida debe ser privada'
 E2E_GEMINI_RUN_ID=$(cat "$run_file")

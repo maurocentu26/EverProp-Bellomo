@@ -4,12 +4,14 @@ set -euo pipefail
 die() { printf 'ERROR [staging QA runtime]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 
-[[ ${DEPLOY_ENV:-} == staging && ( $# -le 1 || $# == 3 ) ]] ||
+[[ ${DEPLOY_ENV:-} == staging && ( $# -le 1 || $# == 3 || $# == 4 ) ]] ||
     die 'se requiere staging, y para una release derivada también sus dos IDs de imagen'
 release=${1:-}
 [[ -z $release || $release =~ ^[a-f0-9]{40}$ ]] || die 'la revisión privada debe ser completa'
+database_reuse=${4:-}
+[[ -z $database_reuse || ( $database_reuse =~ ^[a-f0-9]{40}$ && $database_reuse != "$release" ) ]] || die 'origen de base inválido'
 declare -A derived_ids
-if [[ $# == 3 ]]; then
+if [[ $# -ge 3 ]]; then
     [[ -n $release && $2 =~ ^sha256:[a-f0-9]{64}$ && $3 =~ ^sha256:[a-f0-9]{64}$ ]] ||
         die 'se requieren los dos IDs acreditados de la release derivada'
     derived_ids=([api]="$2" [panel]="$3")
@@ -22,16 +24,20 @@ data_network=everprop-staging-e2e-data
 mysql_container="$data_network-mysql-1"
 
 [[ $state == /* && -d $state && ! -L $state && -O $state && $(stat -c %a -- "$state") == 700 ]] || die 'se requiere el directorio privado ya preparado por qa-data'
-exec 9>"$state/setup.lock"
+if [[ -n $database_reuse ]]; then
+    [[ /proc/$$/fd/9 -ef $state/setup.lock ]] || die 'reutilizar la base requiere el bloqueo de activación'
+else
+    exec 9>"$state/setup.lock"
+fi
 flock -n 9 || die 'hay otra operación de QA'
 data_dir=$state
 active_revision="$state/database-active"
 if [[ -f $active_revision ]]; then
     [[ ! -L $active_revision && -O $active_revision && $(stat -c %a -- "$active_revision") == 600 ]] ||
         die 'la referencia de datos activa debe ser privada'
-    [[ -n $release && $(cat "$active_revision") == "$release" ]] ||
+    [[ -n $release && $(cat "$active_revision") == "${database_reuse:-$release}" ]] ||
         die 'la base activa de QA corresponde a otra operación'
-    data_dir="$state/database-$release"
+    data_dir="$state/database-${database_reuse:-$release}"
 elif [[ -n $release ]]; then
     die 'falta preparar la base de la revisión privada'
 fi
@@ -44,8 +50,23 @@ data_query() {
             --batch --skip-column-names everprop_staging_e2e -e "$1"
     ' mysql "$1"
 }
-empty=$(data_query 'SELECT (SELECT COUNT(*) FROM tenants), (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM jobs), (SELECT COUNT(*) FROM web_push_subscriptions)')
-[[ $empty == $'0\t0\t0\t0' ]] || die 'la instancia de QA debe estar vacía para iniciar el runtime'
+if [[ -n $database_reuse ]]; then
+    run_file="$state/widget-runs/$database_reuse/run-id"
+    [[ -f $run_file && ! -L $run_file && -O $run_file && $(stat -c %a -- "$run_file") == 600 ]] || die 'falta la corrida dueña de la base reutilizada'
+    run_id=$(cat "$run_file")
+    [[ $run_id =~ ^[a-f0-9]{32}$ ]] || die 'identidad de corrida inválida'
+    mounted=$(docker_local inspect --type container --format '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' "$mysql_container")
+    [[ $mounted == "${data_network}_qa_mysql_$database_reuse" ]] || die 'el montaje de la base reutilizada cambió'
+    pending=$(data_query "SELECT (SELECT COUNT(*) FROM tenants WHERE NOT (JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.gemini_widget_staging.run')) <=> '$run_id'))
+        + (SELECT COUNT(*) FROM jobs) + (SELECT COUNT(*) FROM chatbot_runs WHERE status='STARTED')
+        + (SELECT COUNT(*) FROM usage_ledger WHERE status IN ('RESERVED','UNKNOWN'))
+        + (SELECT COUNT(*) FROM outbound_jobs WHERE status IN ('PENDING','PROCESSING','RETRY','UNKNOWN'))
+        + (SELECT COUNT(*) FROM web_push_subscriptions)")
+    [[ $pending == 0 ]] || die 'la base reutilizada tiene datos ajenos, trabajos o consumos pendientes'
+else
+    empty=$(data_query 'SELECT (SELECT COUNT(*) FROM tenants), (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM jobs), (SELECT COUNT(*) FROM web_push_subscriptions)')
+    [[ $empty == $'0\t0\t0\t0' ]] || die 'la instancia de QA debe estar vacía para iniciar el runtime'
+fi
 expected_db=$(data_query "SELECT SHA2(CONCAT(DATABASE(), '|', @@server_uuid), 256)")
 [[ $expected_db =~ ^[a-f0-9]{64}$ ]] || die 'no se pudo identificar la base aislada'
 

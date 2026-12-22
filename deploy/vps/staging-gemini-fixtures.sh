@@ -46,7 +46,10 @@ revision=${runtime_revision[api]}
 [[ ${runtime_revision[worker]} == "$revision" && ${runtime_revision[panel]} == "$revision" &&
     ${runtime_image[worker]} == "${runtime_image[api]}" ]] || die 'el runtime de QA no comparte una sola revisión'
 base_image="everprop-staging-api:${revision:0:7}"
-if [[ -f $state/database-active && ! -L $state/database-active && $(cat "$state/database-active") == "$revision" ]]; then
+if [[ -e $state/database-active || -L $state/database-active ]]; then
+    [[ -f $state/database-active && ! -L $state/database-active && -O $state/database-active &&
+        $(stat -c %a -- "$state/database-active") == 600 && $(cat "$state/database-active") =~ ^[a-f0-9]{40}$ ]] ||
+        die 'la revisión física de QA no es válida'
     base_image="everprop-staging-qa-api:${revision:0:7}"
 fi
 [[ $(docker_local inspect --type image --format '{{.Id}}' "$base_image") == "${runtime_image[api]}" ]] ||

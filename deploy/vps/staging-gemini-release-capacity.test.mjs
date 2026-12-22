@@ -214,6 +214,7 @@ test("a derived release remeasures space for the compact database and its exact 
   const switchAt = workflow.indexOf('PREPARE="bash deploy/vps/staging-gemini-data.sh', build);
   const check = workflow.slice(build, switchAt);
   assert.match(check, /remaining_bytes=.*widget_scratch_bytes.*192.*32/);
+  assert.match(check, /if \[\[ -n "\$QA_REUSE_DATA_FROM" \]\]; then\n\s+remaining_bytes=.*widget_scratch_bytes \+ 32/);
   assert.match(check, /\$widget_artifact_bytes \$remaining_bytes \$QA_RELEASE_RESERVE_BYTES[^\n]+\$browser_digest/);
   assert.match(workflow.slice(switchAt), /RUN_SCRIPT=deploy\/vps\/staging-gemini-activate\.sh/);
   const activate = fs.readFileSync(new URL("./staging-gemini-activate.sh", import.meta.url), "utf8");
@@ -224,7 +225,7 @@ test("a derived release remeasures space for the compact database and its exact 
   assert.ok(data.indexOf("SELECT @@innodb_redo_log_capacity") < data.indexOf('mv -- "$selection"'));
 });
 
-test("a failed derived runtime reopens the previous private volume and configuration", (t) => {
+function checkActivation(t, { reuse, success = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-recover-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const previous = "c".repeat(40);
@@ -240,6 +241,16 @@ test("a failed derived runtime reopens the previous private volume and configura
   fs.writeFileSync(path.join(state, "database-active"), previous + "\n", { mode: 0o600 });
   fs.writeFileSync(path.join(runtime, "runtime.env"), "ORIGINAL_RUNTIME_CONFIGURATION\n", { mode: 0o600 });
   fs.writeFileSync(path.join(dir, "db"), previous + "\n");
+  const schema = path.join(dir, "schema.sql");
+  fs.writeFileSync(schema, "-- QA schema\n");
+  if (reuse) {
+    fs.copyFileSync(schema, path.join(data, "schema.sql"));
+    for (const recipe of ["staging-gemini-data.compose.yaml", "staging-gemini-data-volume.compose.yaml",
+      "staging-gemini-data-compact.compose.yaml", "staging-gemini-data-compact.cnf", "staging-gemini-data-grant.sql"]) {
+      fs.writeFileSync(path.join(dir, recipe), "fixture\n");
+      fs.copyFileSync(path.join(dir, recipe), path.join(data, recipe));
+    }
+  }
   for (const recipe of ["staging-gemini-runtime.compose.yaml", "staging-gemini-case-worker.compose.yaml"]) {
     fs.writeFileSync(path.join(dir, recipe), "services: {}\n");
     fs.copyFileSync(path.join(dir, recipe), path.join(runtime, recipe));
@@ -248,18 +259,32 @@ test("a failed derived runtime reopens the previous private volume and configura
   fs.copyFileSync(activeScript, path.join(dir, "staging-gemini-activate.sh"));
   fs.writeFileSync(path.join(dir, "staging-gemini-preflight.sh"), `
 set -e
-[[ $1 == "$QA_TEST_PREVIOUS" && $(cat "$E2E_GEMINI_DATA_DIR/database-active") == "$1" ]]
+[[ $(cat "$E2E_GEMINI_DATA_DIR/database-active") == "$QA_TEST_PREVIOUS" ]]
 [[ $(cat "$QA_TEST_DIR/db") == "$QA_TEST_PREVIOUS" ]]
-grep -qx ORIGINAL_RUNTIME_CONFIGURATION "$E2E_GEMINI_DATA_DIR/runtime/runtime.env"
+case "$1" in
+    "$QA_TEST_PREVIOUS") grep -qx ORIGINAL_RUNTIME_CONFIGURATION "$E2E_GEMINI_DATA_DIR/runtime/runtime.env" ;;
+    "$QA_TEST_RELEASE") [[ $QA_TEST_SUCCESS == true ]] && grep -qx NEXT_RUNTIME_CONFIGURATION "$E2E_GEMINI_DATA_DIR/runtime/runtime.env" ;;
+    *) exit 1 ;;
+esac
 printf 'api {"fixture_fingerprint":"%s"}\\nworker {"fixture_fingerprint":"%s"}\\n' "$QA_TEST_FINGERPRINT" "$QA_TEST_FINGERPRINT"
 `);
   fs.writeFileSync(path.join(dir, "staging-gemini-data.sh"), `
 set -e
+[[ "$QA_TEST_REUSE" == false ]]
 [[ $4 == compact ]]
 printf '%s\\n' "$3" > "$E2E_GEMINI_DATA_DIR/database-active"
 printf '%s\\n' "$3" > "$QA_TEST_DIR/db"
 `);
   fs.writeFileSync(path.join(dir, "staging-gemini-runtime.sh"), `
+set -e
+if [[ "$QA_TEST_REUSE" == true ]]; then
+    [[ $4 == "$QA_TEST_PREVIOUS" && /proc/$$/fd/9 -ef $E2E_GEMINI_DATA_DIR/setup.lock ]]
+    flock -n 9
+fi
+if [[ "$QA_TEST_SUCCESS" == true ]]; then
+    printf 'NEXT_RUNTIME_CONFIGURATION\\n' > "$E2E_GEMINI_DATA_DIR/runtime/runtime.env"
+    exit 0
+fi
 printf 'INCOMPLETE_RUNTIME\\n' > "$E2E_GEMINI_DATA_DIR/runtime/runtime.env"
 exit 42
 `);
@@ -273,6 +298,8 @@ case "$1 $2" in
     'inspect --type')
         if [[ "\${!#}" == everprop-staging-e2e-data-mysql-1 ]]; then
             printf '%s\\n' "everprop-staging-e2e-data_qa_mysql_$QA_TEST_PREVIOUS"
+        elif [[ "$*" == *org.opencontainers.image.revision* ]]; then
+            printf '%s\\n' "$QA_TEST_PREVIOUS"
         else printf '%s\\n' "$QA_TEST_IMAGE"; fi ;;
     'image inspect') printf '%s\\n' "$QA_TEST_IMAGE" ;;
     'compose --project-name')
@@ -292,18 +319,30 @@ case "$1 $2" in
     *) exit 2 ;;
 esac
 `, { mode: 0o700 });
-  const result = spawnSync("bash", [path.join(dir, "staging-gemini-activate.sh"), "schema.sql",
-    "a".repeat(64), release, image, image], {
+  const schemaHash = spawnSync("sha256sum", [schema], { encoding: "utf8" }).stdout.split(" ")[0];
+  const result = spawnSync("bash", [path.join(dir, "staging-gemini-activate.sh"), schema,
+    schemaHash, release, image, image, ...(reuse ? [previous] : [])], {
     env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, DEPLOY_ENV: "staging",
       E2E_GEMINI_DATA_DIR: state, QA_TEST_DIR: dir, QA_TEST_PREVIOUS: previous, QA_TEST_IMAGE: image,
-      QA_TEST_FINGERPRINT: fingerprint }, encoding: "utf8",
+      QA_TEST_FINGERPRINT: fingerprint, QA_TEST_REUSE: String(reuse), QA_TEST_SUCCESS: String(success),
+      QA_TEST_RELEASE: release }, encoding: "utf8",
   });
-  assert.equal(result.status, 42, result.stderr);
-  assert.match(result.stdout, new RegExp("restored revision=" + previous));
+  assert.equal(result.status, success ? 0 : 42, result.stderr);
+  if (success) {
+    assert.match(result.stdout, new RegExp("reused database_revision=" + previous + " runtime_revision=" + release));
+    assert.equal(fs.existsSync(path.join(dir, "restored")), false);
+  } else {
+    assert.match(result.stdout, new RegExp("restored revision=" + previous));
+    assert.equal(fs.readFileSync(path.join(dir, "restored"), "utf8"),
+      (reuse ? "" : "everprop-staging-e2e-data\n") + "everprop-staging-e2e-runtime\n");
+  }
   assert.equal(fs.readFileSync(path.join(state, "database-active"), "utf8").trim(), previous);
-  assert.equal(fs.readFileSync(path.join(dir, "restored"), "utf8"), "everprop-staging-e2e-data\neverprop-staging-e2e-runtime\n");
   assert.equal(fs.readdirSync(runtime).some((name) => name.startsWith(".pre-activation.")), false);
-});
+}
+
+test("a failed derived runtime reopens the previous private volume and configuration", (t) => checkActivation(t, { reuse: false }));
+test("a failed runtime with reused data restores the app without restarting MySQL", (t) => checkActivation(t, { reuse: true }));
+test("a compatible runtime keeps the physical database revision and fingerprint", (t) => checkActivation(t, { reuse: true, success: true }));
 
 test("the patch contains only the three approved PHP files and rejects changed panel inputs", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-reuse-source-"));
