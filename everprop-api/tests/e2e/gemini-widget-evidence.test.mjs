@@ -227,6 +227,44 @@ test("six read failure cases require the isolated worker for a paid evaluation",
   }
 });
 
+test("recovery evidence requires the intended failure even if the reply and final state are acceptable", () => {
+  const scenarios = loadCorpus().cases.filter(({ id }) => ["FAIL-015", "FAIL-017"].includes(id));
+  for (const scenario of scenarios) {
+    const visit = scenario.id === "FAIL-017";
+    const sources = (edit = () => {}) => records((report) => {
+      for (const entry of report.cases) {
+        Object.assign(entry, {
+          id: scenario.id, critical: Boolean(scenario.critical), stored: [true, false],
+          providerFixture: null, readFault: { sequence: 1, failures: 1 },
+          persistence: {
+            "conversation.state": visit ? "WAITING_HUMAN" : "AI_ACTIVE",
+            "visit_requests.count": 0, "visits.count": 0, confirmed: false,
+          },
+        });
+        Object.assign(entry.runs[0], {
+          status: visit ? "FAILED" : "SUCCEEDED", decision: visit ? "HANDOFF" : "REPLY",
+          error_code: visit ? "DEPENDENCY_UNAVAILABLE" : null,
+          tools: visit ? [{ name: "solicitar_visita", ok: false, code: "DEPENDENCY_UNAVAILABLE" }] : [
+            { name: "buscar_propiedades", ok: true },
+            { name: "buscar_propiedades", ok: false, code: "DEPENDENCY_UNAVAILABLE" },
+          ],
+        });
+        edit(entry);
+      }
+    });
+    const corpus = { cases: [scenario] };
+    assert.doesNotThrow(() => buildEvidence("EVP-331", sources(), corpus));
+    const differentPath = sources((entry) => {
+      if (visit) entry.runs[0].tools[0].name = "consultar_propiedad";
+      else {
+        entry.readFault.failures = 0;
+        entry.runs[0].tools = [{ name: "mostrar_proyectos", ok: true }];
+      }
+    });
+    assert.throws(() => buildEvidence("EVP-331", differentPath, corpus), /RUN_INCOMPLETE/);
+  }
+});
+
 test("inventory withdrawal needs the isolated worker and a paid continuation over a changed revision", () => {
   const runner = fileURLToPath(new URL("./gemini-widget.mjs", import.meta.url));
   for (const profile of ["local", "staging"]) {
