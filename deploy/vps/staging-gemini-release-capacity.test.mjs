@@ -20,9 +20,9 @@ function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker =
   fs.mkdirSync(containerdPath);
   const calls = path.join(dir, "calls");
   fs.writeFileSync(calls, "");
-  fs.writeFileSync(path.join(dir, "sudo"), `#!/usr/bin/env bash
+  fs.writeFileSync(path.join(dir, "docker"), `#!/usr/bin/env bash
 set -euo pipefail
-[[ "$*" == "-n docker --host unix:///var/run/docker.sock info --format {{.DockerRootDir}}|{{.Driver}}" ]]
+[[ "$*" == "--host unix:///var/run/docker.sock info --format {{.DockerRootDir}}|{{.Driver}}" ]]
 printf 'docker info\\n' >> "$QA_TEST_CALLS"
 [[ "$QA_TEST_NO_DOCKER" == false ]] || exit 1
 printf '%s|%s\\n' "$QA_TEST_DOCKER" "$QA_TEST_DRIVER"
@@ -81,6 +81,7 @@ test("qa-release checks capacity before the first remote write or transfer", () 
   const upload = workflow.slice(workflow.indexOf("- name: Subir artefactos"));
   const checkAt = upload.indexOf("< deploy/vps/staging-gemini-release-capacity.sh");
   assert.match(upload.slice(0, checkAt), /if \[ "\$ACTION" = "qa-release" \]/);
+  assert.match(upload.slice(0, checkAt), /ssh .*"sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- /);
   assert.ok(checkAt > 0 && checkAt < upload.indexOf("rm -rf"));
   assert.ok(checkAt < upload.indexOf('scp "${SCP_OPTS[@]}"'));
 });

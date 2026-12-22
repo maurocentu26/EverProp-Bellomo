@@ -11,7 +11,7 @@ required=$(( $1 + $2 + $3 ))
 [[ $4 == /* && -d $4 && -x $4 ]] || die 'no se pudo comprobar la ruta base de staging'
 qa_state="$4/gemini-qa-data"
 
-docker_config=$(sudo -n docker --host unix:///var/run/docker.sock info --format '{{.DockerRootDir}}|{{.Driver}}') ||
+docker_config=$(docker --host unix:///var/run/docker.sock info --format '{{.DockerRootDir}}|{{.Driver}}') ||
     die 'no se pudo identificar el almacenamiento de Docker con permisos de lectura'
 IFS='|' read -r docker_root driver <<< "$docker_config"
 [[ $docker_root == /* && -d $docker_root/volumes ]] || die 'no se pudo comprobar la ruta de Docker y sus volúmenes'
