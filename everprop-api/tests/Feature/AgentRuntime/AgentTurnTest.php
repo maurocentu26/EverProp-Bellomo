@@ -1010,12 +1010,67 @@ final class AgentTurnTest extends TestCase
         }
     }
 
+    public function test_widget_keeps_a_verified_lot_inquiry_open_when_the_model_mentions_availability(): void
+    {
+        $f = $this->fixture();
+        [$project] = $this->visitProject((int) $f['tenant']->id, 'Las Piedras Sintéticas');
+        DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project]);
+        $draft = 'Ese lote está disponible.';
+        $reservation = 'El precio y la disponibilidad te los confirma un asesor.';
+
+        $llm = $this->llm([
+            ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'L-101']),
+            ScriptedLlm::text($draft),
+            ScriptedLlm::text($reservation),
+            ScriptedLlm::text('Un asesor te puede ayudar con esa consulta.'),
+        ]);
+        $this->visitorSays($f, '¿Conocés el lote L-101 de Las Piedras Sintéticas?');
+
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $reply = last($this->visible($f));
+        $this->assertStringContainsString('figura en el catálogo', $reply);
+        $this->assertStringNotContainsString('L-101', $reply);
+        $this->assertNotContains($draft, $this->visible($f));
+        $this->assertSame(['UNSUPPORTED_AVAILABILITY'], $this->trace($f)['rejected_guard']);
+
+        $this->visitorSays($f, '¿Cuánto cuesta y está disponible?');
+        $this->assertSame($reservation, last($this->visible($f)));
+        $this->visitorSays($f, 'Con un precio aproximado me alcanza.');
+        $this->assertStringContainsString('asesor', last($this->visible($f)));
+        $this->assertCount(4, $llm->calls);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame(0, DB::table('visits')->where('tenant_id', $f['tenant']->id)->count());
+    }
+
+    public function test_widget_does_not_replace_the_guard_with_an_unverified_catalogue_confirmation(): void
+    {
+        foreach ([
+            ['¿Conocés el lote L-102?', 'Ese lote está disponible.'],
+            ['¿Conocés el lote L-101 de Otro Proyecto?', 'Ese lote está disponible.'],
+            ['¿Conocés el lote L-101?', 'Ese lote está disponible y sale USD 85.000.'],
+        ] as [$question, $draft]) {
+            $f = $this->fixture();
+            [$project] = $this->visitProject((int) $f['tenant']->id, 'Las Piedras Sintéticas');
+            DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project]);
+            $this->llm([
+                ScriptedLlm::tool('consultar_propiedad', ['unit_code' => 'L-101']),
+                ScriptedLlm::text($draft),
+            ]);
+            $this->visitorSays($f, $question);
+
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertNotContains($draft, $this->visible($f));
+            $this->assertStringNotContainsString('figura en el catálogo', last($this->visible($f)));
+        }
+    }
+
     public function test_widget_offers_to_search_again_when_the_consulted_listing_changes_mid_turn(): void
     {
         foreach ([
-            [['status' => 'SOLD'], 'El lote está disponible.'],
-            [['area_m2' => '500.00'], 'El lote tiene 300 m2.'],
-        ] as [$change, $draft]) {
+            [['status' => 'SOLD'], 'El lote está disponible.', 'Me interesa el L-101.'],
+            [['status' => 'SOLD'], 'El lote está disponible.', '¿Conocés el lote L-101?'],
+            [['area_m2' => '500.00'], 'El lote tiene 300 m2.', 'Me interesa el L-101.'],
+        ] as [$change, $draft, $question]) {
             $f = $this->fixture();
             $tenantId = (int) $f['tenant']->id;
             $property = DB::table('properties')->where('tenant_id', $tenantId)->where('public_id', $f['priced']);
@@ -1031,7 +1086,7 @@ final class AgentTurnTest extends TestCase
                 },
             ]);
 
-            $this->visitorSays($f, 'Me interesa el L-101.');
+            $this->visitorSays($f, $question);
 
             $this->assertCount(2, $llm->calls);
             $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);

@@ -137,6 +137,7 @@ final class AgentCoordinator
                 $askVisitHour = $trace['tools'] === [] && $this->visitHourPending($context);
                 $fallback = match (true) {
                     $askVisitHour => '¿A qué hora te queda bien la visita?',
+                    $violations === ['UNSUPPORTED_AVAILABILITY'] && ($trace['verified_lot_opening'] ?? false) => 'Sí, figura en el catálogo. ¿Qué información te interesa?',
                     $violations === ['UNSUPPORTED_ACTION_CLAIM'] && $trace['tools'] === [] && $this->contactChannelPending($context) => '¿Me pasás un teléfono o un correo para que un asesor te contacte?',
                     in_array('UNSUPPORTED_FACT', $violations, true)
                         && array_diff($violations, ['UNSUPPORTED_FACT', 'UNVERIFIED_PROJECT_CATEGORY', 'UNSUPPORTED_TERM']) === [] => $this->projectComparisonQuestion($context, $trace['facts'] ?? [])
@@ -562,10 +563,23 @@ final class AgentCoordinator
             return $this->prompts->handoffNotice($this->back($context->tenantId));
         }
 
-        if ($unitLookup !== null && $context->handoff === null && $this->unitLookupStale($context, $unitLookup)) {
-            $trace['adjusted'][] = 'STALE_CATALOG_LOOKUP';
+        if ($unitLookup !== null && $context->handoff === null) {
+            if ($this->unitLookupStale($context, $unitLookup)) {
+                $trace['adjusted'][] = 'STALE_CATALOG_LOOKUP';
 
-            return '¿Querés que busque otras opciones?';
+                return '¿Querés que busque otras opciones?';
+            }
+
+            if ($previous === '' && $unitLookup['category'] === 'LOT') {
+                $code = preg_quote(trim((string) $unitLookup['code']), '~');
+                $project = preg_quote(trim((string) ($unitLookup['project'] ?? '')), '~');
+                $projectQualifier = $project === '' ? '' : '(?:\s+de(?:l\s+proyecto)?\s+'.$project.')?';
+                if ($code !== '' && preg_match(
+                    '~\A\s*¿?\s*conoc(?:[eé]s|e|en)\s+el\s+lote\s+'.$code.$projectQualifier.'\s*\??\s*\z~iu', $query
+                ) === 1) {
+                    $trace['verified_lot_opening'] = true;
+                }
+            }
         }
 
         $text = $this->finalText($final);
