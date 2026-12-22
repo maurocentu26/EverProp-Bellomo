@@ -12,6 +12,7 @@ return [
     'allowed_origins_patterns' => [],
     'allowed_headers' => [
         'Accept',
+        'Authorization',
         'Content-Type',
         'Origin',
         'X-Requested-With',

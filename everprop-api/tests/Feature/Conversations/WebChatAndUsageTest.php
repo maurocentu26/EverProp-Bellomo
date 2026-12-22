@@ -61,6 +61,21 @@ final class WebChatAndUsageTest extends TestCase
             ->postJson('/api/v1/public/chat/messages', ['client_message_id' => (string) Str::uuid(), 'text' => 'x'])->assertUnauthorized();
     }
 
+    /** EVP-331: a site with its own chat sends the visitor token from another origin. */
+    public function test_cross_origin_preflight_allows_the_visitor_token_only_for_listed_origins(): void
+    {
+        config(['cors.allowed_origins' => ['https://landing.example']]);
+        $preflight = fn (string $origin) => $this->call('OPTIONS', '/api/v1/public/chat/messages', server: [
+            'HTTP_ORIGIN' => $origin,
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST',
+            'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'authorization,content-type',
+        ]);
+
+        $allowed = $preflight('https://landing.example')->assertNoContent()->assertHeader('Access-Control-Allow-Origin', 'https://landing.example');
+        $this->assertContains('authorization', array_map(trim(...), explode(',', strtolower((string) $allowed->headers->get('Access-Control-Allow-Headers')))));
+        $this->assertNotSame('https://evil.example', $preflight('https://evil.example')->headers->get('Access-Control-Allow-Origin'));
+    }
+
     public function test_widget_must_belong_to_the_resolved_tenant(): void
     {
         ['tenant' => $a] = $this->tenantWithIntegration('WEB');
