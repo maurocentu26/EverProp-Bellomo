@@ -364,6 +364,7 @@ final class AgentTurnTest extends TestCase
     public function test_a_project_visit_is_requested_without_an_inventory_unit(): void
     {
         $f = $this->fixture();
+        $advisor = $this->user($f['tenant'], RoleCode::SALES_ADVISOR);
         [$projectId, $publicId] = $this->visitProject((int) $f['tenant']->id, 'Santa Emilia');
         $args = ['project' => 'Santa Emilia', 'preferred_slots' => [$this->visitSlot()], 'contact_email' => 'visitor@example.test'];
         $reply = 'Dejé solicitada la visita a Santa Emilia. Un asesor te confirma.';
@@ -382,12 +383,16 @@ final class AgentTurnTest extends TestCase
         $payload = json_decode((string) DB::table('domain_outbox')->where('tenant_id', $f['tenant']->id)
             ->where('event_type', 'VISIT_REQUESTED')->value('payload_json'), true);
         $this->assertSame([$projectId, null, $request->id], [$payload['project_id'], $payload['property_id'], $payload['visit_request_id']]);
+        $alert = json_decode((string) DB::table('notifications')->where('notifiable_id', $advisor->id)->sole()->data, true);
+        $this->assertSame(['VISIT_REQUESTED', '/admin/solicitudes-visita'], [$alert['event_type'], $alert['action_url']]);
+        $this->assertStringContainsString('Santa Emilia', $alert['message']);
 
         $context = $this->context($f);
         $duplicate = app(ToolGateway::class)->execute($context, 'solicitar_visita',
             ['project_id' => $publicId, 'preferred_slots' => [$this->visitSlot(11)]]);
         $this->assertSame($request->public_id, $duplicate['data']['request_id']);
         $this->assertTrue($duplicate['data']['already_requested']);
+        $this->assertSame(1, DB::table('notifications')->where('notifiable_id', $advisor->id)->count());
     }
 
     public function test_project_visit_references_are_tenant_scoped_and_have_one_target(): void

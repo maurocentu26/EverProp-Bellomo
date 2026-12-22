@@ -2,6 +2,7 @@
 
 namespace App\Domain\AgentRuntime\Tools;
 
+use App\Domain\AgentRuntime\VisitRequests\VisitRequestAlerts;
 use App\Domain\Conversations\Services\BusinessHours;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +23,7 @@ final class SolicitarVisita implements AgentTool
     /** Open requests per conversation in 24 h: stops a visitor (or an injected loop) from flooding advisors. */
     private const MAX_OPEN_PER_DAY = 3;
 
-    public function __construct(private readonly PublicInventory $inventory, private readonly ContactDetails $contacts, private readonly BusinessHours $hours) {}
+    public function __construct(private readonly PublicInventory $inventory, private readonly ContactDetails $contacts, private readonly BusinessHours $hours, private readonly VisitRequestAlerts $alerts) {}
 
     public function name(): string
     {
@@ -112,6 +113,7 @@ final class SolicitarVisita implements AgentTool
                     'project_id' => $projectId, 'conversation_id' => $context->conversationId], JSON_THROW_ON_ERROR),
                 'status' => 'PENDING', 'available_at' => $now,
             ]);
+            $this->alerts->requested($context->tenantId, $id, $context->channelType);
 
             return ['request_id' => $publicId, 'status' => 'REQUESTED', 'confirmed' => false,
                 'next_step' => 'Un asesor revisa disponibilidad y confirma por este medio.'];

@@ -84,6 +84,9 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
 
   useEffect(() => {
     void refresh();
+    const update = () => void refresh();
+    window.addEventListener("everprop_visit_requests_updated", update);
+    return () => window.removeEventListener("everprop_visit_requests_updated", update);
   }, [refresh]);
 
   function confirm(item: VisitRequest) {
