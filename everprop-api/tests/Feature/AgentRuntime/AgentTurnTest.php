@@ -3267,6 +3267,22 @@ final class AgentTurnTest extends TestCase
         [$otherProject] = $this->visitProject($otherTenant, 'Molinos Sintético');
         DB::table('properties')->where('public_id', $f['foreign'])->update(['project_id' => $otherProject, 'area_m2' => 9999]);
 
+        $wrongComparison = 'En Arenales Sintético hay lotes de 420 a 680 m². En Molinos Sintético hay lotes de 360 a 540 m².';
+        foreach ([$wrongComparison, $wrongComparison.' Tenemos financiación.'] as $reply) {
+            $llm = $this->llm([
+                fn () => new LlmResponse([
+                    ['type' => 'tool_use', 'id' => 'arenales', 'name' => 'buscar_propiedades', 'input' => ['project' => 'Arenales Sintético']],
+                    ['type' => 'tool_use', 'id' => 'molinos', 'name' => 'buscar_propiedades', 'input' => ['project' => 'Molinos Sintético']],
+                ], 1200, 80, 'tool_use'),
+                ScriptedLlm::text($reply),
+            ]);
+            $this->visitorSays($f, 'Estoy mirando lotes de Arenales Sintético y Molinos Sintético.');
+            $this->assertSame('¿Qué te gustaría comparar de estos proyectos?', last($this->visible($f)));
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            $this->assertContains('UNSUPPORTED_FACT', $this->trace($f)['rejected_guard']);
+            $this->assertCount(2, $llm->calls);
+        }
+
         $this->llm([
             ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
             ScriptedLlm::text('En Arenales Sintético hay lotes de 420 a 680 m².'),
