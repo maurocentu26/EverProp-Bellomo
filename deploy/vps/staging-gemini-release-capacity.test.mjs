@@ -178,6 +178,14 @@ test("storage inventory attributes a MySQL volume only when Docker attests its Q
   fs.writeFileSync(path.join(directory, "docker"), `#!/usr/bin/env bash
 case "$*" in
   *" info "*) printf '%s\n' "$QA_TEST_DOCKER_ROOT";;
+  *" inspect "*"--type image"*)
+    case "\${!#}" in
+      "sha256:${"1".repeat(64)}") printf '%s\n' "${"b".repeat(40)}";;
+      "sha256:${"2".repeat(64)}") printf '%s\n' "${"c".repeat(40)}";;
+    esac;;
+  *" inspect "*"everprop-staging-api") printf '%s\n' "true|everprop-staging|$QA_TEST_STAGING|api|${"b".repeat(40)}|sha256:${"1".repeat(64)}";;
+  *" inspect "*"everprop-staging-worker") printf '%s\n' "true|other-project|$QA_TEST_STAGING|worker|${"b".repeat(40)}|sha256:${"1".repeat(64)}";;
+  *" inspect "*"everprop-staging-panel") printf '%s\n' "true|everprop-staging|$QA_TEST_STAGING|panel|${"b".repeat(40)}|sha256:${"2".repeat(64)}";;
   *" inspect "*) printf '%s\n' "$QA_TEST_MOUNT";;
   *" volume ls "*) printf '%s\n' "$QA_TEST_LEGACY" "$QA_TEST_VERSIONED";;
   *" ps "*) if [[ "$*" == *"$QA_TEST_VERSIONED"* ]]; then printf 'running\n'; fi;;
@@ -186,7 +194,7 @@ esac
 `, { mode: 0o700 });
   const run = (identity) => spawnSync("bash", [helper, ""], {
     env: { ...process.env, PATH: directory + path.delimiter + process.env.PATH,
-      DEPLOY_ENV: "staging", QA_TEST_DOCKER_ROOT: dockerRoot, QA_TEST_MOUNT: identity,
+      DEPLOY_ENV: "staging", QA_TEST_DOCKER_ROOT: dockerRoot, QA_TEST_MOUNT: identity, QA_TEST_STAGING: staging,
       QA_TEST_LEGACY: volume, QA_TEST_VERSIONED: modern },
     encoding: "utf8",
   });
@@ -196,6 +204,9 @@ esac
   assert.match(valid.stdout, /other_qa_mysql paths=1 bytes=\d+/);
   assert.match(valid.stdout, /QA volume: revision=legacy .*references=0 running=0 recipe=incomplete/);
   assert.match(valid.stdout, /QA volume: revision=a{40} .*references=1 running=1 recipe=complete schema=[a-f0-9]{64}/);
+  assert.match(valid.stdout, /Shared staging: service=api revision=b{40}/);
+  assert.match(valid.stdout, /Shared staging: service=worker revision=unknown/);
+  assert.match(valid.stdout, /Shared staging: service=panel revision=unknown/);
 
   const unverified = run(`true|another-project|${modern}`);
   assert.equal(unverified.status, 0, unverified.stderr);

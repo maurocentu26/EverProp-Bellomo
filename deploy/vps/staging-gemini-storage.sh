@@ -5,7 +5,8 @@ shopt -s nullglob
 [[ ${DEPLOY_ENV:-} == staging && $# == 1 && $1 =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] ||
     { printf 'ERROR [QA storage]: se requiere staging y una ruta de almacenamiento verificada\n' >&2; exit 1; }
 
-state=/opt/everprop-staging/gemini-qa-data
+staging=/opt/everprop-staging
+state=$staging/gemini-qa-data
 project=everprop-staging-e2e-data
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 
@@ -64,11 +65,24 @@ volume_row() {
 
 docker_root=$(docker_local info --format '{{.DockerRootDir}}')
 [[ $docker_root == /* && -d $docker_root/volumes ]] || { printf 'ERROR [QA storage]: raíz Docker sin acreditar\n' >&2; exit 1; }
-mounts=(/tmp /opt/everprop-staging "$docker_root/volumes" /dev/shm)
+mounts=(/tmp "$staging" "$docker_root/volumes" /dev/shm)
 for filesystem in "$docker_root/overlay2" "$1"; do
     if [[ -d $filesystem ]]; then mounts+=("$filesystem"); fi
 done
 df --output=target,size,used,avail,pcent -B1 -- "${mounts[@]}"
+
+runtime_format='{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{.Image}}'
+for service in api worker panel; do
+    runtime=$(docker_local inspect --type container --format "$runtime_format" "everprop-staging-$service" 2>/dev/null || true)
+    IFS='|' read -r running_service runtime_project work_dir service_label revision image_id <<< "$runtime"
+    observed_revision=unknown
+    if [[ $running_service == true && $runtime_project == everprop-staging && $work_dir == "$staging" &&
+        $service_label == "$service" && $revision =~ ^[a-f0-9]{7,40}$ && $image_id =~ ^sha256:[a-f0-9]{64}$ ]]; then
+        image_revision=$(docker_local inspect --type image --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id" 2>/dev/null || true)
+        if [[ $image_revision == "$revision" ]]; then observed_revision=$revision; fi
+    fi
+    printf 'Shared staging: service=%s revision=%s\n' "$service" "$observed_revision"
+done
 
 usage transports /tmp/everprop-staging-qa-{release,release-*,outbound-*,data,runtime,ingress,fixtures,browser,widget,widget-report}
 usage staging_qa_state "$state"
