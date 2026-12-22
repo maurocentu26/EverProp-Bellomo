@@ -24,7 +24,6 @@ head -c "$((limit + 1))" -- "$patch" > "$snapshot"
 directory=everprop-api/app/Domain/AgentRuntime
 files=(Coordinator/AgentCoordinator.php Coordinator/OutputGuard.php Tools/ToolGateway.php)
 knowledge=Knowledge/KnowledgeService.php
-reviewed_knowledge=3bf50d30323d9e39a0fd193628ce937e60e5914795c77f84328f9f53505b5953
 listing=$(LC_ALL=C tar -tvf "$snapshot" --ignore-zeros --numeric-owner --full-time --quoting-style=escape) || die 'archivo tar inválido'
 declare -A members expected_hash
 while read -r mode owner size date time name; do
@@ -54,8 +53,12 @@ for file in "${files[@]}"; do
     [[ $(stat -c %s -- "$destination") == "${members[$member]}" ]] || die "tamaño extraído inválido para $file"
     chmod 0644 -- "$destination"
     expected_hash[$file]=$(digest "$destination")
-    [[ $file != "$knowledge" || ${expected_hash[$file]} == "$reviewed_knowledge" ]] ||
-        die 'el servicio de conocimiento difiere de la revisión de expensas aprobada para QA'
+    if [[ $file == "$knowledge" ]]; then
+        case "${expected_hash[$file]}" in
+            3bf50d30323d9e39a0fd193628ce937e60e5914795c77f84328f9f53505b5953|8dc9f61b1e50e59a277c2fbc6c052641b05ccab35d3b5e907f98e2a9c3291028) ;;
+            *) die 'el servicio de conocimiento difiere de las revisiones de expensas aprobadas para QA' ;;
+        esac
+    fi
 done
 
 project=everprop-staging-e2e-runtime

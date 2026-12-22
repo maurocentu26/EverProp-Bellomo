@@ -13,9 +13,10 @@ runtime=everprop-api/app/Domain/AgentRuntime
 files=("$runtime/Coordinator/AgentCoordinator.php" "$runtime/Coordinator/OutputGuard.php" "$runtime/Tools/ToolGateway.php")
 knowledge="$runtime/Knowledge/KnowledgeService.php"
 if ! git diff --quiet --no-ext-diff "$base" "$revision" -- "$knowledge"; then
-    reviewed_knowledge=3bf50d30323d9e39a0fd193628ce937e60e5914795c77f84328f9f53505b5953
-    [[ $(git show "$revision:$knowledge" | sha256sum | cut -d ' ' -f 1) == "$reviewed_knowledge" ]] ||
-        die 'el servicio de conocimiento difiere de la revisión de expensas aprobada para QA'
+    case "$(git show "$revision:$knowledge" | sha256sum | cut -d ' ' -f 1)" in
+        3bf50d30323d9e39a0fd193628ce937e60e5914795c77f84328f9f53505b5953|8dc9f61b1e50e59a277c2fbc6c052641b05ccab35d3b5e907f98e2a9c3291028) ;;
+        *) die 'el servicio de conocimiento difiere de las revisiones de expensas aprobadas para QA' ;;
+    esac
     files+=("$knowledge")
 fi
 # QA tests are excluded from the API build. The workflow ships the exact worker and probe separately.

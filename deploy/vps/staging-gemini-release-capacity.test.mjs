@@ -276,8 +276,12 @@ test("reviewed application changes bind each release to its runtime and database
   const qualificationFix = "4eae50bb96f66aba6942624526a33b1578445b9f";
   const expenseSource = "a9eb96e3070abc10556c1fcb3981ce2e45999f00";
   const expenseFix = "030e31620380bd370dff84f7853ec3f517aa9210";
+  const attributionSource = "7ecbd7a4bcdfdc7564a53b201f9eaa896473e5f9";
+  const attributionFix = "dc2cfcce0625813c93840579950b37c23ecdeac6";
   const expectedDatabase = "cf8a2f5f617d7c66652da653dc064c904ea7f065";
-  for (const revision of [source, fix, qualificationSource, qualificationFix, expenseSource, expenseFix]) {
+  const releasePairs = [[source, fix], [qualificationSource, qualificationFix], [expenseSource, expenseFix],
+    [attributionSource, attributionFix]];
+  for (const revision of releasePairs.flat()) {
     const result = spawnSync("git", ["cat-file", "-e", revision + "^{commit}"], { cwd: repository });
     if (result.status !== 0) {
       t.skip("The reviewed release commits are required in the checkout.");
@@ -304,6 +308,8 @@ test("reviewed application changes bind each release to its runtime and database
   assert.equal(check(source, qualificationFix).status, 1);
   assert.equal(check(expenseSource, expenseFix).stdout.trim(), expectedDatabase);
   assert.equal(check(qualificationSource, expenseFix).status, 1);
+  assert.equal(check(attributionSource, attributionFix).stdout.trim(), expectedDatabase);
+  assert.equal(check(expenseSource, attributionFix).status, 1);
   for (const [file, expected] of [
     ["everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php", 1],
     ["everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php", 1],
@@ -313,7 +319,7 @@ test("reviewed application changes bind each release to its runtime and database
     ["deploy/vps/staging-gemini-data-grant.sql", 1],
     ["everprop-api/tests/e2e/gemini-widget.mjs", 0],
   ]) {
-    for (const [runtime, reviewedFix] of [[source, fix], [qualificationSource, qualificationFix], [expenseSource, expenseFix]]) {
+    for (const [runtime, reviewedFix] of releasePairs) {
       git("read-tree", reviewedFix);
       const changed = git("rev-parse", reviewedFix + ":docs/tickets/EVP-331-evaluacion-gemini-widget.md");
       git("update-index", "--cacheinfo", "100644," + changed + "," + file);

@@ -17,6 +17,7 @@ case "$previous" in
     cff948c0f7dd8d887f4599f464254f2600e16182) reviewed_fix=091d55cf6d904f8be265beb9ab08aff47edaccaa ;;
     fcfff8041b2c06e83e23030e7d9d52d9cb7d2221) reviewed_fix=4eae50bb96f66aba6942624526a33b1578445b9f ;;
     a9eb96e3070abc10556c1fcb3981ce2e45999f00) reviewed_fix=030e31620380bd370dff84f7853ec3f517aa9210 ;;
+    7ecbd7a4bcdfdc7564a53b201f9eaa896473e5f9) reviewed_fix=dc2cfcce0625813c93840579950b37c23ecdeac6 ;;
     *) exit 1 ;;
 esac
 git merge-base --is-ancestor "$reviewed_fix" "$release"
