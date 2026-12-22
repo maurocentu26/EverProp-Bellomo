@@ -7,6 +7,8 @@ use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\AgentRuntime\Tools\SolicitarVisita;
 use App\Domain\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Debug\ShouldntReport;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -180,6 +182,44 @@ final class VisitConsentTest extends TestCase
         $request = DB::table('visit_requests')->where('tenant_id', $this->tenant->id)->sole();
         $this->assertSame(['2030-01-09T13:00:00+00:00', '2030-01-09T15:00:00+00:00'],
             array_column(json_decode($request->preferred_slots_json, true, flags: JSON_THROW_ON_ERROR), 'start_utc'));
+    }
+
+    public function test_a_visit_write_failure_after_consent_rolls_back_and_hands_off(): void
+    {
+        $llm = $this->script([ScriptedLlm::tool('solicitar_visita', $this->unitArguments())]);
+        $this->send('Quiero visitar el lote L-CT el 09/01 a las 10. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('respondé «sí»', $this->lastReply());
+        $this->assertNoVisitWrite();
+
+        $tenantId = (int) $this->tenant->id;
+        $attempts = 0;
+        $requestsAtFailure = null;
+        DB::connection()->beforeExecuting(static function (string $sql, array $bindings) use ($tenantId, &$attempts, &$requestsAtFailure): void {
+            if (str_starts_with($sql, 'insert into `domain_outbox`')
+                && ($bindings[0] ?? null) === $tenantId && in_array('VISIT_REQUESTED', $bindings, true)) {
+                $attempts++;
+                $requestsAtFailure = DB::table('visit_requests')->where('tenant_id', $tenantId)->count();
+                throw new class('mysql', $sql, $bindings, new \PDOException('Synthetic visit event write failure.')) extends QueryException implements ShouldntReport {};
+            }
+        });
+
+        $this->send('sí');
+        $this->assertSame(1, $attempts);
+        $this->assertSame(1, $requestsAtFailure);
+        $this->assertNoVisitWrite();
+        $this->assertStringContainsString('asesor', $this->lastReply());
+        $this->assertStringNotContainsString('quedó solicitada', $this->lastReply());
+        $this->assertSame('WAITING_HUMAN', DB::table('conversations')->where('tenant_id', $tenantId)->value('control_state'));
+
+        $run = DB::table('chatbot_runs')->where('tenant_id', $tenantId)->latest('id')->firstOrFail();
+        $this->assertSame(['FAILED', 'HANDOFF', 'DEPENDENCY_UNAVAILABLE'], [$run->status, $run->decision, $run->error_code]);
+        $tool = json_decode((string) $run->trace_json, true, flags: JSON_THROW_ON_ERROR)['tools'][0];
+        $this->assertSame(['solicitar_visita', false, 'DEPENDENCY_UNAVAILABLE'], [$tool['name'], $tool['ok'], $tool['code']]);
+
+        $this->send('sí');
+        $this->assertCount(1, $llm->calls);
+        $this->assertSame(1, $attempts);
+        $this->assertNoVisitWrite();
     }
 
     public function test_a_project_cta_requests_both_explicit_slots_only_after_later_consent(): void

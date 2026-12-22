@@ -364,8 +364,8 @@ jobs:
               { echo '::error::Falta la reserva de espacio verificada para el QA de staging.'; exit 1; }
             [[ -z "$QA_RELEASE_CONTAINERD_ROOT" || "$QA_RELEASE_CONTAINERD_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ ]] ||
               { echo '::error::Ruta de almacenamiento de QA inválida.'; exit 1; }
-            artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-schema.sql \
-              "/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz" | awk '{n+=$1} END {printf "%.0f", n}')
+            # QA images go straight to Docker. Only the kit and schema are stored as files on the host.
+            artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-schema.sql | awk '{n+=$1} END {printf "%.0f", n}')
             image_bytes=$(python3 deploy/vps/staging-gemini-image-bytes.py \
               "/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz")
             [[ "$artifact_bytes" =~ ^[1-9][0-9]{0,14}$ && "$image_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
@@ -432,8 +432,12 @@ jobs:
               [ -f "$img_tar" ] || continue
               base="$(basename "$img_tar")"
               echo "== Transfiriendo $base al VPS..."
-              scp "${SCP_OPTS[@]}" "$img_tar" "$DEST:$WORK/$base"
-              ssh "${SSH_OPTS[@]}" "$DEST" "gunzip -c '$WORK/$base' | sudo docker load && rm -f '$WORK/$base'"
+              if [ "$ACTION" = "qa-release" ]; then
+                ssh "${SSH_OPTS[@]}" -T "$DEST" "bash -o pipefail -c 'gunzip -c | sudo -n docker load'" < "$img_tar"
+              else
+                scp "${SCP_OPTS[@]}" "$img_tar" "$DEST:$WORK/$base"
+                ssh "${SSH_OPTS[@]}" "$DEST" "gunzip -c '$WORK/$base' | sudo docker load && rm -f '$WORK/$base'"
+              fi
             done
           fi
 

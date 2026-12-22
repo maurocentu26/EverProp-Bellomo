@@ -85,3 +85,12 @@ test("qa-release checks capacity before the first remote write or transfer", () 
   assert.ok(checkAt > 0 && checkAt < upload.indexOf("rm -rf"));
   assert.ok(checkAt < upload.indexOf('scp "${SCP_OPTS[@]}"'));
 });
+
+test("qa-release meters and streams image loads without a second copy on the VPS", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const writtenFiles = workflow.split("\n").find((line) => line.includes("artifact_bytes=$(stat"));
+  assert.match(writtenFiles, /kit\.tar .*qa-schema\.sql/);
+  assert.doesNotMatch(writtenFiles, /img-|-api-|-panel-/);
+  assert.match(workflow, /image_bytes=\$\(python3[^\n]+\n\s+[^\n]+img-api-[^\n]+img-panel-/);
+  assert.match(workflow, /if \[ "\$ACTION" = "qa-release" \]; then\n\s+ssh [^\n]+bash -o pipefail -c 'gunzip -c \| sudo -n docker load'[^\n]+< "\$img_tar"\n\s+else\n\s+scp [^\n]+"\$img_tar"/);
+});
