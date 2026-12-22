@@ -83,7 +83,10 @@ final class WidgetEvalDatabaseFaults
             return $next();
         } finally {
             $failures = self::disarm();
-            if ($failures > 0) {
+            $previous = data_get($tenant->settings_json, 'gemini_widget_eval.read_fault');
+            // A repeated job can observe zero after the original turn already injected the fault.
+            if (($previous['conversation'] ?? null) !== $conversationId || ($previous['sequence'] ?? null) !== $sequence
+                || ($previous['failures'] ?? -1) < $failures) {
                 $observation = ['conversation' => $conversationId, 'sequence' => $sequence, 'failures' => $failures];
                 $saved = DB::table('tenants')->where('id', $tenant->id)->where('slug', $tenant->slug)
                     ->update(['settings_json->gemini_widget_eval->read_fault' => $observation]);

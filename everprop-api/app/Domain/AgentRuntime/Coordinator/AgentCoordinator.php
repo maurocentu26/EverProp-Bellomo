@@ -435,6 +435,13 @@ final class AgentCoordinator
             // No need for a second call just to say goodbye.
             return $this->prompts->handoffNotice($this->back($context->tenantId));
         }
+        if (! $copilot && ! $projectRead && $channelType === 'WEB_CHAT' && $context->handoff === null
+            && array_all($trace['tools'], static fn (array $tool): bool => in_array($tool['name'], ['buscar_propiedades', 'consultar_propiedad'], true)
+                && in_array($tool['code'], ['TIMEOUT', 'DEPENDENCY_UNAVAILABLE'], true))) {
+            $context->handoff = ['reason' => 'TOOL_FAILURE', 'summary' => 'No se pudo consultar el catálogo.'];
+
+            return $this->prompts->handoffNotice($this->back($context->tenantId));
+        }
 
         $messages[] = ['role' => 'assistant', 'content' => $response->content];
         $messages[] = ['role' => 'user', 'content' => $results];

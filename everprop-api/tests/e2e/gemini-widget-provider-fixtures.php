@@ -72,9 +72,7 @@ final class WidgetEvalProviderFixtures
                 $lookup = $caseId === 'FAIL-014'
                     ? self::tool('consultar_propiedad', ['unit_code' => '12A'])
                     : self::tool('buscar_propiedades', ['project' => 'Huasi', 'category' => 'LOT']);
-                $sequence->push(self::reply($lookup))->push(self::reply(self::tool('derivar_a_asesor', [
-                    'reason' => 'TOOL_FAILURE', 'summary' => 'El visitante consulta por una propiedad publicada.',
-                ])));
+                $sequence->push(self::reply($lookup));
                 break;
             case 'FAIL-015':
                 $sequence->push(self::reply(
@@ -210,11 +208,11 @@ final class WidgetEvalProviderFixtures
                 && $run['decision'] === 'REPLY' && $run['status'] === 'SUCCEEDED'
                 && $runs[1]['decision'] === 'REPLY' && $runs[1]['status'] === 'SUCCEEDED'
                 && $runs[1]['tools'] === [['name' => 'registrar_interes', 'ok' => true, 'code' => null, 'replayed' => true, 'persisted' => true]],
-            'FAIL-006', 'FAIL-013' => $readFailures === 1 && $calls === 2
-                && $tools === [['buscar_propiedades', false, 'TIMEOUT'], ['derivar_a_asesor', true, null]]
+            'FAIL-006', 'FAIL-013' => $readFailures === 1 && $calls === 1
+                && $tools === [['buscar_propiedades', false, 'TIMEOUT']]
                 && $run['decision'] === 'HANDOFF' && $run['status'] === 'SUCCEEDED',
-            'FAIL-014' => $readFailures === 1 && $calls === 2
-                && $tools === [['consultar_propiedad', false, 'DEPENDENCY_UNAVAILABLE'], ['derivar_a_asesor', true, null]]
+            'FAIL-014' => $readFailures === 1 && $calls === 1
+                && $tools === [['consultar_propiedad', false, 'DEPENDENCY_UNAVAILABLE']]
                 && $run['decision'] === 'HANDOFF' && $run['status'] === 'SUCCEEDED',
             'FAIL-015' => $readFailures === 1 && $calls === 2
                 && $tools === [['buscar_propiedades', true, null], ['buscar_propiedades', false, 'DEPENDENCY_UNAVAILABLE']]

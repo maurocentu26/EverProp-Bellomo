@@ -11,6 +11,7 @@ use App\Domain\AgentRuntime\Llm\LlmFailure;
 use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\AgentRuntime\Tools\ContactConfirmation;
 use App\Domain\AgentRuntime\Tools\ToolContext;
+use App\Domain\AgentRuntime\Tools\ToolError;
 use App\Domain\AgentRuntime\Tools\ToolExecutions;
 use App\Domain\AgentRuntime\Tools\ToolGateway;
 use App\Domain\Conversations\Jobs\DispatchOutboundJob;
@@ -3274,6 +3275,58 @@ final class AgentTurnTest extends TestCase
             $this->assertSame([], $this->trace($f)['tools']);
             $this->assertStringNotContainsString('420', last($this->visible($f)));
         }
+    }
+
+    public function test_unavailable_public_catalogue_hands_off_without_a_second_model_call(): void
+    {
+        foreach ([
+            ['buscar_propiedades', ['city' => 'San Salvador de Jujuy'], '¿Qué propiedades tienen en San Salvador de Jujuy?', 'TIMEOUT'],
+            ['consultar_propiedad', ['unit_code' => 'L-101'], '¿Cuánto cuesta el lote L-101?', 'DEPENDENCY_UNAVAILABLE'],
+        ] as [$tool, $input, $question, $code]) {
+            $f = $this->fixture();
+            $llm = $this->llm([
+                ScriptedLlm::tool($tool, $input),
+                ScriptedLlm::text('No encontré esa propiedad. ¿Querés que te derive con un asesor?'),
+            ]);
+            DB::connection()->beforeExecuting(static function (string $sql, array $bindings) use ($f, $code): void {
+                if (($bindings[0] ?? null) === (int) $f['tenant']->id && str_contains($sql, 'from `properties` as `p`')) {
+                    throw new ToolError($code, 'Lectura de catálogo indisponible en la prueba.');
+                }
+            });
+
+            $this->visitorSays($f, $question);
+
+            $this->assertSame($code, $this->trace($f)['tools'][0]['code']);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertCount(1, $llm->calls);
+            $this->assertStringContainsString('Te paso con un asesor', last($this->visible($f)));
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        }
+    }
+
+    public function test_catalogue_handoff_keeps_a_successful_lookup_in_the_same_turn(): void
+    {
+        $f = $this->fixture();
+        DB::connection()->beforeExecuting(static function (string $sql, array $bindings): void {
+            if (str_contains($sql, 'from `properties` as `p`') && in_array('%Palpalá%', $bindings, true)) {
+                throw new ToolError('TIMEOUT', 'La consulta de Palpalá agotó su espera.');
+            }
+        });
+        $reply = 'Pude consultar el catálogo de San Salvador de Jujuy. La búsqueda de Palpalá quedó pendiente.';
+        $llm = $this->llm([
+            fn () => new LlmResponse([
+                ['type' => 'tool_use', 'id' => 'palpala', 'name' => 'buscar_propiedades', 'input' => ['city' => 'Palpalá']],
+                ['type' => 'tool_use', 'id' => 'jujuy', 'name' => 'buscar_propiedades', 'input' => ['city' => 'San Salvador de Jujuy']],
+            ], 1500, 60, 'tool_use'),
+            ScriptedLlm::text($reply),
+        ]);
+
+        $this->visitorSays($f, '¿Qué propiedades hay en Palpalá y en San Salvador de Jujuy?');
+
+        $this->assertSame([false, true], array_column($this->trace($f)['tools'], 'ok'));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertCount(2, $llm->calls);
+        $this->assertSame($reply, last($this->visible($f)));
     }
 
     public function test_catalog_fidelity_preserves_empty_foreign_and_unverified_attribute_abstentions(): void
