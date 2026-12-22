@@ -16,9 +16,9 @@ function projectName(options: Project[], id: string) {
   return options.find(project => project.id === id)?.name ?? "Proyecto seleccionado";
 }
 
-export function statisticsProjectLabel(selection: StatisticsProjectSelection, options: Project[]) {
+export function statisticsProjectLabel(selection: StatisticsProjectSelection, options: Project[], listAll = false) {
   const { projectIds, withoutProject } = selection;
-  const names = projectIds.length > 2
+  const names = projectIds.length > 2 && !listAll
     ? [`${projectIds.length} proyectos`]
     : projectIds.map(id => projectName(options, id));
   if (withoutProject) names.push("Sin proyecto");
