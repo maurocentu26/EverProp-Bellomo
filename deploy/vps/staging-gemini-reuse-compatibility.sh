@@ -13,8 +13,8 @@ if git diff --quiet --no-ext-diff "$previous" "$release" -- "${protected[@]}" \
 fi
 
 # Reuse only for the reviewed CRM-029 source tree and its known active QA pair.
-reviewed_runtime=81217d0b27853eae6d5cd025116f8c3448c926f4
-reviewed_fix=f948affc6e7338ae426f08a4b814a35e4ca51f78
+reviewed_runtime=cff948c0f7dd8d887f4599f464254f2600e16182
+reviewed_fix=091d55cf6d904f8be265beb9ab08aff47edaccaa
 [[ $previous == "$reviewed_runtime" ]] || exit 1
 git merge-base --is-ancestor "$reviewed_fix" "$release"
 git diff --quiet --no-ext-diff "$reviewed_fix" "$release" -- "${protected[@]}"

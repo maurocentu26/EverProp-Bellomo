@@ -269,8 +269,8 @@ test("CRM-029 reuse binds the reviewed release sources to one runtime and databa
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-reviewed-reuse-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const repository = fileURLToPath(new URL("../../", import.meta.url));
-  const source = "81217d0b27853eae6d5cd025116f8c3448c926f4";
-  const fix = "f948affc6e7338ae426f08a4b814a35e4ca51f78";
+  const source = "cff948c0f7dd8d887f4599f464254f2600e16182";
+  const fix = "091d55cf6d904f8be265beb9ab08aff47edaccaa";
   const expectedDatabase = "cf8a2f5f617d7c66652da653dc064c904ea7f065";
   for (const revision of [source, fix]) {
     const result = spawnSync("git", ["cat-file", "-e", revision + "^{commit}"], { cwd: repository });
