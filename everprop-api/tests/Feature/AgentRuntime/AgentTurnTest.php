@@ -105,6 +105,55 @@ final class AgentTurnTest extends TestCase
         }
     }
 
+    public function test_widget_contact_request_recovers_from_an_unverified_registration_claim(): void
+    {
+        $f = $this->fixture();
+        $claim = 'Ya guardé tu contacto, necesitás otra cosa?';
+        $llm = $this->llm([
+            ScriptedLlm::text($claim),
+            ScriptedLlm::tool('registrar_contacto', ['contact_email' => 'visita@example.invalid', 'notes' => 'Quiere que lo contacten por una consulta.']),
+        ]);
+
+        $this->visitorSays($f, 'Quiero que me contacten por una consulta. Todavía no te pasé mi número.');
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(1, (int) $this->state($f)->control_epoch);
+        $this->assertSame('¿Me pasás un teléfono o un correo para que un asesor te contacte?', last($this->visible($f)));
+        $this->assertSame(['UNSUPPORTED_ACTION_CLAIM'], $this->trace($f)['rejected_guard']);
+        $this->assertSame([], $this->trace($f)['tools']);
+        $leads = DB::table('leads')->where('tenant_id', $f['tenant']->id);
+        $this->assertSame(0, $leads->count());
+
+        $this->visitorSays($f, 'Prefiero dejar mi correo: visita@example.invalid.');
+        $this->assertStringContainsString('Correo: "visita@example.invalid"', last($this->visible($f)));
+        $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
+        $this->assertSame(0, $leads->count());
+
+        $this->visitorSays($f, 'Confirmo mis datos.');
+        $this->assertSame(1, $leads->count());
+        $this->assertTrue($this->trace($f)['tools'][0]['persisted']);
+        $this->assertCount(2, $llm->calls);
+        $this->assertStringContainsString('Ya guardé tu consulta.', last($this->visible($f)));
+    }
+
+    public function test_widget_contact_recovery_preserves_chat_handoff_and_existing_contact_evidence(): void
+    {
+        foreach ([
+            'Quiero que me contacten por este chat.',
+            'Quiero que me contacten por este mismo chat. Quiero hablar con un asesor.',
+            'Quiero que me contacten por teléfono para una consulta.',
+            'Quiero que me contacten para una consulta. Mi correo es visita@example.invalid.',
+            'No quiero que me contacten para una consulta.',
+        ] as $request) {
+            $f = $this->fixture();
+            $this->llm([ScriptedLlm::text('Ya guardé tu contacto, necesitás otra cosa?')]);
+            $this->visitorSays($f, $request);
+
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state, $request);
+            $this->assertSame(['UNSUPPORTED_ACTION_CLAIM'], $this->trace($f)['guard'], $request);
+            $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
+        }
+    }
+
     public function test_lookup_success_and_failed_mutations_do_not_authorize_registration_claims(): void
     {
         foreach (['buscar_propiedades', 'registrar_interes'] as $tool) {

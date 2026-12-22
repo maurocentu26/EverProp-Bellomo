@@ -137,6 +137,7 @@ final class AgentCoordinator
                 $askVisitHour = $trace['tools'] === [] && $this->visitHourPending($context);
                 $fallback = match (true) {
                     $askVisitHour => '¿A qué hora te queda bien la visita?',
+                    $violations === ['UNSUPPORTED_ACTION_CLAIM'] && $trace['tools'] === [] && $this->contactChannelPending($context) => '¿Me pasás un teléfono o un correo para que un asesor te contacte?',
                     in_array('UNSUPPORTED_FACT', $violations, true)
                         && array_diff($violations, ['UNSUPPORTED_FACT', 'UNVERIFIED_PROJECT_CATEGORY', 'UNSUPPORTED_TERM']) === [] => $this->projectComparisonQuestion($context, $trace['facts'] ?? [])
                         ?? (in_array('UNSUPPORTED_TERM', $violations, true) ? null : $this->projectSurfaceReply($context, $trace)),
@@ -686,6 +687,28 @@ final class AgentCoordinator
         $range = $min === $max ? $display($min) : $display($min).' a '.$display($max);
 
         return "En {$name} hay lotes de {$range} m².";
+    }
+
+    private function contactChannelPending(ToolContext $context): bool
+    {
+        $latest = trim($this->clientMessages($context)[0] ?? '');
+        if (preg_match('/^(?:por favor,?\s+)?(?:quiero|quisiera|necesito|me gustar[ií]a)\s+que\s+me\s+contacten\b/iu', $latest) !== 1
+            || preg_match('/\b(?:por|en)\s+(?:este\s+(?:mismo\s+)?chat|(?:el\s+)?chat|ac[aá]|aqu[ií])\b/iu', $latest)
+            || preg_match('/\b(?:no|nunca)\s+me\s+contacten\b|\bhablar\s+con\s+(?:un[ao]?\s+)?(?:asesor[a]?|persona|alguien)\b/iu', $latest)) {
+            return false;
+        }
+
+        $contact = app(ContactDetails::class);
+        if ($contact->phoneRequested($context)) {
+            return false;
+        }
+        foreach ($this->visitorMessages($context) as $message) {
+            if (str_contains($contact->redactSummary($message), '[contacto omitido]')) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function visitHourPending(ToolContext $context): bool
