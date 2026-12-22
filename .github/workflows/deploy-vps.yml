@@ -334,6 +334,8 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          QA_RELEASE_RESERVE_BYTES: ${{ vars.QA_RELEASE_RESERVE_BYTES }}
+          QA_RELEASE_CONTAINERD_ROOT: ${{ vars.QA_RELEASE_CONTAINERD_ROOT }}
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
@@ -346,6 +348,21 @@ jobs:
             SCP_OPTS+=(-o ConnectionAttempts=2)
           fi
           DEST="${VPS_USER}@${VPS_HOST}"
+
+          if [ "$ACTION" = "qa-release" ]; then
+            set -o pipefail
+            [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ ]] ||
+              { echo '::error::Falta la reserva de espacio verificada para el QA de staging.'; exit 1; }
+            [[ -z "$QA_RELEASE_CONTAINERD_ROOT" || "$QA_RELEASE_CONTAINERD_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ ]] ||
+              { echo '::error::Ruta de almacenamiento de QA inválida.'; exit 1; }
+            artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-schema.sql \
+              "/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz" | awk '{n+=$1} END {printf "%.0f", n}')
+            image_bytes=$(docker image inspect --format '{{.Size}}' "${IMAGE_PREFIX}-api:${SHA}" "${IMAGE_PREFIX}-panel:${SHA}" |
+              awk '{n+=$1} END {printf "%.0f", n}')
+            [[ "$artifact_bytes" =~ ^[1-9][0-9]{0,14}$ && "$image_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+            ssh "${SSH_OPTS[@]}" "$DEST" "DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}'" \
+              < deploy/vps/staging-gemini-release-capacity.sh
+          fi
 
           ssh "${SSH_OPTS[@]}" "$DEST" "rm -rf '$WORK' && mkdir -p '$WORK'"
           scp "${SCP_OPTS[@]}" /tmp/artifacts/kit.tar "$DEST:$WORK/kit.tar"
