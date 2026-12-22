@@ -404,7 +404,7 @@ jobs:
 
           if [[ "$ACTION" == qa-storage ]]; then
             [[ "$QA_RELEASE_CONTAINERD_ROOT" =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] || exit 1
-            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n env DEPLOY_ENV=staging bash -s -- '$QA_RELEASE_CONTAINERD_ROOT'" \
+            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- '$QA_RELEASE_CONTAINERD_ROOT'" \
               < deploy/vps/staging-gemini-storage.sh
             exit
           fi

@@ -142,7 +142,7 @@ test("the staging storage inventory streams a read-only script before transport 
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
   const branch = workflow.slice(workflow.indexOf('if [[ "$ACTION" == qa-storage ]]; then'),
     workflow.indexOf('if [[ "$ACTION" == qa-resume-outbound ]]; then', workflow.indexOf('if [[ "$ACTION" == qa-storage ]]; then')));
-  assert.match(branch, /env DEPLOY_ENV=staging bash -s/);
+  assert.match(branch, /sudo -n setsid --wait env DEPLOY_ENV=staging bash -s/);
   assert.match(branch, /< deploy\/vps\/staging-gemini-storage\.sh/);
   assert.match(branch, /\bexit\b/);
   assert.doesNotMatch(branch, /\b(?:scp|mkdir|rm)\b/);
