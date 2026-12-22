@@ -34,6 +34,7 @@ on:
           - qa-browser
           - qa-widget
           - qa-widget-report
+          - qa-resume-outbound
           - qa-release
       target:
         description: "Servicios a operar"
@@ -55,7 +56,7 @@ on:
         type: boolean
         default: false
       qa_widget_revision:
-        description: "SHA completo de la aplicación privada para qa-widget"
+        description: "SHA completo de la aplicación privada para widget o salida pendiente"
         required: false
         type: string
       qa_widget_case:
@@ -136,7 +137,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-release) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-resume-outbound|qa-release) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -188,6 +189,10 @@ jobs:
               echo '::error::La prueba privada requiere una revisión completa y un caso admitido.'
               exit 1
             fi
+          fi
+          if [[ "$ACTION" == qa-resume-outbound && ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
+            echo '::error::La recuperación de salida exige la revisión del QA privado activo.'
+            exit 1
           fi
 
           WIDGET_FRAME_ANCESTORS="'self'"
@@ -371,6 +376,18 @@ jobs:
             SCP_OPTS+=(-o ConnectionAttempts=2)
           fi
           DEST="${VPS_USER}@${VPS_HOST}"
+
+          if [[ "$ACTION" == qa-resume-outbound ]]; then
+            [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ && "$QA_RELEASE_CONTAINERD_ROOT" =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] || exit 1
+            artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar)
+            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes 16777216 $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '$QA_RELEASE_CONTAINERD_ROOT'" \
+              < deploy/vps/staging-gemini-release-capacity.sh
+            WORK="/tmp/everprop-staging-qa-outbound-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            ssh "${SSH_OPTS[@]}" "$DEST" "mkdir -m 700 '$WORK'"
+            scp "${SCP_OPTS[@]}" /tmp/artifacts/kit.tar "$DEST:$WORK/kit.tar"
+            ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && sudo -n setsid --wait env DEPLOY_ENV=staging bash deploy/vps/staging-gemini-resume-fixture-outbound.sh '$QA_WIDGET_REVISION'"
+            exit
+          fi
 
           if [ "$ACTION" = "qa-widget-report" ]; then
             set -o pipefail

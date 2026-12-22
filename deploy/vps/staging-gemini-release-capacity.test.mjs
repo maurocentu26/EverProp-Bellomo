@@ -87,12 +87,20 @@ test("the release refuses a missing reserve or an unverifiable storage layout", 
 
 test("qa-release checks capacity before the first remote write or transfer", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
-  const upload = workflow.slice(workflow.indexOf("- name: Subir artefactos"));
+  const upload = workflow.slice(workflow.indexOf('if [ "$ACTION" = "qa-release" ] || [ "$ACTION" = "qa-widget" ]; then'));
   const checkAt = upload.indexOf("< deploy/vps/staging-gemini-release-capacity.sh");
   assert.match(upload.slice(0, checkAt), /if \[ "\$ACTION" = "qa-release" \]/);
   assert.match(upload.slice(0, checkAt), /ssh .*"sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- /);
   assert.ok(checkAt > 0 && checkAt < upload.indexOf("rm -rf"));
   assert.ok(checkAt < upload.indexOf('scp "${SCP_OPTS[@]}"'));
+});
+
+test("the fixture outbound recovery checks available storage before staging any files", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const upload = workflow.slice(workflow.indexOf('if [[ "$ACTION" == qa-resume-outbound ]]; then'));
+  const check = upload.indexOf("< deploy/vps/staging-gemini-release-capacity.sh");
+  assert.ok(check > 0 && check < upload.indexOf('mkdir -m 700'));
+  assert.ok(upload.indexOf('staging-gemini-resume-fixture-outbound.sh') < upload.indexOf('if [ "$ACTION" = "qa-widget-report" ]'));
 });
 
 test("widget capacity uses the preloaded Chromium image and refuses missing or unverifiable storage", (t) => {
@@ -113,7 +121,8 @@ test("widget capacity uses the preloaded Chromium image and refuses missing or u
 test("a widget run meters its checkout, transfers and cached browser before any remote write", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
   const upload = workflow.slice(workflow.indexOf("- name: Subir artefactos"));
-  const checker = upload.indexOf("< deploy/vps/staging-gemini-release-capacity.sh");
+  const start = upload.indexOf('if [ "$ACTION" = "qa-release" ] || [ "$ACTION" = "qa-widget" ]; then');
+  const checker = upload.indexOf("< deploy/vps/staging-gemini-release-capacity.sh", start);
   assert.ok(checker > 0 && checker < upload.indexOf("rm -rf"));
   const gate = upload.slice(0, checker);
   assert.match(gate, /if \[ "\$ACTION" = "qa-release" \] \|\| \[ "\$ACTION" = "qa-widget" \]/);
