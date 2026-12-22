@@ -103,6 +103,8 @@ Route::middleware(['tenant', 'auth:sanctum', TouchLastActive::class])->group(fun
         Route::get('commercial-statistics', CommercialStatisticsController::class)->middleware('throttle:30,1');
         Route::get('lead-advisors', [AdminLeadController::class, 'advisors']);
         Route::get('lead-interest-suggestions', [LeadInterestController::class, 'suggestions'])->name('leads.interests.suggestions');
+        // EVP-336: POST so the typed name stays out of URLs and access logs; own throttle key so it never spends other routes' quota.
+        Route::post('lead-name-project-suggestions', [LeadInterestController::class, 'nameProjectSuggestions'])->middleware('throttle:60,1,lead-name-suggestions');
         Route::get('leads/profile-suggestions', [AdminLeadController::class, 'profileSuggestions']);
         Route::get('portfolio', [AdminPortfolioController::class, 'index']);
         Route::get('portfolio-settings', [AdminPortfolioController::class, 'settings']);

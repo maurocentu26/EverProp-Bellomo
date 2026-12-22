@@ -4,6 +4,7 @@ namespace App\Domain\CRM\Http\Controllers;
 
 use App\Domain\CRM\LeadAccessPolicy;
 use App\Domain\CRM\Services\LeadInterests;
+use App\Domain\CRM\Services\LeadNameProjectMatcher;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Inventory\Models\Project;
 use App\Domain\Inventory\Models\Property;
@@ -35,6 +36,27 @@ final class LeadInterestController extends Controller
         abort_unless($request->user() && (new LeadAccessPolicy)->viewAny($request->user(), $tenantId), 403);
 
         return response()->json(['data' => $this->interests->suggestions($tenantId)]);
+    }
+
+    /**
+     * EVP-336: projects the typed lead name mentions, for the advisor to confirm in the new-lead form. Read-only, same
+     * access as creating a lead, limited to the projects the advisor may pick; the name is neither stored nor logged.
+     */
+    public function nameProjectSuggestions(Request $request): JsonResponse
+    {
+        $tenantId = $this->tenantContext->id();
+        $user = $request->user();
+        abort_unless($user instanceof User && (new LeadAccessPolicy)->viewAny($user, $tenantId) && $user->role() !== RoleCode::READ_ONLY, 403);
+        $name = (string) $request->validate(['name' => 'required|string|max:200'])['name'];
+
+        $projects = $this->inventoryAccess->scopeProjects(Project::query(), $user)->orderBy('projects.id')
+            ->get(['projects.id', 'projects.public_id', 'projects.name']);
+        $publicIds = $projects->pluck('public_id', 'id');
+
+        return response()->json(['data' => array_map(static fn (array $candidate): array => [
+            'project_id' => $publicIds[$candidate['projectId']], 'project_name' => $candidate['project'],
+            'proposed_name' => $candidate['proposedName'],
+        ], (new LeadNameProjectMatcher($projects))->candidates($name))]);
     }
 
     public function store(Request $request, string $leadPublicId): JsonResponse
