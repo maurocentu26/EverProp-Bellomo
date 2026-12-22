@@ -18,7 +18,7 @@ on:
           - staging
           - production
       action:
-        description: "Acción a ejecutar en el VPS"
+        description: "Acción de despliegue o diagnóstico"
         required: true
         type: choice
         default: plan
@@ -37,6 +37,7 @@ on:
           - qa-resume-outbound
           - qa-release
           - qa-storage
+          - qa-build-plan
       target:
         description: "Servicios a operar"
         required: true
@@ -91,7 +92,7 @@ permissions:
 
 # Un solo deploy a la vez sobre el VPS compartido (evita superponer staging y producción).
 concurrency:
-  group: deploy-vps
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'qa-build-plan' && 'deploy-vps-qa-build-plan' || 'deploy-vps' }}
   cancel-in-progress: false
 
 jobs:
@@ -143,7 +144,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-resume-outbound|qa-release|qa-storage) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-resume-outbound|qa-release|qa-storage|qa-build-plan) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -263,6 +264,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validar secrets SSH del entorno
+        if: env.ACTION != 'qa-build-plan'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -277,11 +279,11 @@ jobs:
           done
 
       - name: Configurar Docker Buildx
-        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && env.QA_RELEASE_BASE == ''
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release' || env.ACTION == 'qa-build-plan') && env.QA_RELEASE_BASE == ''
         uses: docker/setup-buildx-action@v3
 
       - name: Compilar imagen API en GitHub Actions
-        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'api') && env.QA_RELEASE_BASE == ''
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release' || env.ACTION == 'qa-build-plan') && (env.TARGET == 'all' || env.TARGET == 'api') && env.QA_RELEASE_BASE == ''
         uses: docker/build-push-action@v6
         with:
           context: everprop-api
@@ -292,10 +294,10 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             everprop.deploy=github-actions
           cache-from: type=gha,scope=everprop-api
-          cache-to: type=gha,mode=max,scope=everprop-api
+          cache-to: ${{ env.ACTION != 'qa-build-plan' && 'type=gha,mode=max,scope=everprop-api' || '' }}
 
       - name: Compilar imagen Panel en GitHub Actions
-        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'panel') && env.QA_RELEASE_BASE == ''
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release' || env.ACTION == 'qa-build-plan') && (env.TARGET == 'all' || env.TARGET == 'panel') && env.QA_RELEASE_BASE == ''
         uses: docker/build-push-action@v6
         with:
           context: everprop-public
@@ -312,7 +314,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             everprop.deploy=github-actions
           cache-from: type=gha,scope=everprop-panel-${{ env.DEPLOY_ENV }}
-          cache-to: type=gha,mode=max,scope=everprop-panel-${{ env.DEPLOY_ENV }}
+          cache-to: ${{ env.ACTION != 'qa-build-plan' && format('type=gha,mode=max,scope=everprop-panel-{0}', env.DEPLOY_ENV) || '' }}
 
       - name: Empaquetar kit, código e imágenes precompiladas
         if: env.ACTION != 'qa-storage'
@@ -330,7 +332,7 @@ jobs:
           else
             git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps
           fi
-          if [ "$ACTION" = "plan" ] || [ "$ACTION" = "deploy" ]; then
+          if [[ "$ACTION" == plan || "$ACTION" == deploy || "$ACTION" == qa-build-plan ]]; then
             git archive -o "/tmp/artifacts/code-${SHA}.tar" HEAD everprop-api everprop-public
           fi
           if [ "$ACTION" = "qa-data" ] || [ "$ACTION" = "qa-release" ]; then
@@ -358,7 +360,8 @@ jobs:
                 printf 'QA_REUSE_PINNED_DATABASE=%s\n' "$pinned_database" >> "$GITHUB_ENV"
               fi
             fi
-          elif [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
+          elif [[ "$ACTION" == deploy || "$ACTION" == qa-release || "$ACTION" == qa-build-plan ]]; then
+            set -o pipefail
             if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then
               docker save "${IMAGE_PREFIX}-api:${SHA}" | gzip -1 > "/tmp/artifacts/img-api-${SHA}.tar.gz"
             fi
@@ -368,7 +371,45 @@ jobs:
           fi
           ls -lh /tmp/artifacts
 
+      - name: Medir artefactos de staging antes de transferir
+        id: staging-capacity
+        if: env.DEPLOY_ENV == 'staging' && (env.ACTION == 'deploy' || env.ACTION == 'qa-build-plan')
+        env:
+          QA_RELEASE_RESERVE_BYTES: ${{ vars.QA_RELEASE_RESERVE_BYTES }}
+        run: |
+          set -o pipefail
+          [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+          case "$TARGET" in
+            all) images=("/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz") ;;
+            api|panel) images=("/tmp/artifacts/img-${TARGET}-${SHA}.tar.gz") ;;
+            *) exit 1 ;;
+          esac
+          transfer_bytes=$(stat -c %s /tmp/artifacts/kit.tar "/tmp/artifacts/code-${SHA}.tar" | awk '{n += $1} END {printf "%.0f", n}')
+          # The kit and source archives coexist with their extracted files. Images stream directly to Docker.
+          extracted_bytes=$(git ls-tree -rtl HEAD -- deploy/vps everprop-api everprop-public | awk '
+            $2 == "tree" {n += 4096}
+            $2 == "blob" && $4 ~ /^[0-9]+$/ {n += 4096 * (int(($4 + 4095) / 4096) + 1)}
+            END {printf "%.0f", n}')
+          image_bytes=$(python3 deploy/vps/staging-gemini-image-bytes.py "${images[@]}")
+          [[ "$transfer_bytes" =~ ^[1-9][0-9]{0,14}$ && "$extracted_bytes" =~ ^[1-9][0-9]{0,14}$ && "$image_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+          artifact_bytes=$((transfer_bytes + extracted_bytes))
+          printf 'artifact_bytes=%s\nimage_bytes=%s\n' "$artifact_bytes" "$image_bytes" >> "$GITHUB_OUTPUT"
+          printf 'staging capacity revision=%s target=%s transfer_bytes=%s extracted_bytes=%s image_bytes=%s reserve_bytes=%s required_bytes=%s\n' \
+            "$GITHUB_SHA" "$TARGET" "$transfer_bytes" "$extracted_bytes" "$image_bytes" "$QA_RELEASE_RESERVE_BYTES" \
+            "$((artifact_bytes + image_bytes + QA_RELEASE_RESERVE_BYTES))"
+          if [[ "$ACTION" == qa-build-plan ]]; then
+            [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || exit 1
+            for service in api panel; do
+              image_info=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Id}}' \
+                "$IMAGE_PREFIX-$service:$SHA")
+              [[ "$image_info" =~ ^linux/amd64\ $GITHUB_SHA\ sha256:[a-f0-9]{64}$ ]] || exit 1
+              printf '%s %s\n' "$service" "$image_info"
+            done
+            sha256sum -- /tmp/artifacts/kit.tar "/tmp/artifacts/code-${SHA}.tar" "${images[@]}"
+          fi
+
       - name: Configurar SSH con host key fija
+        if: env.ACTION != 'qa-build-plan'
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
@@ -381,6 +422,7 @@ jobs:
           chmod 644 ~/.ssh/known_hosts
 
       - name: Subir artefactos y ejecutar remote-deploy.sh en el VPS
+        if: env.ACTION != 'qa-build-plan'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
@@ -388,6 +430,8 @@ jobs:
           QA_RELEASE_RESERVE_BYTES: ${{ vars.QA_RELEASE_RESERVE_BYTES }}
           QA_RELEASE_CONTAINERD_ROOT: ${{ vars.QA_RELEASE_CONTAINERD_ROOT }}
           QA_REVIEW_RECIPIENT_CERT: ${{ vars.QA_REVIEW_RECIPIENT_CERT }}
+          STAGING_ARTIFACT_BYTES: ${{ steps.staging-capacity.outputs.artifact_bytes }}
+          STAGING_IMAGE_BYTES: ${{ steps.staging-capacity.outputs.image_bytes }}
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
@@ -431,24 +475,10 @@ jobs:
 
           if [[ "$ACTION" == deploy && "$DEPLOY_ENV" == staging ]]; then
             set -o pipefail
-            [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ && "$QA_RELEASE_CONTAINERD_ROOT" =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] ||
-              { echo '::error::Falta acreditar la reserva o la ruta de almacenamiento de staging.'; exit 1; }
-            images=()
-            case "$TARGET" in
-              all) images=("/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz") ;;
-              api|panel) images=("/tmp/artifacts/img-${TARGET}-${SHA}.tar.gz") ;;
-              *) exit 1 ;;
-            esac
-            transfer_bytes=$(stat -c %s /tmp/artifacts/kit.tar "/tmp/artifacts/code-${SHA}.tar" | awk '{n += $1} END {printf "%.0f", n}')
-            # The kit and source archives coexist with their extracted files. Images stream directly to Docker.
-            extracted_bytes=$(git ls-tree -rtl HEAD -- deploy/vps everprop-api everprop-public | awk '
-              $2 == "tree" {n += 4096}
-              $2 == "blob" && $4 ~ /^[0-9]+$/ {n += 4096 * (int(($4 + 4095) / 4096) + 1)}
-              END {printf "%.0f", n}')
-            image_bytes=$(python3 deploy/vps/staging-gemini-image-bytes.py "${images[@]}")
-            [[ "$transfer_bytes" =~ ^[1-9][0-9]{0,14}$ && "$extracted_bytes" =~ ^[1-9][0-9]{0,14}$ && "$image_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
-            artifact_bytes=$((transfer_bytes + extracted_bytes))
-            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '$QA_RELEASE_CONTAINERD_ROOT'" \
+            [[ "$STAGING_ARTIFACT_BYTES" =~ ^[1-9][0-9]{0,14}$ && "$STAGING_IMAGE_BYTES" =~ ^[1-9][0-9]{0,14}$ &&
+               "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ && "$QA_RELEASE_CONTAINERD_ROOT" =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] ||
+              { echo '::error::Falta acreditar los artefactos, la reserva o la ruta de almacenamiento de staging.'; exit 1; }
+            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $STAGING_ARTIFACT_BYTES $STAGING_IMAGE_BYTES $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '$QA_RELEASE_CONTAINERD_ROOT'" \
               < deploy/vps/staging-gemini-release-capacity.sh
           fi
 

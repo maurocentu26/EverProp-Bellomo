@@ -409,41 +409,79 @@ test("qa-release meters and streams image loads without a second copy on the VPS
 
 test("the shared staging deploy checks the selected images and both code copies before touching the VPS", (t) => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const measureStart = workflow.indexOf("- name: Medir artefactos de staging");
+  const measureEnd = workflow.indexOf("- name: Configurar SSH", measureStart);
+  const measureStep = workflow.slice(measureStart, measureEnd);
+  const measure = measureStep.slice(measureStep.indexOf("set -o pipefail"));
+  assert.ok(measureStart >= 0 && measureEnd > measureStart);
+  assert.match(measureStep, /env\.ACTION == 'deploy' \|\| env\.ACTION == 'qa-build-plan'/);
+  assert.doesNotMatch(measureStep, /\bssh\b|\bscp\b|secrets\./);
   const upload = workflow.slice(workflow.indexOf("- name: Subir artefactos"));
   const condition = 'if [[ "$ACTION" == deploy && "$DEPLOY_ENV" == staging ]]; then';
   const start = upload.indexOf(condition);
   const end = upload.indexOf('if [ "$ACTION" = "qa-release" ] || [ "$ACTION" = "qa-widget" ]; then', start);
   assert.ok(start >= 0 && end > start && end < upload.indexOf("rm -rf"));
+  assert.match(upload, /STAGING_ARTIFACT_BYTES:.*steps\.staging-capacity\.outputs\.artifact_bytes/);
+  assert.match(upload, /STAGING_IMAGE_BYTES:.*steps\.staging-capacity\.outputs\.image_bytes/);
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-staging-admission-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   fs.writeFileSync(path.join(directory, "kit.tar"), "a".repeat(20));
   fs.writeFileSync(path.join(directory, "code-revision.tar"), "a".repeat(80));
   const image = (service) => path.join(directory, `img-${service}-revision.tar.gz`);
-  const script = upload.slice(start, end).replaceAll("/tmp/artifacts", directory);
-  const preamble = `SSH_OPTS=()\nDEST=host\n` +
-    `git() { printf '100644 blob 0 1 test\\n'; }\n` +
+  const revision = "1".repeat(40);
+  const output = path.join(directory, "outputs");
+  const measurePreamble = `git() { if [[ "$1" == rev-parse ]]; then echo "$GITHUB_SHA"; else printf '100644 blob 0 1 test\\n'; fi; }\n` +
     `python3() { shift; for f; do test -f "$f" || return 1; printf '%s\\n' "$f" >&2; done; echo 200; }\n` +
-    `ssh() { printf '%s\\n' "$*"; return "$SSH_STATUS"; }\n`;
-  fs.mkdirSync(path.join(directory, "deploy/vps"), { recursive: true });
-  fs.writeFileSync(path.join(directory, "deploy/vps/staging-gemini-release-capacity.sh"), "");
-  const run = (target, { environment = "staging", reserve = "300", sshStatus = "0" } = {}) => spawnSync("bash", ["-e", "-c", preamble + script + "\nprintf 'ready to transfer\\n'\n"], {
-    cwd: directory, encoding: "utf8", env: { ...process.env, ACTION: "deploy", DEPLOY_ENV: environment,
-      TARGET: target, SHA: "revision", QA_RELEASE_RESERVE_BYTES: reserve, QA_RELEASE_CONTAINERD_ROOT: "", SSH_STATUS: sshStatus },
-  });
-  assert.equal(run("all", { environment: "production" }).stdout, "ready to transfer\n");
-  assert.notEqual(run("api", { reserve: "" }).status, 0);
-  assert.doesNotMatch(run("all").stdout, /ready to transfer/);
+    `docker() { printf '%s %s sha256:%s\\n' "$QA_TEST_PLATFORM" "$GITHUB_SHA" '${"a".repeat(64)}'; }\n`;
+  const measureRun = (target, { action = "deploy", reserve = "300", platform = "linux/amd64" } = {}) => {
+    fs.writeFileSync(output, "");
+    return spawnSync("bash", ["-eu", "-c", measurePreamble + measure.replaceAll("/tmp/artifacts", directory)], {
+      cwd: directory, encoding: "utf8", env: { ...process.env, ACTION: action, TARGET: target, SHA: "revision",
+        GITHUB_SHA: revision, GITHUB_OUTPUT: output, IMAGE_PREFIX: "everprop-staging", QA_RELEASE_RESERVE_BYTES: reserve,
+        QA_TEST_PLATFORM: platform },
+    });
+  };
+  assert.notEqual(measureRun("api", { reserve: "" }).status, 0);
+  assert.notEqual(measureRun("all").status, 0);
   fs.writeFileSync(image("api"), "test");
-  const api = run("api");
+  const api = measureRun("api");
   assert.equal(api.status, 0, api.stderr);
   assert.equal(api.stderr.trim(), image("api"));
-  assert.match(api.stdout, /8292 200 300 \/opt\/everprop-staging/);
-  const refused = run("api", { sshStatus: "1" });
+  assert.equal(fs.readFileSync(output, "utf8"), "artifact_bytes=8292\nimage_bytes=200\n");
+  fs.writeFileSync(image("panel"), "test");
+  assert.equal(measureRun("panel").stderr.trim(), image("panel"));
+  const plan = measureRun("all", { action: "qa-build-plan" });
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.deepEqual(plan.stderr.trim().split("\n"), [image("api"), image("panel")]);
+  assert.match(plan.stdout, /required_bytes=8792/);
+  assert.notEqual(measureRun("all", { action: "qa-build-plan", platform: "linux/arm64" }).status, 0);
+
+  const script = upload.slice(start, end);
+  const preamble = `SSH_OPTS=()\nDEST=host\nssh() { printf '%s\\n' "$*"; return "$SSH_STATUS"; }\n`;
+  fs.mkdirSync(path.join(directory, "deploy/vps"), { recursive: true });
+  fs.writeFileSync(path.join(directory, "deploy/vps/staging-gemini-release-capacity.sh"), "");
+  const run = ({ environment = "staging", reserve = "300", sshStatus = "0", imageBytes = "200" } = {}) => spawnSync("bash", ["-e", "-c", preamble + script + "\nprintf 'ready to transfer\\n'\n"], {
+    cwd: directory, encoding: "utf8", env: { ...process.env, ACTION: "deploy", DEPLOY_ENV: environment,
+      STAGING_ARTIFACT_BYTES: "8292", STAGING_IMAGE_BYTES: imageBytes,
+      QA_RELEASE_RESERVE_BYTES: reserve, QA_RELEASE_CONTAINERD_ROOT: "", SSH_STATUS: sshStatus },
+  });
+  assert.equal(run({ environment: "production" }).stdout, "ready to transfer\n");
+  assert.notEqual(run({ reserve: "" }).status, 0);
+  assert.doesNotMatch(run({ imageBytes: "" }).stdout, /ready to transfer/);
+  assert.match(run().stdout, /8292 200 300 \/opt\/everprop-staging/);
+  const refused = run({ sshStatus: "1" });
   assert.equal(refused.status, 1);
   assert.doesNotMatch(refused.stdout, /ready to transfer/);
-  fs.writeFileSync(image("panel"), "test");
-  assert.equal(run("panel").stderr.trim(), image("panel"));
-  assert.deepEqual(run("all").stderr.trim().split("\n"), [image("api"), image("panel")]);
+});
+
+test("a staging build plan skips external deployment steps", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  for (const name of ["Validar secrets SSH", "Configurar SSH", "Subir artefactos"]) {
+    const start = workflow.indexOf(`- name: ${name}`);
+    assert.ok(start >= 0, name);
+    assert.match(workflow.slice(start, workflow.indexOf("\n          ", start)), /if: env\.ACTION != 'qa-build-plan'/, name);
+  }
+  assert.match(workflow, /group:.*inputs\.action == 'qa-build-plan'.*'deploy-vps-qa-build-plan' \|\| 'deploy-vps'/);
 });
 
 test("a private release derives images only after the capacity check and before preparing QA data", () => {
