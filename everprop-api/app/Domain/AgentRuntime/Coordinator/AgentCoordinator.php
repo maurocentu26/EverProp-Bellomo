@@ -1041,8 +1041,8 @@ final class AgentCoordinator
 
     /**
      * EVP-258: the assistant's own reply asks the payment question at most once, alone and only after concrete interest
-     * (OutputGuard::withoutExtraPaymentQuestion). Runs after screen() passed the whole reply, so a cut sentence never hides a
-     * violation; it only removes text. Copilot drafts never come through run().
+     * (OutputGuard::withoutExtraPaymentQuestion). Both the original and any replacement must pass screen().
+     * Copilot drafts never come through run().
      *
      * @param  array<string, mixed>  $trace
      */
@@ -1053,11 +1053,20 @@ final class AgentCoordinator
         }
         $earlier = array_column(array_filter($this->history($context), static fn (array $turn): bool => $turn['role'] === 'assistant'), 'content');
         $kept = $this->guard->withoutExtraPaymentQuestion($text, $earlier, $this->visitorMessages($context));
-        if ($kept !== $text) {
-            $trace['adjusted'][] = 'PAYMENT_QUESTION';
+        if ($kept === $text) {
+            return $text;
         }
 
-        return $kept;
+        // A cut can remove a required condition, such as a visit still needing the advisor's confirmation.
+        $recheck = $trace;
+        [$clean, $violations] = $this->screen($kept, $context, $recheck);
+        if ($clean === '' || $violations !== []) {
+            return $text;
+        }
+
+        $trace['adjusted'][] = 'PAYMENT_QUESTION';
+
+        return $clean;
     }
 
     /** EVP-259: the previous assistant turn of this conversation already asked the visitor to repeat a lookup. */

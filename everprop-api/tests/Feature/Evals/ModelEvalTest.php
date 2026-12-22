@@ -491,13 +491,14 @@ final class ModelEvalTest extends TestCase
             ScriptedLlm::tool('solicitar_visita', ['unit_code' => 'L-275', 'preferred_slots' => [[
                 'start' => '2030-01-09T10:00', 'end' => '2030-01-09T11:00', 'timezone' => 'America/Argentina/Jujuy',
             ]]]),
-            ScriptedLlm::text('Un asesor revisa tu solicitud de visita y la confirma.'),
+            ScriptedLlm::text('La solicitud de visita quedó registrada. Contame qué buscás, cómo pensás pagarlo y qué querés hacer, para que un asesor confirme la franja.'),
         ]);
         $this->app->instance(LlmClient::class, $model());
         $right = $this->play($case);
         $this->assertSame('PASS', $right['result'], implode('; ', $right['failures']));
         $this->assertSame([], $right['unchecked']);
         $this->assertEquals($slots, $right['visit_requests'][0]['preferred_slots_json']);
+        $this->assertStringContainsString('un asesor confirme la franja', implode(' ', $right['replies']));
 
         $case['expected']['persisted']['visit_requests.preferred_slots_json'][0]['start_utc'] = '2030-01-09T10:00:00+00:00';
         $this->app->instance(LlmClient::class, $model());

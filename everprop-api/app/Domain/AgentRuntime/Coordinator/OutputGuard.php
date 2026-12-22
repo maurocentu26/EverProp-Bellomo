@@ -511,6 +511,16 @@ final class OutputGuard
      */
     private function withoutPaymentClause(string $sentence): string
     {
+        // A list asking what they seek, how they would pay and what they want to do keeps only the next step.
+        $qualificationList = '/\A((?:si\s++[^,?.!]*+,\s++)?+(?:contame|cont[aá]nos|decime|me\s++cont[aá]s|me\s++dec[ií]s)\s++)'
+            .'qu[eé]\s++(?:es\s++lo\s++que\s++)?+busc[aá]s,\s++'.self::PAYMENT_ASK
+            .'(?:,\s*+|\s++)y\s++(qu[eé]\s++(?:quer[eé]s|te\s++gustar[ií]a|ten[eé]s\s++pensado)\s++hacer'
+            .'(?:\s++con\s++(?:(?:el|este)\s++(?:lote|proyecto)|(?:la|esta)\s++unidad))?+)'
+            .'(?:,\s++(?:as[ií]|para)\b[^.!?]*+)?+[.!]?\z/iu';
+        if (preg_match($qualificationList, $sentence, $parts) === 1) {
+            return $parts[1].$parts[2].'.';
+        }
+
         $joined = '/(?:\s*+,)?+\s++(?:y|o|e|u)\s++(?:\p{L}++\s++){0,3}?'.self::PAYMENT_ASK.'[^?]*?(?=\?|[.!]$|$)/iu';
         $cut = preg_replace($joined, '', $sentence);
         if (is_string($cut) && $cut !== $sentence && ! $this->asksPayment($cut) && preg_match('/\p{L}{3}/u', $cut) === 1) {

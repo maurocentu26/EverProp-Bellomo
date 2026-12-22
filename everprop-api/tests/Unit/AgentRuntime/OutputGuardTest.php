@@ -262,6 +262,19 @@ final class OutputGuardTest extends TestCase
                 'Un asesor te puede confirmar el valor. Si querés, contame qué es lo que buscás hacer y cómo pensás pagarlo así te contacto con alguien.',
                 [], ['¿Cuánto sale el lote?'], 'Un asesor te puede confirmar el valor. Si querés, contame qué es lo que buscás hacer.',
             ],
+            'three comma-separated qualification prompts keep only the next step' => [
+                'Esa información específica la maneja un asesor comercial. Si querés, contame qué es lo que buscás, cómo pensás pagarlo y qué querés hacer, así te derivo con alguien que te pueda dar los detalles que necesitás.',
+                [
+                    'Ese lote figura en el catálogo dentro del proyecto Las Piedras Sintéticas. Un asesor te puede confirmar los detalles comerciales, el precio y el estado de la unidad. ¿Te gustaría que te contacte uno para avanzar?',
+                    'Como te comentaba, esos detalles sobre el valor y la situación de la unidad los confirma directamente un asesor. ¿Preferís que un asesor se comunique con vos para contarte más o te gustaría registrar tu contacto para avanzar?',
+                ],
+                ['¿Conocés el lote LP-10 de Las Piedras Sintéticas?', '¿Cuánto cuesta y está disponible?', 'Con un precio aproximado me alcanza.'],
+                'Esa información específica la maneja un asesor comercial. Si querés, contame qué querés hacer.',
+            ],
+            'a qualification list with a trailing comma before the last clause' => [
+                'Decime qué buscás, cómo pagarías, y qué te gustaría hacer con el lote.',
+                [], ['¿Cuánto cuesta el lote?'], 'Decime qué te gustaría hacer con el lote.',
+            ],
             'a catalog reply asks how to finance the operation indirectly' => [
                 'En el catálogo hay departamentos de dos dormitorios. ¿Cómo pensás realizar la operación?',
                 [], ['¿Tienen departamentos de dos dormitorios?'], 'En el catálogo hay departamentos de dos dormitorios.',
