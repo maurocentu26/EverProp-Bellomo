@@ -188,3 +188,11 @@ test('every editor control carries a data-field path that follows the shared gra
     assert.ok(paths.includes(path), `missing data-field ${path}`);
   }
 });
+
+test('EVP-337: the editor mounts the landing preview with the saved URL, never the one being typed', () => {
+  const source = fs.readFileSync(new URL('../src/components/admin/web/WebProjectEditor.tsx', import.meta.url), 'utf8');
+  assert.match(source, /import \{ LandingPreviewPane \} from "@\/components\/admin\/LandingPreviewPane"/);
+  assert.match(source, /savedSlug && !legacy\s*\?\s*<LandingPreviewPane key=\{savedSlug\}/);
+  assert.match(source, /onSelect=\{focus\}/);
+  assert.doesNotMatch(source, /project\.slug && !legacy/);
+});
