@@ -282,7 +282,7 @@ test("reviewed application changes bind each release to its runtime and database
   const attributionSource = "7ecbd7a4bcdfdc7564a53b201f9eaa896473e5f9";
   const attributionFix = "dc2cfcce0625813c93840579950b37c23ecdeac6";
   const contactSource = "3b1946d64e6858fa0699488c558ddf45a85759af";
-  const contactFix = "69c3c63d7792d4b4828248bb7aca555daf88f167";
+  const contactFix = "ffd66980270db23feae6f2ab0c40ab2b9a2bb7dc";
   const expectedDatabase = "cf8a2f5f617d7c66652da653dc064c904ea7f065";
   const releasePairs = [[source, fix], [qualificationSource, qualificationFix], [expenseSource, expenseFix],
     [attributionSource, attributionFix], [contactSource, contactFix]];
