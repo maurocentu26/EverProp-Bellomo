@@ -4,14 +4,16 @@ set -euo pipefail
 die() { printf 'ERROR [QA release]: %s\n' "$*" >&2; exit 1; }
 bytes() { [[ ${1:-} =~ ^[1-9][0-9]{0,14}$ ]]; }
 
-[[ ${DEPLOY_ENV:-} == staging && ( $# == 5 || $# == 6 ) ]] || die 'se requiere el entorno staging'
+[[ ${DEPLOY_ENV:-} == staging && ( $# == 5 || $# == 6 || $# == 7 ) ]] || die 'se requiere el entorno staging'
 bytes "$1" && bytes "$2" && bytes "$3" ||
     die 'se requieren los bytes de los artefactos, las imágenes y la reserva medida de QA'
 required=$(( $1 + $2 + $3 ))
 [[ $4 == /* && -d $4 && -x $4 ]] || die 'no se pudo comprobar la ruta base de staging'
-qa_state="$4/gemini-qa-data"
+qa_state=${7:-"$4/gemini-qa-data"}
+[[ $# != 7 || ( -n $7 && $qa_state == /* && -d $qa_state && -x $qa_state ) ]] ||
+    die 'no se pudo comprobar el montaje privado de QA'
 
-if [[ $# == 6 ]]; then
+if (( $# >= 6 )); then
     [[ $6 =~ ^[0-9a-f]{64}$ ]] || die 'el hash del navegador de QA no es válido'
     browser=$(docker --host unix:///var/run/docker.sock image inspect \
         --format '{{index .Config.Labels "everprop.qa.browser.dockerfile"}}|{{.Config.User}}' "everprop-staging-e2e-browser:${6:0:16}") ||

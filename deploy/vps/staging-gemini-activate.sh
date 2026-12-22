@@ -106,7 +106,7 @@ fixture_id=$(docker_local ps --no-trunc --filter "label=com.docker.compose.proje
 [[ -z $fixture_id || $fixture_id =~ ^[a-f0-9]{64}$ ]] || die 'ejecutor de fixtures ambiguo'
 check_widget_capacity() {
     printf 'staging-qa-capacity phase=%s\n' "$1"
-    bash "$kit/staging-gemini-release-capacity.sh" "$widget_artifacts" "$2" "$reserve" "${state%/*}" "$containerd_root" "$browser_digest"
+    bash "$kit/staging-gemini-release-capacity.sh" "$widget_artifacts" "$2" "$reserve" "${state%/*}" "$containerd_root" "$browser_digest" "$state"
 }
 
 if [[ $# == 12 ]]; then

@@ -10,7 +10,7 @@ const script = fileURLToPath(new URL("./staging-gemini-release-capacity.sh", imp
 const reuseSource = fileURLToPath(new URL("./staging-gemini-reuse-source.sh", import.meta.url));
 const reuseImages = fileURLToPath(new URL("./staging-gemini-reuse-images.sh", import.meta.url));
 
-function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker = false, containerd = false, browser = "", browserUnavailable = false } = {}) {
+function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker = false, containerd = false, browser = "", browserUnavailable = false, customState = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-release-capacity-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const staging = path.join(dir, "staging");
@@ -20,6 +20,8 @@ function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker =
   fs.mkdirSync(path.join(docker, "volumes"), { recursive: true });
   fs.mkdirSync(path.join(docker, "overlay2"));
   fs.mkdirSync(containerdPath);
+  const state = path.join(staging, "custom-qa-data");
+  if (customState) fs.mkdirSync(state);
   const calls = path.join(dir, "calls");
   fs.writeFileSync(calls, "");
   fs.writeFileSync(path.join(dir, "docker"), `#!/usr/bin/env bash
@@ -47,7 +49,7 @@ else
     printf 'Avail\\n600\\n'
 fi
 `, { mode: 0o700 });
-  const result = spawnSync("bash", [script, "100", "200", reserve, staging, containerd ? containerdPath : "", ...(browser ? [browser] : [])], {
+  const result = spawnSync("bash", [script, "100", "200", reserve, staging, containerd ? containerdPath : "", ...(browser ? [browser] : []), ...(customState ? [state] : [])], {
     env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, DEPLOY_ENV: "staging",
       QA_TEST_CALLS: calls, QA_TEST_DOCKER: docker, QA_TEST_DRIVER: driver, QA_TEST_TIGHT: tight, QA_TEST_NO_DOCKER: String(noDocker),
       QA_TEST_BROWSER: browser, QA_TEST_BROWSER_UNAVAILABLE: String(browserUnavailable) },
@@ -117,6 +119,14 @@ test("widget capacity uses the preloaded Chromium image and refuses missing or u
   const tight = check(t, { browser, driver: "overlayfs", containerd: true, tight: "containerd" });
   assert.equal(tight.status, 1);
   assert.match(tight.stderr, /containerd.*disponible=599/);
+});
+
+test("the activation measures the explicit state path even on a separate mount", (t) => {
+  const result = check(t, { browser: "a".repeat(64), customState: true, tight: "custom-qa-data" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /custom-qa-data.*disponible=599, requerido=600 bytes/);
+  assert.match(result.calls, /^df custom-qa-data$/m);
+  assert.doesNotMatch(result.calls, /^df gemini-qa-data$/m);
 });
 
 test("a widget run meters its checkout, transfers and cached browser before any remote write", () => {
@@ -492,7 +502,7 @@ esac
 set -euo pipefail
 [[ /proc/$$/fd/9 -ef $E2E_GEMINI_DATA_DIR/setup.lock ]]
 flock -n 9
-[[ "$1" == 1048576 && "$3" == 10737418240 && "$4" == "$QA_TEST_DIR" && -z "$5" && "$6" == "$QA_TEST_FINGERPRINT" ]]
+[[ "$1" == 1048576 && "$3" == 10737418240 && "$4" == "$QA_TEST_DIR" && -z "$5" && "$6" == "$QA_TEST_FINGERPRINT" && "$7" == "$E2E_GEMINI_DATA_DIR" ]]
 if grep -qx ORIGINAL_RUNTIME_CONFIGURATION "$E2E_GEMINI_DATA_DIR/runtime/runtime.env"; then
     [[ $2 == 33554432 ]]
     phase=before
