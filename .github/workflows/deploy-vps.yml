@@ -318,9 +318,13 @@ jobs:
           if [ "$ACTION" = "qa-data" ] || [ "$ACTION" = "qa-release" ]; then
             bash deploy/vps/staging-gemini-schema.sh > /tmp/artifacts/qa-schema.sql
           fi
-          if [ "$ACTION" = "qa-widget" ]; then
-            git fetch --no-tags --depth=1 origin "$QA_WIDGET_REVISION"
-            bash deploy/vps/staging-gemini-widget-source.sh pack "$QA_WIDGET_REVISION" /tmp/artifacts/qa-source.pack
+          if [[ "$ACTION" == qa-widget || -n "$QA_RELEASE_BASE" ]]; then
+            source_revision="$GITHUB_SHA"
+            if [[ "$ACTION" == qa-widget ]]; then
+              source_revision="$QA_WIDGET_REVISION"
+              git fetch --no-tags --depth=1 origin "$source_revision"
+            fi
+            bash deploy/vps/staging-gemini-widget-source.sh pack "$source_revision" /tmp/artifacts/qa-source.pack
           fi
           if [[ -n "$QA_RELEASE_BASE" ]]; then
             git fetch --no-tags --deepen=64 origin "$GITHUB_SHA"
@@ -383,17 +387,23 @@ jobs:
             [[ -z "$QA_RELEASE_CONTAINERD_ROOT" || "$QA_RELEASE_CONTAINERD_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ ]] ||
               { echo '::error::Ruta de almacenamiento de QA inválida.'; exit 1; }
             browser_check=""
-            if [ "$ACTION" = "qa-widget" ]; then
-              artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-source.pack | awk '{n+=$1} END {printf "%.0f", n}')
-              # The transfer remains in /tmp while Git stores a second packed copy in the QA directory.
+            if [[ "$ACTION" == qa-widget || -n "$QA_RELEASE_BASE" ]]; then
+              source_revision="$GITHUB_SHA"
+              if [[ "$ACTION" == qa-widget ]]; then source_revision="$QA_WIDGET_REVISION"; fi
               pack_bytes=$(stat -c %s /tmp/artifacts/qa-source.pack)
-              checkout_bytes=$(git ls-tree -rl "$QA_WIDGET_REVISION" -- everprop-api/tests/e2e evals/cases .gitattributes .gitignore everprop-api/.gitattributes everprop-api/.gitignore | awk '$2=="blob" && $4~/^[0-9]+$/ {n+=4096*(int(($4+4095)/4096)+1)} END {printf "%.0f", n}')
+              widget_kit_bytes=$(git archive HEAD deploy/vps | wc -c)
+              widget_artifact_bytes=$((widget_kit_bytes + pack_bytes))
+              checkout_bytes=$(git ls-tree -rl "$source_revision" -- everprop-api/tests/e2e evals/cases .gitattributes .gitignore everprop-api/.gitattributes everprop-api/.gitignore | awk '$2=="blob" && $4~/^[0-9]+$/ {n+=4096*(int(($4+4095)/4096)+1)} END {printf "%.0f", n}')
               [[ "$checkout_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
-              # Keep 8 MiB for Git's indexes and leave the Node/Playwright, DB and screenshot allowance intact.
-              image_bytes=$((pack_bytes + checkout_bytes + (8 + 224) * 1024 * 1024))
+              # A second pack, checkout and Git metadata, plus Node/Playwright, DB growth and screenshots.
+              widget_scratch_bytes=$((pack_bytes + checkout_bytes + (8 + 224) * 1024 * 1024))
               browser_digest=$(sha256sum deploy/vps/staging-gemini-browser.Dockerfile | cut -d ' ' -f1)
               [[ "$browser_digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
               browser_check=" '$browser_digest'"
+            fi
+            if [ "$ACTION" = "qa-widget" ]; then
+              artifact_bytes=$widget_artifact_bytes
+              image_bytes=$widget_scratch_bytes
             else
               # QA images go straight to Docker. Only the kit and schema are stored as files on the host.
               artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-schema.sql | awk '{n+=$1} END {printf "%.0f", n}')
@@ -451,7 +461,10 @@ jobs:
                   fi
                   ARGS="$GITHUB_SHA ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
                   printf '%s\n' "$built"
-                  ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}'" \
+                  # df now includes the actual image and kit writes. Allow 192 MiB for compact MySQL
+                  # and 32 MiB for runtime and fixtures, in addition to the subsequent widget peak.
+                  remaining_bytes=$((widget_scratch_bytes + (192 + 32) * 1024 * 1024))
+                  ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $widget_artifact_bytes $remaining_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}' '$browser_digest'" \
                     < deploy/vps/staging-gemini-release-capacity.sh
                 fi
               fi
@@ -501,6 +514,11 @@ jobs:
           PREPARE=""
           if [ "$ACTION" = "qa-release" ]; then
             PREPARE="bash deploy/vps/staging-gemini-data.sh $WORK/qa-schema.sql $schema_sha $GITHUB_SHA && "
+            if [[ -n "$QA_RELEASE_BASE" ]]; then
+              PREPARE=""
+              RUN_SCRIPT=deploy/vps/staging-gemini-activate.sh
+              ARGS="$WORK/qa-schema.sql $schema_sha $ARGS"
+            fi
           fi
           if [ "$STAGING_VISIT_FORWARD" = "true" ]; then
             PREPARE="bash deploy/vps/staging-visit-forward.sh $WORK/code-${SHA}.tar && "

@@ -5,11 +5,13 @@ die() { printf 'ERROR [staging QA data]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 
 [[ ${DEPLOY_ENV:-} == staging ]] || die 'se requiere DEPLOY_ENV=staging'
-[[ ( $# -eq 2 || $# -eq 3 ) && -f $1 && $2 =~ ^[a-f0-9]{64}$ ]] || die 'se requieren el SQL de QA y su SHA-256'
+[[ $# -ge 2 && $# -le 4 && -f $1 && $2 =~ ^[a-f0-9]{64}$ ]] || die 'se requieren el SQL de QA y su SHA-256'
 schema_source=$1
 schema_hash=$2
 revision=${3:-}
 [[ -z $revision || $revision =~ ^[a-f0-9]{40}$ ]] || die 'la revisión de QA debe ser completa'
+profile=${4:-}
+[[ -z $profile || ( $profile == compact && -n $revision ) ]] || die 'el perfil compacto requiere una revisión de QA'
 printf '%s  %s\n' "$schema_hash" "$schema_source" | sha256sum --check --status || die 'el SQL de QA cambió en la transferencia'
 
 kit=$(cd "$(dirname "$0")" && pwd)
@@ -74,6 +76,19 @@ if [[ ${#overlay[@]} != 0 ]]; then
     persist_file "$kit/staging-gemini-data-volume.compose.yaml" "${overlay[1]}" 0600
 fi
 
+compact_compose="$data_dir/staging-gemini-data-compact.compose.yaml"
+if [[ -e $compact_compose || -L $compact_compose ]]; then
+    [[ -n $revision ]] || die 'la configuración compacta requiere un volumen versionado'
+    profile=compact
+elif [[ $profile == compact ]]; then
+    [[ -z $volume_identity ]] || die 'el perfil compacto no se aplica a una base ya inicializada'
+fi
+if [[ $profile == compact ]]; then
+    persist_file "$kit/staging-gemini-data-compact.cnf" "$data_dir/staging-gemini-data-compact.cnf" 0644
+    persist_file "$kit/staging-gemini-data-compact.compose.yaml" "$compact_compose" 0600
+    overlay+=(-f "$compact_compose")
+fi
+
 [[ ! -L $E2E_GEMINI_MYSQL_ENV_FILE ]] || die 'se encontró un enlace en las credenciales de QA'
 if [[ ! -e $E2E_GEMINI_MYSQL_ENV_FILE ]]; then
     secret_file=$(mktemp "$data_dir/.mysql.env.XXXXXXXX")
@@ -117,6 +132,14 @@ for service in mysql redis; do
     bindings=$(docker_local inspect --type container --format '{{len .HostConfig.PortBindings}}' "$container")
     [[ $bindings == 0 ]] || die "el servicio $service publicó un puerto"
 done
+
+if [[ $profile == compact ]]; then
+    durability=$(compose exec -T mysql sh -c '
+        MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --protocol=TCP -h 127.0.0.1 -u everprop_e2e \
+            --batch --skip-column-names -e "$1"
+    ' mysql 'SELECT @@innodb_redo_log_capacity, @@innodb_flush_log_at_trx_commit, @@sync_binlog, @@log_bin')
+    [[ $durability == $'33554432\t1\t1\t1' ]] || die 'MySQL no acreditó el tamaño de redo y la durabilidad de la base de QA'
+fi
 
 if [[ -z $volume_identity ]]; then
     witness=$(compose exec -T mysql sh -c '

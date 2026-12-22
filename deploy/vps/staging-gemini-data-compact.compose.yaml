@@ -1,0 +1,8 @@
+services:
+  mysql:
+    volumes:
+      - type: bind
+        source: ./staging-gemini-data-compact.cnf
+        target: /etc/mysql/conf.d/zz-everprop-qa-redo.cnf
+        read_only: true
+        bind: { create_host_path: false }
