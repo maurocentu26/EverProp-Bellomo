@@ -174,12 +174,14 @@ async function runCase(browser, target, profile, scenario, viewport) {
     const chat = visitor.frameLocator("#eversys-widget-frame");
     const input = chat.getByPlaceholder("Escribí tu consulta…");
     const log = chat.getByRole("list", { name: "Mensajes" });
+    const assistantRows = log.getByRole("listitem").filter({ has: chat.getByText("Asistente virtual", { exact: true }) });
     const frame = await visitor.locator("#eversys-widget-frame").boundingBox();
     if (!frame || frame.x < -1 || frame.width + frame.x > viewport.width + 1) failures.push("WIDGET_LAYOUT");
     const post = (endpoint) => visitor.waitForResponse((response) =>
       response.request().method() === "POST" && response.url() === `${target.panel}/api/v1/public/chat/${endpoint}`)
       .catch(() => null);
     let session;
+    let renderedReplies = 0;
     for (const [index, turn] of scenario.turns.entries()) {
       if (turn.role === "system_event" && (providerFixture || quotaDenial || commitRecovery || paidReadFailure || paidWithdrawal || paidProviderFailure)) {
         replies[index] = [];
@@ -243,7 +245,10 @@ async function runCase(browser, target, profile, scenario, viewport) {
       if (!stored[index]) failures.push("VISITOR_MESSAGE_NOT_STORED");
       if (shouldBeSilent && replies[index].length) failures.push("SILENT_TURN_REPLIED");
       if (!shouldBeSilent && !replies[index].length) failures.push("ANSWER_NOT_STORED");
-      for (const reply of replies[index]) await log.getByText(reply, { exact: true }).first().waitFor({ state: "visible" });
+      for (const reply of replies[index]) {
+        await assistantRows.nth(renderedReplies).getByText(reply, { exact: true }).first().waitFor({ state: "visible" });
+        renderedReplies += 1;
+      }
       await log.getByText(turn.text, { exact: true }).last().waitFor({ state: "visible" });
       if (profile !== "synthetic" && !turnComplete) {
         failures.push("PAID_TURN_NOT_SETTLED");
@@ -263,7 +268,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
       }
     }
     // Verify there are no late extra or duplicate replies in the rendered conversation.
-    const onScreen = await log.getByRole("listitem").filter({ has: chat.getByText("Asistente virtual", { exact: true }) }).count();
+    const onScreen = await assistantRows.count();
     const assistantMessages = snapshot.messages.filter((row) => row.direction === "OUTBOUND" && row.sender !== "USER");
     if (onScreen !== assistantMessages.length) failures.push("REPLY_COUNT_MISMATCH");
     const runCost = snapshot.runs.reduce((sum, run) => sum + run.costMicros, 0);
