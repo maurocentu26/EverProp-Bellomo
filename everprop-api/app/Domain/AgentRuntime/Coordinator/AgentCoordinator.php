@@ -231,7 +231,7 @@ final class AgentCoordinator
         $runId = $this->startRun($tenantId, $conversationId, (int) $conversation->control_epoch, $inputSequence, 'suggest:'.$suggestionId)
             ?? throw new CopilotFailure('INTERNAL_ERROR');
         $context = new ToolContext($tenantId, $conversationId, (int) $conversation->contact_id, (int) $conversation->channel_account_id,
-            (string) $conversation->channel_type, $runId, (int) $conversation->control_epoch, $inputSequence, (string) Str::uuid());
+            (string) $conversation->channel_type, $runId, (int) $conversation->control_epoch, $inputSequence, (string) Str::uuid(), actor: 'ADVISOR');
         $trace = ['mode' => 'COPILOT', 'calls' => 0, 'tools' => [], 'sources' => [], 'guard' => []];
         $usage = ['input' => 0, 'output' => 0, 'micros' => 0];
 

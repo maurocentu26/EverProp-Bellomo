@@ -2865,7 +2865,7 @@ final class AgentTurnTest extends TestCase
             'is_visible' => true, 'content' => '{}',
         ]);
         DB::table('properties')->where('public_id', $f['priced'])->update([
-            'project_id' => $project, 'category' => 'APARTMENT', 'code' => 'SJ-12', 'title' => 'Departamento SJ-12',
+            'project_id' => $project, 'category' => 'APARTMENT', 'code' => 'SJ-12', 'title' => 'Unidad SJ-12',
             'bedrooms' => 2, 'area_m2' => '72.00',
         ]);
         DB::table('properties')->where('public_id', $f['no_price'])->update([
@@ -2889,7 +2889,10 @@ final class AgentTurnTest extends TestCase
 
                 return ScriptedLlm::text($overview)($request);
             },
-            ScriptedLlm::tool('buscar_propiedades', ['category' => 'APARTMENT', 'city' => 'San Salvador de Jujuy', 'bedrooms' => 2]),
+            ScriptedLlm::tool('buscar_propiedades', [
+                'city' => 'San Salvador de Jujuy', 'bedrooms' => 2,
+                'query' => 'departamento de dos dormitorios en San Salvador de Jujuy',
+            ]),
             function (array $request) use ($match, &$matchedItems) {
                 $matchedItems = ScriptedLlm::lastToolResult($request)['data']['items'] ?? [];
 
@@ -2921,6 +2924,29 @@ final class AgentTurnTest extends TestCase
         $this->assertCount(6, $llm->calls);
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenantId)->count());
         $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $tenantId)->count());
+
+        $this->llm([
+            ScriptedLlm::tool('buscar_propiedades', ['city' => 'San Salvador de Jujuy', 'bedrooms' => 2, 'query' => 'departamento 2 habitaciones']),
+            ScriptedLlm::text($match),
+        ]);
+        $this->visitorSays($f, 'Busco un departamento 2 habitaciones en San Salvador de Jujuy.');
+        $lookup = $this->trace($f)['tools'][0];
+        $this->assertSame('FOUND', $lookup['catalogue_result']);
+        $this->assertSame(['category', 'bedrooms', 'city'], $lookup['catalogue_filters']);
+
+        foreach ([
+            [$search, 'balcón'],
+            ['Busco un departamento de dos dormitorios en San Salvador de Jujuy con balcón.', 'departamento de dos dormitorios en San Salvador de Jujuy'],
+        ] as [$visitorText, $freeText]) {
+            $this->llm([
+                ScriptedLlm::tool('buscar_propiedades', ['city' => 'San Salvador de Jujuy', 'bedrooms' => 2, 'query' => $freeText]),
+                ScriptedLlm::text('Ese detalle te lo puede confirmar un asesor.'),
+            ]);
+            $this->visitorSays($f, $visitorText);
+            $lookup = $this->trace($f)['tools'][0];
+            $this->assertSame('EMPTY', $lookup['catalogue_result']);
+            $this->assertContains('query', $lookup['catalogue_filters']);
+        }
     }
 
     public function test_failed_visit_hands_off_persistently_without_another_model_call(): void

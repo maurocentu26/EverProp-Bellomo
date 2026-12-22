@@ -3,6 +3,8 @@
 namespace App\Domain\AgentRuntime\Tools;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Number;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -139,6 +141,10 @@ final class ToolGateway
         if ($message === null) {
             return $arguments;
         }
+        if ($context->channelType === 'WEB_CHAT' && $context->actor === 'VISITOR'
+            && ($scoped = $this->scopeSimpleApartmentSearch($arguments, $message)) !== null) {
+            return $scoped;
+        }
         if (isset($arguments['project']) && ($arguments['category'] ?? null) === 'LOT'
             && preg_match('/\b(?:superficies?|dimensiones?|medidas?|tamaños?|miden?|metros\s+cuadrados|m[²2])\b/iu', $message) === 1) {
             return $arguments; // A project surface query must aggregate its visible lots, even if the visitor named one.
@@ -163,6 +169,39 @@ final class ToolGateway
             return $arguments;
         }
         $arguments['unit_code'] = $mentioned[0];
+
+        return $arguments;
+    }
+
+    /** @param array<string, mixed> $arguments
+     * @return array<string, mixed>|null
+     */
+    private function scopeSimpleApartmentSearch(array $arguments, string $message): ?array
+    {
+        if (! isset($arguments['city'], $arguments['bedrooms'], $arguments['query'])
+            || ($arguments['category'] ?? 'APARTMENT') !== 'APARTMENT') {
+            return null;
+        }
+
+        $plain = static fn (string $text): string => Str::lower(trim(Str::squish(Str::ascii($text)), ' .?!'));
+        $city = preg_quote($plain($arguments['city']), '~');
+        $bedrooms = $arguments['bedrooms'];
+        $spoken = $bedrooms === 1 ? 'un|uno' : preg_quote($plain(Number::spell($bedrooms, locale: 'es') ?: (string) $bedrooms), '~');
+        $rooms = "(?:{$bedrooms}|{$spoken}) (?:dormitorios?|habitaciones?)";
+        $type = '(?:departamentos?|deptos?|apartamentos?)';
+        $apartment = "{$type} (?:de |con )?{$rooms}";
+        $simple = "~^(?:(?:busco|quiero|necesito) )?(?:un )?{$apartment} en {$city}$~D";
+        $duplicated = "~^(?:(?:{$type}|{$rooms}|{$apartment})(?: (?:en )?{$city})?|{$city})$~D";
+
+        // Remove free text only when both the visitor and the tool describe the same structured search.
+        $asked = $plain($message);
+        $query = $plain($arguments['query']);
+        if (preg_match($simple, $asked) !== 1 || ($query !== $asked && preg_match($duplicated, $query) !== 1)) {
+            return null;
+        }
+
+        unset($arguments['query']);
+        $arguments['category'] = 'APARTMENT';
 
         return $arguments;
     }
