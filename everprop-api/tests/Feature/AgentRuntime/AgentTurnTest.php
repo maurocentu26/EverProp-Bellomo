@@ -2934,6 +2934,32 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('FOUND', $lookup['catalogue_result']);
         $this->assertSame(['category', 'bedrooms', 'city'], $lookup['catalogue_filters']);
 
+        foreach (['San Salvador de Jujuy', 'Chijra'] as $unaskedNeighborhood) {
+            $this->llm([
+                ScriptedLlm::tool('buscar_propiedades', [
+                    'city' => 'San Salvador de Jujuy', 'bedrooms' => 2, 'neighborhood' => $unaskedNeighborhood,
+                ]),
+                ScriptedLlm::text($match),
+            ]);
+            $this->visitorSays($f, $search);
+            $lookup = $this->trace($f)['tools'][0];
+            $this->assertSame('FOUND', $lookup['catalogue_result']);
+            $this->assertSame(['category', 'bedrooms', 'city'], $lookup['catalogue_filters']);
+        }
+
+        foreach ([$search.' En el barrio Chijra.', $search] as $visitorText) {
+            $this->llm([
+                ScriptedLlm::tool('buscar_propiedades', [
+                    'city' => 'San Salvador de Jujuy', 'bedrooms' => 2, 'neighborhood' => 'Chijra',
+                ]),
+                ScriptedLlm::text('Te puedo ayudar a revisar otras opciones.'),
+            ]);
+            $this->visitorSays($f, $visitorText);
+            $lookup = $this->trace($f)['tools'][0];
+            $this->assertSame('EMPTY', $lookup['catalogue_result']);
+            $this->assertContains('neighborhood', $lookup['catalogue_filters']);
+        }
+
         foreach ([
             [$search, 'balcón'],
             ['Busco un departamento de dos dormitorios en San Salvador de Jujuy con balcón.', 'departamento de dos dormitorios en San Salvador de Jujuy'],

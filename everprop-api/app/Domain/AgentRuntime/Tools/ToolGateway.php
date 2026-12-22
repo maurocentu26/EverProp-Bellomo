@@ -142,7 +142,7 @@ final class ToolGateway
             return $arguments;
         }
         if ($context->channelType === 'WEB_CHAT' && $context->actor === 'VISITOR'
-            && ($scoped = $this->scopeSimpleApartmentSearch($arguments, $message)) !== null) {
+            && ($scoped = $this->scopeSimpleApartmentSearch($context, $arguments, $message)) !== null) {
             return $scoped;
         }
         if (isset($arguments['project']) && ($arguments['category'] ?? null) === 'LOT'
@@ -176,9 +176,10 @@ final class ToolGateway
     /** @param array<string, mixed> $arguments
      * @return array<string, mixed>|null
      */
-    private function scopeSimpleApartmentSearch(array $arguments, string $message): ?array
+    private function scopeSimpleApartmentSearch(ToolContext $context, array $arguments, string $message): ?array
     {
-        if (! isset($arguments['city'], $arguments['bedrooms'], $arguments['query'])
+        if (! isset($arguments['city'], $arguments['bedrooms'])
+            || (! isset($arguments['query']) && ! isset($arguments['neighborhood']))
             || ($arguments['category'] ?? 'APARTMENT') !== 'APARTMENT') {
             return null;
         }
@@ -195,9 +196,25 @@ final class ToolGateway
 
         // Remove free text only when both the visitor and the tool describe the same structured search.
         $asked = $plain($message);
-        $query = $plain($arguments['query']);
+        $query = isset($arguments['query']) ? $plain($arguments['query']) : $asked;
         if (preg_match($simple, $asked) !== 1 || ($query !== $asked && preg_match($duplicated, $query) !== 1)) {
             return null;
+        }
+
+        if (isset($arguments['neighborhood'])) {
+            // A structured city search can carry an earlier neighborhood from the visitor. The city alone is not one.
+            $neighborhood = preg_replace('/^(?:barrio|zona) +/', '', $plain($arguments['neighborhood'])) ?? '';
+            $prefix = $neighborhood === $plain($arguments['city']) ? '\b(?:barrio|zona) +' : '(?<![a-z0-9])';
+            $pattern = '~'.$prefix.preg_quote($neighborhood, '~').'(?![a-z0-9])~';
+            $mentioned = $neighborhood !== '' && DB::table('messages')
+                ->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+                ->where('direction', 'INBOUND')->where('sender_type', 'CONTACT')->whereNotNull('text_body')
+                ->where('sequence', '<', $context->inputSequence)
+                ->orderByDesc('sequence')->limit((int) config('agent.history_messages'))->pluck('text_body')
+                ->contains(fn (string $prior): bool => preg_match($pattern, $plain($prior)) === 1);
+            if (! $mentioned) {
+                unset($arguments['neighborhood']);
+            }
         }
 
         unset($arguments['query']);
