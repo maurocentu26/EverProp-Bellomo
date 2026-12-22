@@ -13,6 +13,32 @@ final class OutputGuardTest extends TestCase
 
     private const KNOWLEDGE = ['Financiación: 36 cuotas fijas de $ 150.000 durante la promoción.'];
 
+    public function test_project_category_claims_require_a_matching_inventory_row(): void
+    {
+        $guard = new OutputGuard;
+        $projects = ['Mirador', 'Mirador Sintético', 'Colinas Sintético'];
+        $facts = [
+            ['project' => 'Mirador Sintético', 'category' => 'APARTMENT', 'summary_only' => true],
+            ['project' => 'Colinas Sintético', 'category' => 'LOT'],
+        ];
+        $original = 'En el catálogo tenemos el proyecto Mirador Sintético, con lotes de distintas superficies. ¿Te interesa?';
+        $this->assertContains('UNVERIFIED_PROJECT_CATEGORY', $guard->check($original, [], [], catalogueProjects: $projects));
+        foreach ([$original, 'Tenemos terrenos en el proyecto Mirador Sintético.',
+            'Mirador Sintético ofrece departamentos y parcelas.', 'En Mirador figuran deptos.'] as $reply) {
+            $this->assertContains('UNVERIFIED_PROJECT_CATEGORY',
+                $guard->check($reply, [], [], facts: $facts, catalogueProjects: $projects), $reply);
+        }
+        foreach (['El catálogo incluye el proyecto Mirador Sintético.',
+            '¿Buscás lotes o departamentos?', '¿Querés que revise si hay lotes en Mirador Sintético?',
+            'No tengo confirmado si hay lotes en Mirador Sintético. ¿Qué tipo de propiedad buscás?',
+            'En el catálogo de Mirador Sintético figuran departamentos.',
+            'Mirador Sintético tiene departamentos y Colinas Sintético ofrece lotes.',
+            'Tenemos terrenos en el proyecto Colinas Sintético.'] as $reply) {
+            $this->assertNotContains('UNVERIFIED_PROJECT_CATEGORY',
+                $guard->check($reply, [], [], facts: $facts, catalogueProjects: $projects), $reply);
+        }
+    }
+
     public function test_registration_claims_without_a_successful_mutation_are_blocked(): void
     {
         foreach (['Ya registré tu interés para que avancemos.', 'Esa solicitud queda registrada en el sistema.',

@@ -146,9 +146,10 @@ final class OutputGuard
      *                                                 sentences count, never one about a price (EVP-200)
      * @param  list<string>  $closedProjects  EVP-261: names of the tenant's projects WITHOUT the permission
      * @param  list<string>  $persistedActions  Successful mutations with server-owned meta.persisted in this turn
+     * @param  list<string>  $catalogueProjects  Public project names shown to the web-chat model
      * @return list<string> violation codes (empty = ok)
      */
-    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = [], array $persistedActions = []): array
+    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = [], array $persistedActions = [], array $catalogueProjects = []): array
     {
         $this->diagnostics = [];
         $text = $this->canonical($text, strict: true);
@@ -262,6 +263,9 @@ final class OutputGuard
         }
         array_push($violations, ...$this->unsupportedFacts($factsText === null ? $text : $this->canonical($factsText, strict: true), $facts,
             $inventoryChecked, $notFound, $locations, [...$knowledge, ...$requested], $visitorMessages, [...array_column($prices, 'amount'), ...$serverTexts], $requested !== [], $financingAllowed));
+        if ($catalogueProjects !== [] && $requested === [] && $this->unverifiedProjectCategory($text, $facts, $catalogueProjects)) {
+            $violations[] = 'UNVERIFIED_PROJECT_CATEGORY';
+        }
         if ($this->broken) {
             $violations[] = 'GUARD_ERROR';
         }
@@ -274,6 +278,62 @@ final class OutputGuard
         }
 
         return array_values(array_unique($violations));
+    }
+
+    /**
+     * Catalogue references identify projects. Only this turn's public inventory rows establish their categories.
+     *
+     * @param  list<array<string, mixed>>  $facts
+     * @param  list<string>  $catalogueProjects
+     */
+    private function unverifiedProjectCategory(string $text, array $facts, array $catalogueProjects): bool
+    {
+        $backed = [];
+        foreach ($facts as $fact) {
+            $name = trim($this->fold((string) ($fact['project'] ?? '')));
+            if ($name !== '' && is_string($fact['category'] ?? null)) {
+                $backed[$name][$fact['category']] = true;
+            }
+        }
+        $names = array_values(array_unique(array_filter(array_map(fn (string $name): string => trim($this->fold($name)),
+            [...$catalogueProjects, ...array_map('strval', array_keys($backed))]), fn (string $name): bool => $name !== '')));
+        if ($names === []) {
+            return false;
+        }
+        usort($names, fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+        $project = '(?<![\p{L}\p{N}])('.implode('|', array_map(fn (string $name): string => preg_quote($name, '/'), $names)).')(?![\p{L}\p{N}])';
+        $categories = ['LOT' => 'lotes?|terrenos?|parcelas?', 'APARTMENT' => 'departamentos?|apartamentos?|de?ptos?',
+            'HOUSE' => 'casas?', 'GARAGE' => 'cocheras?', 'LOCAL' => 'local(?:es)?'];
+        $type = '\b(?:'.implode('|', $categories).')\b';
+        $article = '(?:(?:un|una|unos|unas|el|la|los|las|varios|varias)\s+)?';
+        $list = $article.$type.'(?:(?:,\s+|\s+(?:y|e)\s+)'.$article.$type.')*';
+        $verb = '(?:hay|tienen?|ofrecen?|figuran?|aparecen?|incluyen?|tenemos|cuenta(?:n)?\s+con|contamos\s+con)';
+        $after = '/'.$project.'(?:,?\s+'.$verb.'|,\s+con)\s+('.$list.')/u';
+        $before = '/\b'.$verb.'\s+('.$list.')\s+en\s+(?:el\s+proyecto\s+)?'.$project.'/u';
+
+        foreach ($this->segments($this->fold($text)) as $sentence) {
+            if (str_ends_with($sentence, '?')) {
+                continue;
+            }
+            foreach ([$after => [1, 2], $before => [2, 1]] as $pattern => [$nameIndex, $listIndex]) {
+                foreach ($this->matches($pattern, $sentence) as $match) {
+                    $name = (string) $match[$nameIndex][0];
+                    // Ignore a direct negation or a check offered with "si hay..." / "si Proyecto tiene...".
+                    $prefix = substr($sentence, 0, $match[0][1]);
+                    if ($this->ok(preg_match('/\b(?:no|si)\s+$/u', $prefix)) === 1) {
+                        continue;
+                    }
+                    foreach ($categories as $category => $terms) {
+                        if (! isset($backed[$name][$category])
+                            && $this->ok(preg_match('/\b(?:'.$terms.')\b/u', (string) $match[$listIndex][0])) === 1) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

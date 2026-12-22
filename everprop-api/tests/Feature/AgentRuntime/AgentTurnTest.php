@@ -2947,6 +2947,18 @@ final class AgentTurnTest extends TestCase
             $this->assertSame('EMPTY', $lookup['catalogue_result']);
             $this->assertContains('query', $lookup['catalogue_filters']);
         }
+
+        $llm = $this->llm([
+            ScriptedLlm::text('¡Hola! Te cuento que en nuestro catálogo tenemos el proyecto Mirador Sintético, con lotes de distintas superficies. ¿Te gustaría conocer más sobre este proyecto o preferís que veamos alguna otra zona o barrio?'),
+        ]);
+        $this->visitorSays($f, $greeting);
+        $visible = $this->visible($f);
+        $this->assertSame('¿Qué tipo de propiedad buscás?', end($visible));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(['UNVERIFIED_PROJECT_CATEGORY'], $this->trace($f)['rejected_guard']);
+        $this->assertSame([], $this->trace($f)['tools']);
+        $this->assertArrayNotHasKey('catalogue_projects', $this->trace($f));
+        $this->assertCount(1, $llm->calls);
     }
 
     public function test_failed_visit_hands_off_persistently_without_another_model_call(): void
