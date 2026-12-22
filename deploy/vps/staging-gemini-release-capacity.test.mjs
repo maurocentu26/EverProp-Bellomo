@@ -138,6 +138,21 @@ test("the fixture outbound recovery checks available storage before staging any 
   assert.ok(upload.indexOf('staging-gemini-resume-fixture-outbound.sh') < upload.indexOf('if [ "$ACTION" = "qa-widget-report" ]'));
 });
 
+test("the staging storage inventory streams a read-only script before transport setup", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const branch = workflow.slice(workflow.indexOf('if [[ "$ACTION" == qa-storage ]]; then'),
+    workflow.indexOf('if [[ "$ACTION" == qa-resume-outbound ]]; then', workflow.indexOf('if [[ "$ACTION" == qa-storage ]]; then')));
+  assert.match(branch, /env DEPLOY_ENV=staging bash -s/);
+  assert.match(branch, /< deploy\/vps\/staging-gemini-storage\.sh/);
+  assert.match(branch, /\bexit\b/);
+  assert.doesNotMatch(branch, /\b(?:scp|mkdir|rm)\b/);
+  assert.match(workflow, /Empaquetar kit, código e imágenes precompiladas\n\s*if: env\.ACTION != 'qa-storage'/);
+  const inventory = fileURLToPath(new URL("./staging-gemini-storage.sh", import.meta.url));
+  const refused = spawnSync("bash", [inventory, ""], { env: { ...process.env, DEPLOY_ENV: "production" }, encoding: "utf8" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /se requiere staging/);
+});
+
 test("widget capacity uses the preloaded Chromium image and refuses missing or unverifiable storage", (t) => {
   const browser = "a".repeat(64);
   const cached = check(t, { browser });

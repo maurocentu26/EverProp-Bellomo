@@ -36,6 +36,7 @@ on:
           - qa-widget-report
           - qa-resume-outbound
           - qa-release
+          - qa-storage
       target:
         description: "Servicios a operar"
         required: true
@@ -142,7 +143,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-resume-outbound|qa-release) ;;
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-resume-outbound|qa-release|qa-storage) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -314,6 +315,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=everprop-panel-${{ env.DEPLOY_ENV }}
 
       - name: Empaquetar kit, código e imágenes precompiladas
+        if: env.ACTION != 'qa-storage'
         run: |
           mkdir -p /tmp/artifacts
           if [[ "$ACTION" == qa-fixtures || "$ACTION" == qa-release ]]; then
@@ -399,6 +401,13 @@ jobs:
           fi
           DEST="${VPS_USER}@${VPS_HOST}"
           widget_checkout_arg=""
+
+          if [[ "$ACTION" == qa-storage ]]; then
+            [[ "$QA_RELEASE_CONTAINERD_ROOT" =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] || exit 1
+            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n env DEPLOY_ENV=staging bash -s -- '$QA_RELEASE_CONTAINERD_ROOT'" \
+              < deploy/vps/staging-gemini-storage.sh
+            exit
+          fi
 
           if [[ "$ACTION" == qa-resume-outbound ]]; then
             [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ && "$QA_RELEASE_CONTAINERD_ROOT" =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] || exit 1
