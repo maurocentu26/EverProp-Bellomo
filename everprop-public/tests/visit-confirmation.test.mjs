@@ -11,12 +11,13 @@ function board({ fail = false, readOnly = false, conversationId, extraItems = []
   const item = { id: 'request-1', status: 'REQUESTED', created_at: '2026-10-24T12:00:00Z', property: { code: '12B', title: 'Unidad completa' }, contact: { name: 'Cliente de prueba', unverified: [] }, slots: [], conversation_id: 'conversation-1' };
   const other = { ...item, id: "other-request", conversation_id: "conversation-2", contact: { ...item.contact, name: "Otra conversación" } };
   const state = [[item, other, ...extraItems], '', { 'request-1': '2026-10-26T10:30' }, null, false, '', 'pending', null, false, ''];
-  let cursor = 0, ref;
+  let cursor = 0, refCursor = 0;
+  const refs = [];
   const calls = [];
   const jsx = (type, props) => ({ type, props });
   const dependencies = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useState: initial => { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial; return [state[index], value => { state[index] = value; }]; }, useEffect: () => {}, useCallback: fn => fn, useRef: current => ref ??= { current } },
+    react: { useState: initial => { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial; return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }]; }, useEffect: () => {}, useCallback: fn => fn, useRef: current => refs[refCursor++] ??= { current } },
     'next/link': { default: 'Link' },
     'lucide-react': { CalendarCheck: 'Icon', RefreshCw: 'Icon' },
     sonner: { toast: { success: () => {}, error: () => {} } },
@@ -36,7 +37,7 @@ function board({ fail = false, readOnly = false, conversationId, extraItems = []
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/components/admin/assistant/VisitRequestsBoard.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
   }).outputText, context);
-  const render = () => { cursor = 0; return context.exports.VisitRequestsBoard({ conversationId, channelLabel: "WhatsApp" }); };
+  const render = () => { cursor = refCursor = 0; return context.exports.VisitRequestsBoard({ conversationId, channelLabel: "WhatsApp" }); };
   const text = node => node == null ? '' : ['string', 'number'].includes(typeof node) ? String(node) : Array.isArray(node) ? node.map(text).join(' ') : text(node.props?.children);
   function find(node, predicate) {
     if (!node || typeof node !== 'object') return undefined;
@@ -117,6 +118,32 @@ test('a slow older reload never overwrites a newer one, and a failed one keeps t
   assert.match(view.text(view.render()), /No se pudieron cargar las solicitudes/);
   assert.match(view.text(view.render()), /Cliente de prueba/);
   assert.ok(view.button('Confirmar'));
+});
+
+test('an answered request leaves the list even if the reload fails, and an empty list is not claimed on error', async () => {
+  const view = board({ list: async () => { throw new Error('network'); } });
+  view.state[0] = view.state[0].slice(0, 1).concat({ ...view.state[0][1], status: 'DECLINED' });
+  view.button('Confirmar').props.onClick();
+  view.button('Confirmar y agendar').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(view.calls.length, 1);
+  assert.equal(view.state[0].some(item => item.id === 'request-1'), false);
+  assert.match(view.text(view.render()), /No se pudieron cargar las solicitudes/);
+  assert.doesNotMatch(view.text(view.render()), /No hay solicitudes pendientes/);
+});
+
+test('a failed newer reload does not discard the good answer of an older one', async () => {
+  const waiting = [];
+  const view = board({ list: status => status === 'REQUESTED' ? new Promise((resolve, reject) => waiting.push({ resolve, reject })) : Promise.resolve({ data: [] }) });
+  const row = view.state[0][0];
+  view.button('Actualizar').props.onClick();
+  view.button('Actualizar').props.onClick();
+  waiting[1].reject(new Error('network'));
+  await new Promise(resolve => setImmediate(resolve));
+  waiting[0].resolve({ data: [{ ...row, id: 'older' }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(view.state[0].map(item => item.id).join(), 'older');
+  assert.doesNotMatch(view.text(view.render()), /No se pudieron cargar/);
 });
 
 test('read-only role keeps confirmation action hidden', () => {
