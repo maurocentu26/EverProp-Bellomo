@@ -8,8 +8,6 @@ use App\Domain\AgentRuntime\Tools\SolicitarVisita;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
-use Illuminate\Contracts\Debug\ShouldntReport;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -193,18 +191,22 @@ final class VisitConsentTest extends TestCase
         $this->assertNoVisitWrite();
 
         $tenantId = (int) $this->tenant->id;
-        $attempts = 0;
+        $conversationId = (int) DB::table('conversations')->where('tenant_id', $tenantId)->value('id');
+        require_once dirname(__DIR__, 2).'/e2e/gemini-widget-database-faults.php';
         $requestsAtFailure = null;
-        DB::connection()->beforeExecuting(static function (string $sql, array $bindings) use ($tenantId, &$attempts, &$requestsAtFailure): void {
+        DB::connection()->beforeExecuting(static function (string $sql, array $bindings) use ($tenantId, &$requestsAtFailure): void {
             if (str_starts_with($sql, 'insert into `domain_outbox`')
                 && ($bindings[0] ?? null) === $tenantId && in_array('VISIT_REQUESTED', $bindings, true)) {
-                $attempts++;
                 $requestsAtFailure = DB::table('visit_requests')->where('tenant_id', $tenantId)->count();
-                throw new class('mysql', $sql, $bindings, new \PDOException('Synthetic visit event write failure.')) extends QueryException implements ShouldntReport {};
             }
         });
 
-        $this->send('sí');
+        \WidgetEvalDatabaseFaults::arm('FAIL-017', $tenantId, $conversationId);
+        try {
+            $this->send('sí');
+        } finally {
+            $attempts = \WidgetEvalDatabaseFaults::disarm();
+        }
         $this->assertSame(1, $attempts);
         $this->assertSame(1, $requestsAtFailure);
         $this->assertNoVisitWrite();

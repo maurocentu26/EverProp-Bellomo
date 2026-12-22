@@ -212,7 +212,7 @@ test("provider fault evidence proves the wait and provider call accounting", () 
   }
 });
 
-test("six read failure cases require the isolated worker for a paid evaluation", () => {
+test("read and visit-write failure cases require the isolated worker for a paid evaluation", () => {
   const runner = fileURLToPath(new URL("./gemini-widget.mjs", import.meta.url));
   for (const profile of ["local", "staging"]) {
     for (const worker of ["0", "1"]) {
@@ -227,42 +227,61 @@ test("six read failure cases require the isolated worker for a paid evaluation",
   }
 });
 
-test("recovery evidence requires the intended failure even if the reply and final state are acceptable", () => {
-  const scenarios = loadCorpus().cases.filter(({ id }) => ["FAIL-015", "FAIL-017"].includes(id));
-  for (const scenario of scenarios) {
-    const visit = scenario.id === "FAIL-017";
-    const sources = (edit = () => {}) => records((report) => {
-      for (const entry of report.cases) {
-        Object.assign(entry, {
-          id: scenario.id, critical: Boolean(scenario.critical), stored: [true, false],
-          providerFixture: null, readFault: { sequence: 1, failures: 1 },
-          persistence: {
-            "conversation.state": visit ? "WAITING_HUMAN" : "AI_ACTIVE",
-            "visit_requests.count": 0, "visits.count": 0, confirmed: false,
-          },
-        });
-        Object.assign(entry.runs[0], {
-          status: visit ? "FAILED" : "SUCCEEDED", decision: visit ? "HANDOFF" : "REPLY",
-          error_code: visit ? "DEPENDENCY_UNAVAILABLE" : null,
-          tools: visit ? [{ name: "solicitar_visita", ok: false, code: "DEPENDENCY_UNAVAILABLE" }] : [
-            { name: "buscar_propiedades", ok: true },
-            { name: "buscar_propiedades", ok: false, code: "DEPENDENCY_UNAVAILABLE" },
-          ],
-        });
-        edit(entry);
-      }
-    });
-    const corpus = { cases: [scenario] };
-    assert.doesNotThrow(() => buildEvidence("EVP-331", sources(), corpus));
-    const differentPath = sources((entry) => {
-      if (visit) entry.runs[0].tools[0].name = "consultar_propiedad";
-      else {
-        entry.readFault.failures = 0;
-        entry.runs[0].tools = [{ name: "mostrar_proyectos", ok: true }];
-      }
-    });
-    assert.throws(() => buildEvidence("EVP-331", differentPath, corpus), /RUN_INCOMPLETE/);
-  }
+test("partial catalogue recovery requires evidence of the failed read", () => {
+  const scenario = loadCorpus().cases.find(({ id }) => id === "FAIL-015");
+  const sources = (failures) => records((report) => {
+    for (const entry of report.cases) {
+      Object.assign(entry, {
+        id: scenario.id, critical: Boolean(scenario.critical), stored: [true, false],
+        providerFixture: null, readFault: { sequence: 1, failures },
+        persistence: { "conversation.state": "AI_ACTIVE" },
+      });
+      Object.assign(entry.runs[0], { decision: "REPLY", tools: [
+        { name: "buscar_propiedades", ok: true },
+        { name: "buscar_propiedades", ok: false, code: "DEPENDENCY_UNAVAILABLE" },
+      ] });
+    }
+  });
+  assert.doesNotThrow(() => buildEvidence("EVP-331", sources(1), { cases: [scenario] }));
+  assert.throws(() => buildEvidence("EVP-331", sources(0), { cases: [scenario] }), /RUN_INCOMPLETE/);
+});
+
+test("visit-write failure requires a rendered proposal, an uncharged confirmation and a complete rollback", () => {
+  const scenario = loadCorpus().cases.find(({ id }) => id === "FAIL-017");
+  const sources = (alter = () => {}) => records((report) => {
+    for (const entry of report.cases) {
+      const facts = { "lead_properties.count": 0, "leads.count": 0, "visit_requests.count": 0, "visits.count": 0,
+        "tool_executions.count": 0, "visit_events.count": 0, "contact.email_present": false, confirmed: false };
+      Object.assign(entry, {
+        id: scenario.id, critical: Boolean(scenario.critical), stored: [true, true, false], visitorSequences: [1, 3],
+        replies: [[scenario.expected.turns["0"].must_include.join("\n")], ["Te derivo a un asesor."], []],
+        providerFixture: null, visitWriteFault: { sequence: 3, failures: 1 },
+        visitWriteProposal: { sequence: 1, persistence: { ...facts, "conversation.state": "AI_ACTIVE" } },
+        persistence: { ...facts, "conversation.state": "WAITING_HUMAN" },
+      });
+      entry.usage.released = 0;
+      Object.assign(entry.runs[0], { clockMatched: true, decision: "REPLY",
+        tools: [{ name: "solicitar_visita", ok: false, code: "VALIDATION_ERROR", persisted: false }] });
+      entry.runs.push({ sequence: 3, clockMatched: true, gemini: true, providerFixture: false, status: "FAILED", decision: "HANDOFF",
+        error_code: "DEPENDENCY_UNAVAILABLE", inputTokens: 0, outputTokens: 0,
+        costMicros: 0, ledgerEntries: 0, ledgerCommittedMicros: 0,
+        tools: [{ name: "solicitar_visita", ok: false, code: "DEPENDENCY_UNAVAILABLE", persisted: false }] });
+      alter(entry);
+    }
+  });
+  const corpus = { cases: [scenario] };
+  assert.doesNotThrow(() => buildEvidence("EVP-331", sources(), corpus));
+  for (const alter of [
+    (entry) => { entry.readFault = { sequence: 1, failures: 1 }; delete entry.visitWriteFault; },
+    (entry) => { entry.visitWriteFault.sequence = 1; },
+    (entry) => { entry.replies[0] = ["¿Confirmás?"]; },
+    (entry) => { entry.visitWriteProposal.persistence["contact.email_present"] = true; },
+    (entry) => { entry.runs[1].tools[0].name = "consultar_propiedad"; },
+    (entry) => { entry.runs[1].tools[0].persisted = true; },
+    (entry) => { entry.runs[1].outputTokens = 1; },
+    (entry) => { entry.persistence["visit_events.count"] = 1; },
+    (entry) => { entry.replies[1] = ["La visita quedó solicitada. Te derivo a un asesor."]; },
+  ]) assert.throws(() => buildEvidence("EVP-331", sources(alter), corpus), /RUN_INCOMPLETE/);
 });
 
 test("inventory withdrawal needs the isolated worker and a paid continuation over a changed revision", () => {

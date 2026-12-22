@@ -15,12 +15,14 @@ use Psr\Http\Message\RequestInterface;
 /** The worker reports the fixture outcome, without logging exception stacks or query context. */
 final class WidgetEvalReadUnavailable extends QueryException implements ShouldntReport {}
 
+final class WidgetEvalVisitWriteUnavailable extends QueryException implements ShouldntReport {}
+
 final class WidgetEvalAcknowledgementLost extends RuntimeException implements ShouldntReport {}
 
 /** Scope each simulated database fault to one operation in the active disposable fixture turn. */
 final class WidgetEvalDatabaseFaults
 {
-    public const READ_CASES = ['FAIL-006', 'FAIL-013', 'FAIL-014', 'FAIL-015', 'FAIL-017', 'FAIL-020'];
+    public const READ_CASES = ['FAIL-006', 'FAIL-013', 'FAIL-014', 'FAIL-015', 'FAIL-020'];
 
     private static ?Connection $connection = null;
 
@@ -33,7 +35,7 @@ final class WidgetEvalDatabaseFaults
     {
         self::$active = null;
         self::$observed = 0;
-        if (! in_array($caseId, ['FAIL-003', ...self::READ_CASES], true)) {
+        if (! in_array($caseId, ['FAIL-003', 'FAIL-017', ...self::READ_CASES], true)) {
             return;
         }
         self::$active = ['case' => $caseId, 'tenant' => $tenantId, 'conversation' => $conversationId];
@@ -48,9 +50,7 @@ final class WidgetEvalDatabaseFaults
     {
         self::requireIsolatedGemini($tenant);
 
-        $inputs = DB::table('messages')->where('tenant_id', $tenant->id)->where('conversation_id', $conversationId)
-            ->where('direction', 'INBOUND')->where('sequence', '<=', $sequence)->orderBy('sequence')->limit(3)->pluck('sequence');
-        if ($inputs->count() !== 2 || (int) $inputs->last() !== $sequence) {
+        if (! self::isConfirmationTurn($tenant, $conversationId, $sequence)) {
             return $next();
         }
 
@@ -77,21 +77,51 @@ final class WidgetEvalDatabaseFaults
     public static function observeReadFailure(Tenant $tenant, int $conversationId, int $sequence, string $caseId, Closure $next): mixed
     {
         self::requireIsolatedGemini($tenant);
+
+        return self::observeFault($tenant, $conversationId, $sequence, $caseId, 'read_fault', $next);
+    }
+
+    public static function observeVisitWriteFailure(Tenant $tenant, int $conversationId, int $sequence, Closure $next): mixed
+    {
+        $localFixture = app()->environment('local') && ! filled(config('services.gemini.railway_environment'))
+            && app(LlmClient::class)->model() === WidgetEvalProviderFixtures::MODEL;
+        if (! $localFixture) {
+            self::requireIsolatedGemini($tenant);
+        }
+        if (! self::isConfirmationTurn($tenant, $conversationId, $sequence)) {
+            self::arm('', (int) $tenant->id, $conversationId);
+
+            return $next();
+        }
+
+        return self::observeFault($tenant, $conversationId, $sequence, 'FAIL-017', 'visit_write_fault', $next);
+    }
+
+    private static function isConfirmationTurn(Tenant $tenant, int $conversationId, int $sequence): bool
+    {
+        $inputs = DB::table('messages')->where('tenant_id', $tenant->id)->where('conversation_id', $conversationId)
+            ->where('direction', 'INBOUND')->where('sequence', '<=', $sequence)->orderBy('sequence')->limit(3)->pluck('sequence');
+
+        return $inputs->count() === 2 && (int) $inputs->last() === $sequence;
+    }
+
+    private static function observeFault(Tenant $tenant, int $conversationId, int $sequence, string $caseId, string $field, Closure $next): mixed
+    {
         self::arm($caseId, (int) $tenant->id, $conversationId);
 
         try {
             return $next();
         } finally {
             $failures = self::disarm();
-            $previous = data_get($tenant->settings_json, 'gemini_widget_eval.read_fault');
+            $previous = data_get($tenant->settings_json, 'gemini_widget_eval.'.$field);
             // A repeated job can observe zero after the original turn already injected the fault.
             if (($previous['conversation'] ?? null) !== $conversationId || ($previous['sequence'] ?? null) !== $sequence
                 || ($previous['failures'] ?? -1) < $failures) {
                 $observation = ['conversation' => $conversationId, 'sequence' => $sequence, 'failures' => $failures];
                 $saved = DB::table('tenants')->where('id', $tenant->id)->where('slug', $tenant->slug)
-                    ->update(['settings_json->gemini_widget_eval->read_fault' => $observation]);
+                    ->update(['settings_json->gemini_widget_eval->'.$field => $observation]);
                 if ($saved !== 1) {
-                    throw new RuntimeException('READ_FAULT_OBSERVATION_NOT_SAVED');
+                    throw new RuntimeException(strtoupper($field).'_OBSERVATION_NOT_SAVED');
                 }
             }
         }
@@ -214,6 +244,19 @@ final class WidgetEvalDatabaseFaults
                     throw new WidgetEvalAcknowledgementLost('Synthetic lost acknowledgement after interest commit.');
                 }
             });
+        }
+        if ($id === 'FAIL-017') {
+            if ($connection->transactionLevel() > 0 && str_starts_with($sqlLower, 'insert into `domain_outbox`')
+                && ($bindings[1] ?? null) === 'VISIT_REQUEST' && ($bindings[3] ?? null) === 'VISIT_REQUESTED') {
+                $payload = json_decode((string) ($bindings[5] ?? ''), true);
+                if (($payload['conversation_id'] ?? null) === $case['conversation']
+                    && ($payload['visit_request_id'] ?? null) === ($bindings[2] ?? null) && ($bindings[2] ?? 0) > 0) {
+                    self::$observed++;
+                    throw new WidgetEvalVisitWriteUnavailable('mysql', $sql, $bindings, new PDOException('Escritura de visita de fixture indisponible.'));
+                }
+            }
+
+            return;
         }
         if ($id === 'FAIL-003' || ! str_starts_with($sqlLower, 'select ')) {
             return;

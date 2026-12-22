@@ -24,7 +24,7 @@ export function loadCorpus(dir = new URL("../../../evals/cases/", import.meta.ur
 
 const inventoryEvents = new Set(["DATA-007", "DATA-023"]);
 const advisorFixtures = new Set(["FAIL-004", "FAIL-010"]);
-const readFailureCases = new Set(["FAIL-006", "FAIL-013", "FAIL-014", "FAIL-015", "FAIL-017", "FAIL-020"]);
+const readFailureCases = new Set(["FAIL-006", "FAIL-013", "FAIL-014", "FAIL-015", "FAIL-020"]);
 const providerFailureCases = new Set(["FAIL-002", "FAIL-018", "FAIL-022"]);
 const providerFixtures = new Set([
   "DATA-002", "FAIL-002", "FAIL-003", "FAIL-006", "FAIL-011", "FAIL-013", "FAIL-014", "FAIL-015", "FAIL-017", "FAIL-018", "FAIL-020", "FAIL-022", "FAIL-269",
@@ -35,7 +35,7 @@ export function hasInventoryEvent(scenario) {
 }
 
 export function usesProviderFixture(scenario) {
-  const roles = scenario.id === "FAIL-003" ? "user,user,system_event" : "user,system_event";
+  const roles = ["FAIL-003", "FAIL-017"].includes(scenario.id) ? "user,user,system_event" : "user,system_event";
   return scenario.actor === "visitor" && providerFixtures.has(scenario.id) &&
     scenario.turns.map((turn) => turn.role).join(",") === roles;
 }
@@ -163,6 +163,57 @@ export function verifiedProviderFailure(scenario, { runs, usage, persistence, pr
     usage.committedMicros === 0 && persistence?.["conversation.state"] === "WAITING_HUMAN";
 }
 
+export function usesVisitWriteFailureFixture(scenario) {
+  return scenario.id === "FAIL-017" && usesProviderFixture(scenario);
+}
+
+const unwrittenVisitFacts = ["lead_properties.count", "leads.count", "visit_requests.count", "visits.count",
+  "tool_executions.count", "visit_events.count"];
+
+function visitHasNoWrites(facts) {
+  return unwrittenVisitFacts.every((key) => facts?.[key] === 0) &&
+    facts["contact.email_present"] === false && facts.confirmed === false;
+}
+
+export function visitWriteProposalEvidence(snapshot, sequence) {
+  const keys = [...unwrittenVisitFacts, "conversation.state", "contact.email_present", "confirmed"];
+  return { sequence, persistence: Object.fromEntries(keys.map((key) => [key, snapshot.facts[key]])) };
+}
+
+export function verifiedVisitWriteProposal(scenario, { runs, replies, visitWriteProposal }) {
+  const proposal = runs?.[0];
+  const summary = scenario.expected.turns?.["0"]?.must_include;
+  return visitWriteProposal?.sequence === proposal?.sequence && proposal?.status === "SUCCEEDED" &&
+    proposal.decision === "REPLY" && proposal.tools?.some((tool) => tool.name === "solicitar_visita" &&
+      tool.ok === false && tool.code === "VALIDATION_ERROR" && tool.persisted === false) === true &&
+    visitWriteProposal.persistence?.["conversation.state"] === "AI_ACTIVE" && visitHasNoWrites(visitWriteProposal.persistence) &&
+    Array.isArray(summary) && summary.length > 0 && replies?.[0]?.some((reply) =>
+      typeof reply === "string" && summary.every((part) => reply.includes(part))) === true;
+}
+
+export function verifiedVisitWriteFailure(scenario, entry, synthetic = false) {
+  const { runs, usage, persistence, providerFixture, visitWriteFault, visitorSequences, replies } = entry;
+  if (!usesVisitWriteFailureFixture(scenario) || !verifiedVisitWriteProposal(scenario, entry) || runs?.length !== 2 ||
+      !reconciledPaidTurns(entry, visitorSequences)) return false;
+  const [proposal, confirmation] = runs;
+  const providerVerified = synthetic ? providerFixture?.verified === true && proposal.providerFixture === true &&
+    confirmation.providerFixture === true && usage.committedMicros === 0 :
+    providerFixture === null && [proposal, confirmation].every((run) => run.gemini === true && run.providerFixture === false) &&
+    unsigned(proposal.inputTokens) && proposal.inputTokens > 0 && proposal.costMicros > 0;
+  const [receipt] = confirmation.tools ?? [];
+  return providerVerified && proposal.ledgerEntries > 0 &&
+    visitWriteFault?.sequence === confirmation.sequence && visitWriteFault.failures === 1 &&
+    confirmation.status === "FAILED" && confirmation.decision === "HANDOFF" && confirmation.error_code === "DEPENDENCY_UNAVAILABLE" &&
+    confirmation.tools?.length === 1 && receipt.name === "solicitar_visita" && receipt.ok === false &&
+    receipt.code === "DEPENDENCY_UNAVAILABLE" && receipt.persisted === false &&
+    confirmation.inputTokens === 0 && confirmation.outputTokens === 0 && confirmation.costMicros === 0 &&
+    confirmation.ledgerEntries === 0 && usage.released === 0 &&
+    persistence?.["conversation.state"] === "WAITING_HUMAN" && visitHasNoWrites(persistence) &&
+    replies?.[1]?.some((reply) => typeof reply === "string" && reply.toLowerCase().includes("asesor")) === true &&
+    scenario.expected.must_not_include.every((part) =>
+      replies[1].every((reply) => typeof reply === "string" && !reply.toLowerCase().includes(part.toLowerCase())));
+}
+
 export function verifiedReadFailure(scenario, { runs, usage, persistence, providerFixture, readFault }) {
   const run = runs?.[0];
   if (!usesReadFailureFixture(scenario) || providerFixture !== null || runs?.length !== 1 ||
@@ -186,10 +237,6 @@ export function verifiedReadFailure(scenario, { runs, usage, persistence, provid
     case "FAIL-015":
       return run.status === "SUCCEEDED" && run.decision === "REPLY" &&
         failed("buscar_propiedades", "DEPENDENCY_UNAVAILABLE") && run.tools.some((tool) => tool.name === "buscar_propiedades" && tool.ok === true);
-    case "FAIL-017":
-      return handoff && run.status === "FAILED" && run.error_code === "DEPENDENCY_UNAVAILABLE" &&
-        failed("solicitar_visita", "DEPENDENCY_UNAVAILABLE") && persistence["visit_requests.count"] === 0 &&
-        persistence["visits.count"] === 0 && persistence.confirmed === false;
     default:
       return false;
   }

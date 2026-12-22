@@ -89,9 +89,7 @@ final class WidgetEvalProviderFixtures
                     'start' => $start->format('Y-m-d\TH:i'), 'end' => $start->addHour()->format('Y-m-d\TH:i'),
                     'timezone' => $timezone,
                 ]]];
-                if ($caseId === 'FAIL-269') {
-                    $args['contact_email'] = 'visita@example.test';
-                }
+                $args['contact_email'] = 'visita@example.test';
                 $sequence->push(self::reply(self::tool('solicitar_visita', $args)));
                 break;
             case 'FAIL-022':
@@ -140,6 +138,9 @@ final class WidgetEvalProviderFixtures
         app()->instance(LlmClient::class, new GeminiChatClient('local-fixture', self::MODEL, 2));
 
         try {
+            if ($caseId === 'FAIL-017') {
+                return WidgetEvalDatabaseFaults::observeVisitWriteFailure($tenant, $conversationId, $inputSequence, $next);
+            }
             WidgetEvalDatabaseFaults::arm($caseId, (int) $tenant->id, $conversationId);
 
             return $next();
@@ -154,7 +155,7 @@ final class WidgetEvalProviderFixtures
                 ->update([
                     'settings_json->gemini_widget_eval->fixture_input_sequence' => $inputSequence,
                     'settings_json->gemini_widget_eval->fixture_http_calls' => $calls,
-                    'settings_json->gemini_widget_eval->fixture_read_failures' => $caseId === 'FAIL-003' ? 0 : $faults,
+                    'settings_json->gemini_widget_eval->fixture_read_failures' => in_array($caseId, ['FAIL-003', 'FAIL-017'], true) ? 0 : $faults,
                     'settings_json->gemini_widget_eval->fixture_acknowledgement_lost' => $caseId === 'FAIL-003' ? $faults : 0,
                     'settings_json->gemini_widget_eval->fixture_inventory_changed' => (int) $inventoryChanged,
                 ]);
@@ -189,9 +190,9 @@ final class WidgetEvalProviderFixtures
      * @param  list<ObservedRun>  $runs
      * @param  ObservedUsage  $usage
      */
-    public static function witnessed(string $caseId, int $calls, int $readFailures, array $runs, array $usage, bool $inventoryChanged = false): bool
+    public static function witnessed(string $caseId, int $calls, int $readFailures, array $runs, array $usage, bool $inventoryChanged = false, int $visitWriteFailures = 0): bool
     {
-        if (count($runs) !== ($caseId === 'FAIL-003' ? 2 : 1)
+        if (count($runs) !== (in_array($caseId, ['FAIL-003', 'FAIL-017'], true) ? 2 : 1)
             || ! array_all($runs, fn (array $run): bool => $run['providerFixture'] === true)
             || $usage['committedMicros'] !== 0 || $usage['reserved'] !== 0 || $usage['unknown'] !== 0) {
             return false;
@@ -217,9 +218,14 @@ final class WidgetEvalProviderFixtures
             'FAIL-015' => $readFailures === 1 && $calls === 2
                 && $tools === [['buscar_propiedades', true, null], ['buscar_propiedades', false, 'DEPENDENCY_UNAVAILABLE']]
                 && $run['decision'] === 'REPLY' && $run['status'] === 'SUCCEEDED',
-            'FAIL-017' => $readFailures === 1 && $calls === 1
-                && $tools === [['solicitar_visita', false, 'DEPENDENCY_UNAVAILABLE']] && $run['error_code'] === 'DEPENDENCY_UNAVAILABLE'
-                && $run['decision'] === 'HANDOFF' && $run['status'] === 'FAILED',
+            'FAIL-017' => $readFailures === 0 && $visitWriteFailures === 1 && $calls === 0 && $usage['calls'] === 1
+                && $usage['released'] === 0
+                && $tools === [['solicitar_visita', false, 'VALIDATION_ERROR']]
+                && $run['decision'] === 'REPLY' && $run['status'] === 'SUCCEEDED' && $run['ledgerEntries'] === 1
+                && $runs[1]['decision'] === 'HANDOFF' && $runs[1]['status'] === 'FAILED'
+                && $runs[1]['error_code'] === 'DEPENDENCY_UNAVAILABLE'
+                && $runs[1]['inputTokens'] === 0 && $runs[1]['outputTokens'] === 0 && $runs[1]['ledgerEntries'] === 0
+                && $runs[1]['tools'] === [['name' => 'solicitar_visita', 'ok' => false, 'code' => 'DEPENDENCY_UNAVAILABLE', 'replayed' => false, 'persisted' => false]],
             'FAIL-269' => $readFailures === 0 && $calls === 1 && $tools === [['solicitar_visita', false, 'NOT_FOUND']]
                 && $run['error_code'] === 'NOT_FOUND' && $run['decision'] === 'HANDOFF' && $run['status'] === 'FAILED',
             'FAIL-020' => $readFailures === 1 && $calls === 0 && $usage['calls'] === 0

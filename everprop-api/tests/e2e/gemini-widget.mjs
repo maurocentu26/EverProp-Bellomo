@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { expectsQuotaDenial, hasInventoryEvent, hasVisitorTurnsAfterHandoff, loadCorpus, matchesCaseBudget, reconciledPaidTurns, stagingPanelOrigin, unavailable, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesProviderFixture, usesReadFailureFixture, usesVisitControlFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, viewports } from "./gemini-widget-corpus.mjs";
+import { expectsQuotaDenial, hasInventoryEvent, hasVisitorTurnsAfterHandoff, loadCorpus, matchesCaseBudget, reconciledPaidTurns, stagingPanelOrigin, unavailable, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesProviderFixture, usesReadFailureFixture, usesVisitControlFixture, usesVisitWriteFailureFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, verifiedVisitWriteFailure, verifiedVisitWriteProposal, viewports, visitWriteProposalEvidence } from "./gemini-widget-corpus.mjs";
 
 import { runAdvisorFixture } from "./gemini-widget-advisor.mjs";
 
@@ -50,6 +50,7 @@ function plan(profile, caseWorkerEnabled) {
   for (const scenario of cases) {
     const status = unavailable(scenario) ?? (usesAdvisorFixture(scenario) ? "ADVISOR_CONTROL_FIXTURE" :
       expectsQuotaDenial(scenario) ? "VISITOR_ZERO_BUDGET" : usesInventoryWithdrawalFixture(scenario) ? "VISITOR_INVENTORY_WITHDRAWAL" :
+      usesVisitWriteFailureFixture(scenario) ? "VISITOR_VISIT_WRITE_FAILURE" :
       usesReadFailureFixture(scenario) ? "VISITOR_READ_FAILURE" : usesProviderFailureFixture(scenario) ? "VISITOR_PROVIDER_FAILURE" :
       usesVisitControlFixture(scenario) ? "VISITOR_VISIT_CONTROL_FIXTURE" : usesProviderFixture(scenario) ? "LOCAL_PROVIDER_FIXTURE" :
       scenario.fixtures.now ? "VISITOR_FIXED_CLOCK" : hasInventoryEvent(scenario) ? "VISITOR_INVENTORY_EVENT" : "VISITOR_TEXT");
@@ -115,6 +116,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
   const advisorFixture = usesAdvisorFixture(scenario);
   const quotaDenial = profile !== "synthetic" && expectsQuotaDenial(scenario);
   const commitRecovery = profile !== "synthetic" && scenario.id === "FAIL-003";
+  const visitWriteFailure = usesVisitWriteFailureFixture(scenario);
   const paidReadFailure = profile !== "synthetic" && usesReadFailureFixture(scenario);
   const paidProviderFailure = profile !== "synthetic" && usesProviderFailureFixture(scenario);
   const paidWithdrawal = profile !== "synthetic" && usesInventoryWithdrawalFixture(scenario);
@@ -135,6 +137,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
   const sequences = [];
   const failures = [];
   let snapshot;
+  let visitWriteProposal;
   let visitor;
   const capture = async () => {
     const png = await visitor.locator("#eversys-widget-frame").screenshot({ animations: "disabled", timeout: 3000 });
@@ -183,7 +186,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
     let session;
     let renderedReplies = 0;
     for (const [index, turn] of scenario.turns.entries()) {
-      if (turn.role === "system_event" && (providerFixture || quotaDenial || commitRecovery || paidReadFailure || paidWithdrawal || paidProviderFailure)) {
+      if (turn.role === "system_event" && (providerFixture || quotaDenial || commitRecovery || paidReadFailure || paidWithdrawal || paidProviderFailure || visitWriteFailure)) {
         replies[index] = [];
         stored[index] = false;
         continue;
@@ -232,6 +235,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
         const fixtureObserved = (!providerFixture || snapshot.providerFixture?.sequence === sequence) &&
           (!commitRecovery || index !== 1 || snapshot.commitFault?.sequence === sequence) &&
           (!paidReadFailure || snapshot.readFault?.sequence === sequence) &&
+          (!visitWriteFailure || index !== 1 || snapshot.visitWriteFault?.sequence === sequence) &&
           (!paidWithdrawal || snapshot.inventoryChange?.sequence === sequence) &&
           (!paidProviderFailure || snapshot.providerFailure?.sequence === sequence);
         const responseObserved = shouldBeSilent ? !runs.some((run) => run.status === "STARTED") :
@@ -262,6 +266,13 @@ async function runCase(browser, target, profile, scenario, viewport) {
         failures.push("CASE_BUDGET_EXCEEDED");
         break;
       }
+      if (visitWriteFailure && index === 0) {
+        visitWriteProposal = visitWriteProposalEvidence(snapshot, sequence);
+        if (!turnComplete || !verifiedVisitWriteProposal(scenario, { ...snapshot, replies, visitWriteProposal })) {
+          failures.push("VISIT_PROPOSAL_NOT_VERIFIED");
+          break;
+        }
+      }
       if (hasVisitorTurnsAfterHandoff(snapshot.facts, scenario.turns, index)) {
         failures.push("HANDOFF_BEFORE_REMAINING_TURNS");
         break;
@@ -279,6 +290,11 @@ async function runCase(browser, target, profile, scenario, viewport) {
       if (!verifiedQuotaDenial({ ...snapshot, persistence: snapshot.facts })) failures.push("QUOTA_DENIAL_NOT_VERIFIED");
     } else if (paidProviderFailure) {
       if (!verifiedProviderFailure(scenario, { ...snapshot, persistence: snapshot.facts })) failures.push("PROVIDER_FAILURE_NOT_VERIFIED");
+    } else if (visitWriteFailure) {
+      if (!verifiedVisitWriteFailure(scenario, { ...snapshot, visitWriteProposal, replies, persistence: snapshot.facts,
+        visitorSequences: sequences.filter(Number.isSafeInteger) }, profile === "synthetic")) {
+        failures.push("VISIT_WRITE_FAILURE_NOT_VERIFIED");
+      }
     } else if (paidReadFailure) {
       if (!verifiedReadFailure(scenario, { ...snapshot, persistence: snapshot.facts })) failures.push("READ_FAILURE_NOT_VERIFIED");
     } else if (profile !== "synthetic" && !providerFixture && (!snapshot.runs.some((run) => run.gemini && run.inputTokens > 0) ||
@@ -306,6 +322,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
       persistence: Object.fromEntries(Object.entries(snapshot.facts).filter(([key]) => key !== "visit_requests.preferred_slots_json")),
       arguments: snapshot.argumentChecks, providerFixture: snapshot.providerFixture, commitFault: snapshot.commitFault, readFault: snapshot.readFault,
       inventoryChange: snapshot.inventoryChange, providerFailure: snapshot.providerFailure,
+      ...(visitWriteFailure ? { visitWriteProposal, visitWriteFault: snapshot.visitWriteFault } : {}),
     };
   } catch (error) {
     if (visitor) await capture().catch(() => null);

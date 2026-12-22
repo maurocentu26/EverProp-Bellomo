@@ -36,6 +36,7 @@ require_once __DIR__.'/gemini-widget-staging-fixtures.php';
  *     argumentChecks: list<array{tool: string, check: string, passed: bool}>,
  *     providerFixture?: ProviderWitness|null, commitFault?: array{sequence: int, lostAcknowledgements: int}|null,
  *     readFault?: array{sequence: int, failures: int}|null,
+ *     visitWriteFault?: array{sequence: int, failures: int}|null,
  *     inventoryChange?: array{sequence: int, previousVersion: int, currentVersion: int}|null,
  *     providerFailure?: array{sequence: int, status: int, injected: int, forwarded: int, retryDelayMs: int|null}|null, tools: list<string>
  * }
@@ -462,6 +463,19 @@ final class WidgetEvalProbe
                 $facts['usage_ledger.count'] = $scope('usage_ledger')->count();
             }
         }
+        $visitWriteFault = null;
+        if ($caseId === 'FAIL-017') {
+            $facts['visits.count'] = $scope('visits')->count();
+            $facts['tool_executions.count'] = $executions->count();
+            $facts['visit_events.count'] = $scope('domain_outbox')->where('event_type', 'VISIT_REQUESTED')->count();
+            $facts['contact.email_present'] = $scope('contacts')->where('id', $conversation->contact_id)->whereNotNull('email')->exists();
+            $observedWrite = data_get($tenant->settings_json, 'gemini_widget_eval.visit_write_fault');
+            if (is_array($observedWrite) && ($observedWrite['conversation'] ?? null) === $conversationId
+                && is_int($observedWrite['sequence'] ?? null) && is_int($observedWrite['failures'] ?? null)
+                && $rows->firstWhere('input_sequence', $observedWrite['sequence']) !== null) {
+                $visitWriteFault = ['sequence' => $observedWrite['sequence'], 'failures' => $observedWrite['failures']];
+            }
+        }
         $inventoryChange = null;
         if ($caseId === 'DATA-002') {
             $property = $scope('properties')->where('code', '12A')->whereNull('deleted_at')->first(['status', 'version']);
@@ -500,7 +514,7 @@ final class WidgetEvalProbe
                 $inventoryChanged = (int) data_get($tenant->settings_json, 'gemini_widget_eval.fixture_inventory_changed') === 1
                     && $facts['inventory.fixture_status'] === 'SOLD';
             }
-            $verified = WidgetEvalProviderFixtures::witnessed($caseId, $fixtureCalls, $readFailures, $runs, $usage, $inventoryChanged);
+            $verified = WidgetEvalProviderFixtures::witnessed($caseId, $fixtureCalls, $readFailures, $runs, $usage, $inventoryChanged, $visitWriteFault['failures'] ?? 0);
             if ($caseId === 'FAIL-003') {
                 $verified = $verified && (int) data_get($tenant->settings_json, 'gemini_widget_eval.fixture_acknowledgement_lost') === 1
                     && $facts['tool_executions.count'] === 1 && $executions->first()->status === 'SUCCEEDED'
@@ -520,7 +534,7 @@ final class WidgetEvalProbe
             }
         }
 
-        return compact('messages', 'runs', 'usage', 'facts', 'argumentChecks', 'providerFixture', 'commitFault', 'readFault', 'inventoryChange', 'providerFailure') + [
+        return compact('messages', 'runs', 'usage', 'facts', 'argumentChecks', 'providerFixture', 'commitFault', 'readFault', 'visitWriteFault', 'inventoryChange', 'providerFailure') + [
             'tools' => array_values(array_intersect(self::TOOLS, $executions->pluck('tool_name')->all())),
         ];
     }

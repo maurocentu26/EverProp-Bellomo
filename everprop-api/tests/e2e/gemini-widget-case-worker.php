@@ -64,6 +64,9 @@ $app->make(Dispatcher::class)->pipeThrough([
         } elseif ($case['case_id'] === 'DATA-002' && ($case['provider_fixture'] ?? null) === false) {
             $execute = fn (): mixed => WidgetEvalDatabaseFaults::observeInventoryWithdrawal($tenant, $command->conversationId,
                 $command->inputSequence, fn (): mixed => $next($command));
+        } elseif ($case['case_id'] === 'FAIL-017' && ($case['provider_fixture'] ?? null) === false) {
+            $execute = fn (): mixed => WidgetEvalDatabaseFaults::observeVisitWriteFailure($tenant, $command->conversationId,
+                $command->inputSequence, fn (): mixed => $next($command));
         } elseif (in_array($case['case_id'], WidgetEvalDatabaseFaults::READ_CASES, true) && ($case['provider_fixture'] ?? null) === false) {
             $execute = fn (): mixed => WidgetEvalDatabaseFaults::observeReadFailure($tenant, $command->conversationId,
                 $command->inputSequence, $case['case_id'], fn (): mixed => $next($command));

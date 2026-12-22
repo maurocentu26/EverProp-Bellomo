@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { expectsQuotaDenial, loadCorpus, reconciledPaidTurns, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesReadFailureFixture, usesVisitControlFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, viewports } from "./gemini-widget-corpus.mjs";
+import { expectsQuotaDenial, loadCorpus, reconciledPaidTurns, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesReadFailureFixture, usesVisitControlFixture, usesVisitWriteFailureFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, verifiedVisitWriteFailure, viewports } from "./gemini-widget-corpus.mjs";
 
 const digest = (record) => createHash("sha256").update(record).digest("hex");
 const sha = /^[a-f0-9]{40}$/;
@@ -17,6 +17,7 @@ function validGeminiRuns(runs) {
 
 function verifiedVisitorProvider(scenario, entry) {
   if (expectsQuotaDenial(scenario)) return verifiedQuotaDenial(entry);
+  if (usesVisitWriteFailureFixture(scenario)) return verifiedVisitWriteFailure(scenario, entry);
   if (usesReadFailureFixture(scenario)) return verifiedReadFailure(scenario, entry);
   if (usesProviderFailureFixture(scenario)) return verifiedProviderFailure(scenario, entry);
   return validGeminiRuns(entry.runs);
