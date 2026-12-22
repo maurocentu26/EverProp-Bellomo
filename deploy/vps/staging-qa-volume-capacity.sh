@@ -62,7 +62,7 @@ SELECT 'QA FAIL-017 validation', input_sequence, status, error_code,
     WHEN tool_reason LIKE 'El código indicado no coincide%' THEN 'UNIT_MISMATCH'
     WHEN tool_reason IS NULL OR tool_reason = '' THEN 'REASON_NOT_RECORDED'
     ELSE 'OTHER_VALIDATION'
-  END
+  END, COALESCE(SHA2(tool_reason, 256), 'none')
 FROM (
   SELECT r.input_sequence, r.status, r.error_code,
     JSON_UNQUOTE(JSON_EXTRACT(r.trace_json, '$.tools[0].reason')) AS tool_reason
