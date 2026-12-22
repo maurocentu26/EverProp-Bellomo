@@ -370,6 +370,11 @@ jobs:
             fi
           done
           REMOTE
+          # Solo tamaños de los volúmenes MySQL etiquetados para el QA de staging.
+          ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -o ConnectionAttempts=2 "${VPS_USER}@${VPS_HOST}" \
+            'sudo -n setsid --wait env DEPLOY_ENV=staging bash -s' \
+            < deploy/vps/staging-qa-volume-capacity.sh
 
       - name: Subir artefactos y ejecutar remote-deploy.sh en el VPS
         if: env.ACTION != 'qa-capacity'
