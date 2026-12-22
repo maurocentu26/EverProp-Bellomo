@@ -39,9 +39,20 @@ mysql_container="$project-mysql-1"
 [[ $(cat /opt/everprop-staging/gemini-qa-data/database-active) == "$revision" ]] || exit 0
 identity=$(docker_local inspect --format '{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' "$mysql_container")
 [[ $identity == "true|$project|${project}_qa_mysql_$revision" ]] || exit 1
-docker_local exec -i "$mysql_container" sh -ec '
+qa_runtime=everprop-staging-e2e-runtime
+qa_revision=81217d0b27853eae6d5cd025116f8c3448c926f4
+for service in api worker panel; do
+    identity=$(docker_local inspect --format '{{.State.Health.Status}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{len .HostConfig.PortBindings}}' "$qa_runtime-$service-1")
+    [[ $identity == "healthy|$qa_runtime|$qa_revision|0" ]] || exit 1
+done
+printf 'QA active runtime=%s database_revision=%s\n' "$qa_revision" "$revision"
+run_file="/opt/everprop-staging/gemini-qa-data/widget-runs/$revision/run-id"
+[[ -f $run_file && ! -L $run_file && -O $run_file && $(stat -c %a -- "$run_file") == 600 ]] || exit 1
+owner_run=$(cat -- "$run_file")
+[[ $owner_run =~ ^[a-f0-9]{32}$ ]] || exit 1
+docker_local exec -i -e QA_DIAG_OWNER="$owner_run" "$mysql_container" sh -ec '
     MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --protocol=TCP -h 127.0.0.1 -u everprop_e2e \
-      --batch --skip-column-names everprop_staging_e2e
+      --init-command="SET @qa_owner = 0x${QA_DIAG_OWNER}" --batch --skip-column-names everprop_staging_e2e
 ' <<'SQL'
 START TRANSACTION READ ONLY;
 SELECT 'QA scheduled jobs', queue, COUNT(*), SUM(available_at > UNIX_TIMESTAMP())
@@ -72,5 +83,22 @@ FROM (
     AND r.provider_run_id LIKE 'turn:%'
   ORDER BY r.id DESC LIMIT 2
 ) AS checked;
+SELECT 'QA FAIL-015 route', CASE JSON_UNQUOTE(JSON_EXTRACT(r.trace_json, '$.tools[0].name'))
+    WHEN 'mostrar_proyectos' THEN 'mostrar_proyectos'
+    WHEN 'buscar_propiedades' THEN 'buscar_propiedades'
+    WHEN 'consultar_propiedad' THEN 'consultar_propiedad'
+    ELSE 'OTHER_TOOL'
+  END AS tool,
+  COUNT(*) AS turns,
+  SUM(JSON_LENGTH(JSON_EXTRACT(r.trace_json, '$.tools')) = 1) AS single_tool_turns,
+  SUM(r.status = 'SUCCEEDED' AND r.decision = 'REPLY') AS replies,
+  SUM(JSON_UNQUOTE(JSON_EXTRACT(t.settings_json, '$.gemini_widget_eval.read_fault.failures')) = '0') AS no_read_fault
+FROM chatbot_runs r JOIN tenants t ON t.id = r.tenant_id
+WHERE t.slug LIKE 'e2e-gemini-%'
+  AND JSON_UNQUOTE(JSON_EXTRACT(t.settings_json, '$.gemini_widget_staging.run')) = LOWER(HEX(@qa_owner))
+  AND JSON_UNQUOTE(JSON_EXTRACT(t.settings_json, '$.gemini_widget_eval.case_id')) = 'FAIL-015'
+  AND r.provider_run_id LIKE 'turn:%'
+  AND r.started_at >= '2026-12-22 10:24:09' AND r.started_at < '2026-12-22 10:27:05'
+GROUP BY tool;
 ROLLBACK;
 SQL
