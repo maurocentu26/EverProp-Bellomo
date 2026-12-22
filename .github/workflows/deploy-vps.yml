@@ -433,7 +433,8 @@ jobs:
               [[ "$checkout_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
               # A second pack, checkout and Git metadata, plus Playwright, DB growth and screenshots.
               # The runner pins Node from the verified browser image rather than copying its 119 MiB binary.
-              widget_scratch_bytes=$((pack_bytes + checkout_bytes + (8 + 112) * 1024 * 1024))
+              # Copying only playwright-core removes over 5 MB from the pinned image's client files.
+              widget_scratch_bytes=$((pack_bytes + checkout_bytes + (8 + 108) * 1024 * 1024))
               browser_digest=$(sha256sum deploy/vps/staging-gemini-browser.Dockerfile | cut -d ' ' -f1)
               [[ "$browser_digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
               browser_check=" '$browser_digest'"

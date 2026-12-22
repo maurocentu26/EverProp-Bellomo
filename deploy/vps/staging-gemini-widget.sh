@@ -76,12 +76,13 @@ mkdir "$attempt/host"
 exec {browser_node_fd}<"/proc/$browser_pid/root/usr/local/bin/node" || die 'no se pudo abrir Node de la imagen verificada'
 [[ $(docker_local inspect --format "$browser_identity" "$browser_id") == "$identity" ]] || die 'el navegador cambió al abrir Node'
 ln -s "/proc/$$/fd/$browser_node_fd" "$attempt/host/node"
-docker_local cp "$browser_id:/qa/node_modules" "$attempt/host/node_modules"
+mkdir "$attempt/host/node_modules"
+docker_local cp "$browser_id:/qa/node_modules/playwright-core" "$attempt/host/node_modules/playwright-core"
 node="$attempt/host/node"
 export PATH="$attempt/host:$PATH"
 export E2E_GEMINI_BROWSER_ENDPOINT="ws://$ip:3000/"
 cat > "$attempt/host/browser.mjs" <<'JS'
-import { chromium as remote } from "playwright";
+import { chromium as remote } from "playwright-core";
 
 function routeName(rawUrl) {
   const url = new URL(rawUrl);

@@ -131,11 +131,14 @@ test("a widget run meters its checkout, transfers and cached browser before any 
   assert.match(gate, /widget_artifact_bytes=\$\(\(widget_kit_bytes \+ pack_bytes\)\)/);
   assert.match(gate, /git ls-tree -rl "\$source_revision"/);
   assert.match(gate, /browser_check="\s*'\$browser_digest'"/);
-  assert.match(gate, /widget_scratch_bytes=.*\(8 \+ 112\) \* 1024 \* 1024/);
+  assert.match(gate, /widget_scratch_bytes=.*\(8 \+ 108\) \* 1024 \* 1024/);
   const browserSetup = fs.readFileSync(new URL("./staging-gemini-chromium.sh", import.meta.url), "utf8");
   const widget = fs.readFileSync(new URL("./staging-gemini-widget.sh", import.meta.url), "utf8");
   assert.match(widget, /configure_staging_qa_chromium "\$kit" "\$web_network" "\$ca" true/);
   assert.match(widget, /exec \{browser_node_fd\}<"\/proc\/\$browser_pid\/root\/usr\/local\/bin\/node"/);
+  assert.match(widget, /docker_local cp "\$browser_id:\/qa\/node_modules\/playwright-core" "\$attempt\/host\/node_modules\/playwright-core"/);
+  assert.match(widget, /import \{ chromium as remote \} from "playwright-core"/);
+  assert.doesNotMatch(widget, /docker_local cp "\$browser_id:\/qa\/node_modules"/);
   assert.doesNotMatch(widget, /docker_local cp .*\/usr\/local\/bin\/node/);
   assert.ok(browserSetup.indexOf('[[ $cached_only != true ]]') < browserSetup.indexOf("docker --host"));
 });
