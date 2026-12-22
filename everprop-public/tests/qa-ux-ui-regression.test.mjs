@@ -32,10 +32,12 @@ test('EVP-104 (UI-01, UI-02, UI-03): unified typography tokens, 115% Grande scal
 });
 
 test('EVP-104 (UI-04, UI-08): Web catalog search input has aria-label and API error hides misleading empty count', () => {
-  const webEditor = read('../src/components/admin/ProjectWebEditor.tsx');
-  assert.match(webEditor, /aria-label="Buscar proyectos por nombre, eslogan o ubicación"/);
-  assert.match(webEditor, /min-h-11 px-3\.5 py-2/);
-  assert.match(webEditor, /!\(error && projects\.length === 0\)/);
+  // EVP-341: el catálogo pasó a WebProjectList; mismo criterio: búsqueda con nombre accesible
+  // y un error de la API (projects queda null) nunca muestra "no hay proyectos".
+  const webList = read('../src/components/admin/web/WebProjectList.tsx');
+  assert.match(webList, /<span className="sr-only">Buscar proyecto<\/span>/);
+  assert.match(webList, /min-h-10/);
+  assert.match(webList, /\{projects && projects\.length === 0 &&/);
 });
 
 test('EVP-104 (CODE-01, CODE-02, CODE-03): Kanban avoids sample fallback on API failure, rolls back failed stage changes and supports keyboard', () => {
