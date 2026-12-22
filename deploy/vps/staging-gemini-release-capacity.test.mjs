@@ -153,6 +153,48 @@ test("the staging storage inventory streams a read-only script before transport 
   assert.match(refused.stderr, /se requiere staging/);
 });
 
+test("storage inventory attributes a MySQL volume only when Docker attests its QA mount", (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-storage-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const staging = path.join(directory, "staging");
+  const dockerRoot = path.join(directory, "docker-root");
+  const volume = "everprop-staging-e2e-data_qa_mysql";
+  const revision = "a".repeat(40);
+  const modern = volume + "_" + revision;
+  for (const item of [volume, modern]) fs.mkdirSync(path.join(dockerRoot, "volumes", item, "_data"), { recursive: true });
+  fs.mkdirSync(path.join(staging, "gemini-qa-data", "widget-runs"), { recursive: true });
+  const inventory = fileURLToPath(new URL("./staging-gemini-storage.sh", import.meta.url));
+  const helper = path.join(directory, "storage.sh");
+  fs.writeFileSync(helper, fs.readFileSync(inventory, "utf8")
+    .replaceAll("/opt/everprop-staging", staging)
+    .replaceAll("/tmp/everprop-staging-qa-", path.join(directory, "transport-"))
+    .replaceAll("/var/log", path.join(directory, "logs")));
+  fs.writeFileSync(path.join(directory, "docker"), `#!/usr/bin/env bash
+case "$*" in
+  *" info "*) printf '%s\n' "$QA_TEST_DOCKER_ROOT";;
+  *" inspect "*) printf '%s\n' "$QA_TEST_MOUNT";;
+  *" volume ls "*) printf '%s\n' "$QA_TEST_LEGACY" "$QA_TEST_VERSIONED";;
+  *) exit 1;;
+esac
+`, { mode: 0o700 });
+  const run = (identity) => spawnSync("bash", [helper, ""], {
+    env: { ...process.env, PATH: directory + path.delimiter + process.env.PATH,
+      DEPLOY_ENV: "staging", QA_TEST_DOCKER_ROOT: dockerRoot, QA_TEST_MOUNT: identity,
+      QA_TEST_LEGACY: volume, QA_TEST_VERSIONED: modern },
+    encoding: "utf8",
+  });
+  const valid = run(`true|everprop-staging-e2e-data|${modern}`);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /active_qa_mysql paths=1 bytes=\d+/);
+  assert.match(valid.stdout, /other_qa_mysql paths=1 bytes=\d+/);
+
+  const unverified = run(`true|another-project|${modern}`);
+  assert.equal(unverified.status, 0, unverified.stderr);
+  assert.match(unverified.stdout, /active_qa_mysql paths=0 bytes=0/);
+  assert.match(unverified.stdout, /unattributed_qa_mysql paths=2 bytes=\d+/);
+  assert.doesNotMatch(unverified.stdout, /other_qa_mysql|everprop-staging-e2e-data_qa_mysql/);
+});
+
 test("widget capacity uses the preloaded Chromium image and refuses missing or unverifiable storage", (t) => {
   const browser = "a".repeat(64);
   const cached = check(t, { browser });

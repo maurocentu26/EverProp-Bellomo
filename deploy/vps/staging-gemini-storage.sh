@@ -18,7 +18,7 @@ usage() {
     done
     if (( ${#paths[@]} == 0 )); then
         printf 'QA storage: %s paths=0 bytes=0\n' "$label"
-    elif total=$(timeout 15s ionice -c3 nice -n 19 du -x -s -B1 -- "${paths[@]}" |
+    elif total=$(timeout 15s ionice -c3 nice -n 19 du -x -s -B1 -- "${paths[@]}" 2>/dev/null |
             awk '{sum += $1} END {printf "%.0f",sum}'); then
         printf 'QA storage: %s paths=%d bytes=%s\n' "$label" "${#paths[@]}" "$total"
     else
@@ -28,27 +28,38 @@ usage() {
 
 docker_root=$(docker_local info --format '{{.DockerRootDir}}')
 [[ $docker_root == /* && -d $docker_root/volumes ]] || { printf 'ERROR [QA storage]: raíz Docker sin acreditar\n' >&2; exit 1; }
-df --output=target,size,used,avail,pcent -B1 -- /tmp /opt/everprop-staging "$docker_root/volumes" /dev/shm
+mounts=(/tmp /opt/everprop-staging "$docker_root/volumes" /dev/shm)
+for filesystem in "$docker_root/overlay2" "$1"; do
+    if [[ -d $filesystem ]]; then mounts+=("$filesystem"); fi
+done
+df --output=target,size,used,avail,pcent -B1 -- "${mounts[@]}"
 
-usage transports /tmp/everprop-staging-qa-{release-*,outbound-*,data,runtime,ingress,fixtures,browser,widget,widget-report}
+usage transports /tmp/everprop-staging-qa-{release,release-*,outbound-*,data,runtime,ingress,fixtures,browser,widget,widget-report}
 usage staging_qa_state "$state"
 usage widget_runs "$state/widget-runs"
 usage image_store "$docker_root/overlay2" "$1"
 usage host_logs /var/log
 
-active=""
-if [[ -f $state/database-active && ! -L $state/database-active ]]; then
-    read -r active < "$state/database-active" || true
-fi
+identity=$(docker_local inspect --type container --format '{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' \
+    "$project-mysql-1" 2>/dev/null || true)
+IFS='|' read -r live owner active <<< "$identity"
+if [[ $live != true || $owner != "$project" ]]; then active=""; fi
 volumes=$(docker_local volume ls --filter "label=com.docker.compose.project=$project" --format '{{.Name}}')
-running=() retained=()
+running=() others=()
 while IFS= read -r volume; do
-    [[ $volume == "${project}_"qa_mysql_* && ${volume##*_} =~ ^[a-f0-9]{40}$ ]] || continue
-    if [[ ${volume##*_} == "$active" ]]; then
-        running+=("$docker_root/volumes/$volume/_data")
+    [[ $volume == "${project}_qa_mysql" ||
+        ( $volume == "${project}_qa_mysql_"* && ${volume##*_} =~ ^[a-f0-9]{40}$ ) ]] || continue
+    path="$docker_root/volumes/$volume/_data"
+    [[ -d $path && ! -L $path ]] || continue
+    if [[ $volume == "$active" ]]; then
+        running+=("$path")
     else
-        retained+=("$docker_root/volumes/$volume/_data")
+        others+=("$path")
     fi
 done <<< "$volumes"
 usage active_qa_mysql "${running[@]}"
-usage retained_qa_mysql "${retained[@]}"
+if (( ${#running[@]} )); then
+    usage other_qa_mysql "${others[@]}"
+else
+    usage unattributed_qa_mysql "${others[@]}"
+fi
