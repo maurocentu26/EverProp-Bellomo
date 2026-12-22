@@ -107,7 +107,11 @@ final class WidgetEvalProbe
         }
         $clock = isset($case['fixtures']['now']) ? CarbonImmutable::parse(
             $case['fixtures']['now'], $case['fixtures']['timezone'] ?? 'America/Argentina/Salta',
-        )->utc()->format('Y-m-d H:i:s') : null;
+        )->utc() : null;
+        if ($clock !== null && config('queue.default') === 'database' && $clock->getTimestamp() > time()) {
+            // Laravel also uses the frozen clock when it schedules the outbound job.
+            throw new RuntimeException('FIXTURE_CLOCK_AFTER_QUEUE_CLOCK');
+        }
         $visitFixture = $case['id'] === 'FAIL-269';
         if ($visitFixture && ! in_array($case['widgetFixtureVariant'] ?? null, ['missing', 'takeover'], true)) {
             throw new RuntimeException('VISIT_FIXTURE_VARIANT_REQUIRED');
@@ -155,7 +159,7 @@ final class WidgetEvalProbe
                         'business_hours' => $case['fixtures']['business_hours'] ?? null,
                     ],
                     'gemini_widget_eval' => [
-                        'case_id' => $case['id'], 'clock_utc' => $clock, 'provider_fixture' => $providerFixture,
+                        'case_id' => $case['id'], 'clock_utc' => $clock?->format('Y-m-d H:i:s'), 'provider_fixture' => $providerFixture,
                         'commit_fault' => $profile !== 'synthetic' && $case['id'] === 'FAIL-003',
                     ],
                     'usage' => $tenantCap === null ? [] : ['monthly_cap_micros' => $tenantCap],
@@ -718,7 +722,7 @@ try {
     if ($stage !== null) {
         $ready['fixtureFingerprint'] = $stage->fingerprint();
         $ready['caseWorkerDigest'] = WidgetStagingFixtures::caseWorkerDigest();
-        $ready['workerFixtureCases'] = ['FAIL-003', 'DATA-002', 'FAIL-269', ...WidgetEvalDatabaseFaults::READ_CASES, ...WidgetEvalProviderFailures::CASES];
+        $ready['workerFixtureCases'] = ['FAIL-003', 'FAIL-017', 'DATA-002', 'FAIL-269', ...WidgetEvalDatabaseFaults::READ_CASES, ...WidgetEvalProviderFailures::CASES];
     }
     $slug = $input['slug'] ?? '';
     if ($input['op'] !== 'preflight' && ! preg_match('/^e2e-gemini-[a-z0-9-]{8,48}$/D', $slug)) {
