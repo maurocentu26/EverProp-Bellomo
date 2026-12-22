@@ -819,6 +819,17 @@ export async function loadEverpropProfileSuggestions(): Promise<ProfileSuggestio
   return (await apiFetch<{ data: ProfileSuggestions }>("/api/v1/admin/leads/profile-suggestions")).data;
 }
 
+export type LeadNameProjectSuggestion = { projectId: string; projectName: string; proposedName: string };
+
+/** EVP-336: projects the typed lead name mentions, for the advisor to confirm. POST keeps the name out of URLs. */
+export async function loadEverpropLeadNameProjectSuggestions(name: string): Promise<LeadNameProjectSuggestion[]> {
+  const response = await apiFetch<{ data: Array<{ project_id: string; project_name: string; proposed_name: string }> }>(
+    "/api/v1/admin/lead-name-project-suggestions",
+    { method: "POST", body: JSON.stringify({ name }) },
+  );
+  return response.data.map((item) => ({ projectId: item.project_id, projectName: item.project_name, proposedName: item.proposed_name }));
+}
+
 export async function loadEverpropLeadById(leadPublicId: string): Promise<Lead> {
   const response = await apiFetch<{ data: ApiLead }>(`/api/v1/admin/leads/${leadPublicId}`);
   return mapLead(response.data);

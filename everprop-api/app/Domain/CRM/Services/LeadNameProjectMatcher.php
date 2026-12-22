@@ -51,6 +51,46 @@ final class LeadNameProjectMatcher
     /** @return array{projectId: int|null, project: string, proposedName: string, ambiguous: bool} */
     public function match(string $name): array
     {
+        $best = $this->bestMatches($name);
+        if (count($best) !== 1 || $best[0]['requiresReview']) {
+            return [
+                'projectId' => null, 'project' => implode(' | ', array_unique(array_column($best, 'name'))),
+                'proposedName' => $name, 'ambiguous' => $best !== [],
+            ];
+        }
+
+        $match = $best[0];
+
+        return [
+            'projectId' => $match['id'], 'project' => $match['name'],
+            'proposedName' => $this->withoutFragment($name, $match['start'], $match['end']), 'ambiguous' => false,
+        ];
+    }
+
+    /**
+     * EVP-336: an advisor confirms each suggestion, so ties and omitted articles or phases are offered as candidates
+     * instead of being dropped. A lone leading word that may be the contact's first name ("Rocío Pérez") still is not.
+     *
+     * @return list<array{projectId: int, project: string, proposedName: string}>
+     */
+    public function candidates(string $name): array
+    {
+        $candidates = [];
+        foreach ($this->bestMatches($name) as $match) {
+            if (! $match['firstNameRisk'] && ! isset($candidates[$match['id']])) {
+                $candidates[$match['id']] = [
+                    'projectId' => $match['id'], 'project' => $match['name'],
+                    'proposedName' => $this->withoutFragment($name, $match['start'], $match['end']),
+                ];
+            }
+        }
+
+        return array_values($candidates);
+    }
+
+    /** @return list<array{id: int, name: string, words: list<string>, requiresReview: bool, firstNameRisk: bool, start: int, end: int}> */
+    private function bestMatches(string $name): array
+    {
         $tokens = $this->tokens($name);
         $significant = array_values(array_filter(array_keys($tokens), fn (int $index): bool => ! in_array($tokens[$index]['word'], self::GENERIC_WORDS, true)));
         $words = array_map(fn (int $index): string => $tokens[$index]['word'], $significant);
@@ -72,13 +112,13 @@ final class LeadNameProjectMatcher
                 // Una primera palabra suelta puede ser el nombre de pila del contacto, salvo proyecto único confirmado explícitamente.
                 $isExactProjectOnly = $project['allowProjectOnly'] && $first === 0 && count($tokens) === $length && $position === 0;
                 $match = $project;
-                $match['requiresReview'] = $project['requiresReview']
-                    || (! $isExactProjectOnly && $length === 1 && $position === 0 && $first === $significant[$position]);
+                $match['firstNameRisk'] = ! $isExactProjectOnly && $length === 1 && $position === 0 && $first === $significant[$position];
+                $match['requiresReview'] = $project['requiresReview'] || $match['firstNameRisk'];
                 $matches[] = $match + ['start' => $tokens[$first]['start'], 'end' => $tokens[$significant[$position + $length - 1]]['end']];
             }
         }
 
-        $best = array_values(array_filter($matches, static function (array $match) use ($matches): bool {
+        return array_values(array_filter($matches, static function (array $match) use ($matches): bool {
             foreach ($matches as $other) {
                 if (count($other['words']) > count($match['words'])
                     && $other['start'] <= $match['start'] && $other['end'] >= $match['end']
@@ -89,20 +129,6 @@ final class LeadNameProjectMatcher
 
             return true;
         }));
-
-        if (count($best) !== 1 || $best[0]['requiresReview']) {
-            return [
-                'projectId' => null, 'project' => implode(' | ', array_unique(array_column($best, 'name'))),
-                'proposedName' => $name, 'ambiguous' => $best !== [],
-            ];
-        }
-
-        $match = $best[0];
-
-        return [
-            'projectId' => $match['id'], 'project' => $match['name'],
-            'proposedName' => $this->withoutFragment($name, $match['start'], $match['end']), 'ambiguous' => false,
-        ];
     }
 
     /** @return list<array{word: string, start: int, end: int}> */
