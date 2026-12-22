@@ -6,6 +6,7 @@ import { ArrowLeft, Eye, EyeOff, History, RotateCcw, Save, Send } from "lucide-r
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { LandingCardPreview } from "@/components/admin/LandingV11Fields";
+import { LandingPreviewPane } from "@/components/admin/LandingPreviewPane";
 import {
   DocumentsSection, FeaturesSection, IdentitySection, inputClass, LocationSection, MediaSection, PublicationSection, StatusSection, type SectionProps,
 } from "@/components/admin/web/WebEditorSections";
@@ -73,6 +74,8 @@ export default function WebProjectEditor({ projectId, previewSlot, initialPrevie
   const [active, setActive] = useState<EditorSectionId>("identity");
   const [previewOpen, setPreviewOpen] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
+  // La vista previa pide su token con la URL guardada (borrador o publicada), no con la que se está tipeando.
+  const [savedSlug, setSavedSlug] = useState("");
   const [selectedPath, setSelectedPath] = useState<string>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [versions, setVersions] = useState<{ legacy: boolean; items: LandingVersion[] } | null>(null);
@@ -84,7 +87,9 @@ export default function WebProjectEditor({ projectId, previewSlot, initialPrevie
 
   const apply = useCallback((result: LandingEditorData) => {
     setPublished(result.data);
-    setProject(editableProject(result));
+    const editable = editableProject(result);
+    setProject(editable);
+    setSavedSlug(editable?.slug ?? "");
     setAssets(result.assets);
     setMeta(result.meta ?? null);
     setLegacy(!result.meta);
@@ -187,7 +192,9 @@ export default function WebProjectEditor({ projectId, previewSlot, initialPrevie
     const result = await saveDraft(projectId, landingPayload(project));
     if (result.legacy && result.data) { apply({ data: result.data, assets }); return `Cambios guardados en la web. ${liveNotice}`; }
     // El servidor normaliza (por ejemplo status_label); se edita lo que guardó.
-    setProject(editableProject({ data: published, draft: result.draft }));
+    const saved = editableProject({ data: published, draft: result.draft });
+    setProject(saved);
+    setSavedSlug(saved?.slug ?? "");
     setMeta(result.meta); setDirty(false);
     return "Borrador guardado. La web publicada no cambia hasta que publiques.";
   });
@@ -285,7 +292,10 @@ export default function WebProjectEditor({ projectId, previewSlot, initialPrevie
   };
   const preview = typeof previewSlot === "function"
     ? previewSlot({ projectId, refreshKey, selectedPath, focusField: focus })
-    : previewSlot ?? <LandingCardPreview project={project} />;
+    // EVP-340: la landing real en modo borrador; sin URL (slug) o con una API sin borradores, la tarjeta de siempre.
+    : previewSlot ?? (savedSlug && !legacy
+      ? <LandingPreviewPane key={savedSlug} projectId={projectId} refreshKey={refreshKey} selectedPath={selectedPath} onSelect={focus} />
+      : <LandingCardPreview project={project} />);
 
   return <div ref={rootRef} className="mx-auto max-w-[96rem] space-y-4">
     <header className="flex flex-wrap items-end justify-between gap-3">
