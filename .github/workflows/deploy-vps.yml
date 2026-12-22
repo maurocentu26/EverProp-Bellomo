@@ -27,6 +27,7 @@ on:
           - deploy
           - rollback
           - status
+          - qa-capacity
           - qa-data
           - qa-runtime
           - qa-ingress
@@ -129,7 +130,7 @@ jobs:
             *) echo '::error::Entorno inválido.'; exit 1 ;;
           esac
           case "$ACTION" in
-            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-release) ;;
+            plan|deploy|rollback|status|qa-capacity|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-release) ;;
             *) echo '::error::Acción inválida.'; exit 1 ;;
           esac
           case "$TARGET" in
@@ -152,7 +153,14 @@ jobs:
             exit 1
           fi
 
-          if [[ "$ACTION" == qa-* ]] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
+          CAPACITY_REF=refs/heads/codex/evp331-vps-capacity
+          if [ "$ACTION" = "qa-capacity" ] || [ "$GITHUB_REF" = "$CAPACITY_REF" ]; then
+            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || [ "$ACTION" != "qa-capacity" ] ||
+                [ "$GITHUB_REF" != "$CAPACITY_REF" ] || [ "$ENV" != "staging" ] || [ "$TARGET" != "all" ]; then
+              echo '::error::La rama de diagnóstico solo admite la medición de capacidad en staging.'
+              exit 1
+            fi
+          elif [[ "$ACTION" == qa-* ]] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
               [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ] || [ "$TARGET" != "all" ]; }; then
             echo '::error::Las acciones de QA requieren la rama candidata, staging y destino all.'
             exit 1
@@ -283,6 +291,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=everprop-panel-${{ env.DEPLOY_ENV }}
 
       - name: Empaquetar kit, código e imágenes precompiladas
+        if: env.ACTION != 'qa-capacity'
         run: |
           mkdir -p /tmp/artifacts
           if [[ "$ACTION" == qa-fixtures || "$ACTION" == qa-release ]]; then
@@ -329,7 +338,36 @@ jobs:
           printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
 
+      - name: Medir capacidad del VPS sin subir artefactos
+        if: env.ACTION == 'qa-capacity'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -o ConnectionAttempts=2 "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          export LC_ALL=C
+          date -u +'%Y-%m-%dT%H:%M:%SZ'
+          df -Ph / /tmp /opt/everprop-staging
+          df -Pi / /tmp /opt/everprop-staging
+
+          if docker_root=$(timeout 10s sudo -n docker info --format '{{.DockerRootDir}}'); then
+            df -Ph -- "$docker_root"
+            df -Pi -- "$docker_root"
+            timeout 20s sudo -n docker system df || echo 'El desglose de Docker superó el límite o no está disponible.'
+          fi
+
+          for dir in /opt/everprop-staging/releases /opt/everprop-staging/backups /tmp/everprop-deploy-staging /tmp/everprop-staging-qa-release; do
+            if [[ -d "$dir" ]]; then
+              timeout 10s sudo -n nice -n 19 du -shx -- "$dir" || echo "No se pudo medir $dir dentro del límite."
+            fi
+          done
+          REMOTE
+
       - name: Subir artefactos y ejecutar remote-deploy.sh en el VPS
+        if: env.ACTION != 'qa-capacity'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
