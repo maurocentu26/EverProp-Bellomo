@@ -557,11 +557,15 @@ final class AgentTurnTest extends TestCase
             ScriptedLlm::tool('solicitar_visita', ['project_id' => $project, 'preferred_slots' => [$this->visitSlot()]]),
             ScriptedLlm::text('¿Me pasás un teléfono o un correo para solicitar la visita?'),
             ScriptedLlm::text('La visita para la unidad 998 quedó confirmada el 28/11 a las 17:45.'),
+            ScriptedLlm::text('El horario de mañana para la visita es 16:35.'),
         ]);
 
         $this->visitorSays($f, 'Me gustaría visitar Santa Emilia, sin elegir un lote todavía.');
         $this->assertSame('¿Me pasás un teléfono o un correo para solicitar la visita?', last($this->visible($f)));
         $this->visitorSays($f, 'Mañana a la mañana me queda cómodo. ¿Qué más te hace falta?');
+
+        $this->assertSame('¿A qué hora te queda bien la visita?', last($this->visible($f)));
+        $this->visitorSays($f, 'Mi correo para la visita es visitante@example.invalid.');
 
         $this->assertSame('¿A qué hora te queda bien la visita?', last($this->visible($f)));
         $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);

@@ -132,15 +132,21 @@ final class AgentCoordinator
             }
             [$text, $violations] = $this->screen($text, $context, $trace);
             $clarification = $trace['visit_clarification'] ?? null;
-            if ($confirmed === null && $clarification === null && $violations !== []
+            if ($confirmed === null && $clarification === null
                 && $context->channelType === 'WEB_CHAT' && $context->handoff === null) {
-                $fallback = $trace['tools'] === []
-                    ? $this->visitFollowUpQuestion($context)
+                $askVisitHour = $trace['tools'] === [] && $this->visitHourPending($context);
+                $fallback = $askVisitHour
+                    ? '¿A qué hora te queda bien la visita?'
                     : ($violations === ['UNSUPPORTED_FACT'] ? $this->projectSurfaceReply($context, $trace['facts'] ?? []) : null);
                 if ($fallback !== null) {
                     [$checked, $fallbackViolations] = $this->screen($fallback, $context, $trace);
                     if ($checked !== '' && $fallbackViolations === []) {
-                        $trace['rejected_guard'] = $violations;
+                        if ($violations !== []) {
+                            $trace['rejected_guard'] = $violations;
+                        }
+                        if ($askVisitHour) {
+                            $trace['visit_hour_pending'] = true;
+                        }
                         [$text, $violations] = [$checked, []];
                     }
                 }
@@ -571,12 +577,14 @@ final class AgentCoordinator
         return "En {$name} hay lotes de {$range} m².";
     }
 
-    private function visitFollowUpQuestion(ToolContext $context): ?string
+    private function visitHourPending(ToolContext $context): bool
     {
-        $latest = Str::ascii($this->clientMessages($context)[0] ?? '');
-        if (! preg_match('/^\s*(?:(?:hoy|manana)\s+)?(?:a|por)\s+la\s+(?:manana|tarde|noche)\b/iu', $latest)
-            || preg_match('/\d/', $latest)) {
-            return null;
+        $latest = trim($this->clientMessages($context)[0] ?? '');
+        $approximateHour = preg_match('/^(?:(?:hoy|manana)\s+)?(?:a|por)\s+la\s+(?:manana|tarde|noche)\b/i', Str::ascii($latest))
+            && ! preg_match('/\d|\b(?:cancel\w*|asesor|precio|cuesta|disponib\w*)\b/iu', $latest);
+        $email = (string) preg_replace('/^(?:mi\s+(?:correo|e-?mail)(?:\s+para\s+la\s+visita)?(?:\s+es|\s*:)\s*)/iu', '', $latest);
+        if (! $approximateHour && filter_var(rtrim($email, '.'), FILTER_VALIDATE_EMAIL) === false) {
+            return false;
         }
 
         // Recover only from the bot's reply to the immediately preceding visitor turn of this control epoch.
@@ -588,8 +596,9 @@ final class AgentCoordinator
             ->where('control_epoch', $context->epoch)->where('input_sequence', '=', $previousInput)
             ->where('status', 'SUCCEEDED')->where('decision', 'REPLY')->orderByDesc('id')->value('trace_json');
 
-        return (json_decode((string) $previousTrace, true)['visit_details_missing'] ?? false)
-            ? '¿A qué hora te queda bien la visita?' : null;
+        $previous = json_decode((string) $previousTrace, true);
+
+        return ($previous['visit_hour_pending'] ?? false) || ($approximateHour && ($previous['visit_details_missing'] ?? false));
     }
 
     /**
