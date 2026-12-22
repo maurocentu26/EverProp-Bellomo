@@ -137,7 +137,7 @@ final class AgentCoordinator
                 $askVisitHour = $trace['tools'] === [] && $this->visitHourPending($context);
                 $fallback = $askVisitHour
                     ? '¿A qué hora te queda bien la visita?'
-                    : ($violations === ['UNSUPPORTED_FACT'] ? $this->projectSurfaceReply($context, $trace['facts'] ?? []) : null);
+                    : ($violations === ['UNSUPPORTED_FACT'] ? $this->projectSurfaceReply($context, $trace) : null);
                 if ($fallback !== null) {
                     [$checked, $fallbackViolations] = $this->screen($fallback, $context, $trace);
                     if ($checked !== '' && $fallbackViolations === []) {
@@ -550,11 +550,12 @@ final class AgentCoordinator
         return $places === [] ? $text : 'En el catálogo figuran publicaciones en '.implode(', ', $places).'.';
     }
 
-    /** @param list<array<string, mixed>> $facts */
-    private function projectSurfaceReply(ToolContext $context, array $facts): ?string
+    /** @param array<string, mixed> $trace */
+    private function projectSurfaceReply(ToolContext $context, array &$trace): ?string
     {
         $fold = static fn (string $text): string => strtolower(Str::ascii($text));
-        $messages = array_map($fold, $this->clientMessages($context));
+        $clientMessages = $this->clientMessages($context);
+        $messages = array_map($fold, $clientMessages);
         $latest = $messages[0] ?? '';
         $surface = '/\b(?:superficies?|metros cuadrados|m2|miden|medidas?)\b/';
         if ((! preg_match($surface, $latest) && (! preg_match('/\brangos?\b/', $latest) || ! preg_match($surface, $messages[1] ?? '')))
@@ -562,10 +563,28 @@ final class AgentCoordinator
             return null;
         }
 
+        $mentions = static fn (string $name): bool => $name !== ''
+            && preg_match('/(?<![a-z0-9])'.preg_quote($fold($name), '/').'(?![a-z0-9])/', $latest) === 1;
+        // Both questions must name whole projects, without a unit or category carried over from the previous turn.
+        $projectFollowup = '/\A\s*(?:y\s+)?(?:en|para)\s+([^,¿?!\r\n]{2,160}?)\s*(?:[,;]\s*|\s+)¿?\s*qu[eé]\s+rangos?\s+(?:de\s+superficies?\s+)?tienen?\s*[?.!]*\z/iu';
+        $previousRange = '/\A\s*¿?\s*entre\s+qu[eé]\s+superficies?\s+(?:van|oscilan)\s+en\s+([^,¿?!\r\n]{2,160}?)\s*[?.!]*\z/iu';
+        if ($trace['tools'] === [] && preg_match($projectFollowup, $clientMessages[0] ?? '', $match) === 1
+            && preg_match($previousRange, $clientMessages[1] ?? '', $previous) === 1) {
+            $catalogue = app(WidgetProjectCards::class);
+            $project = $catalogue->uniqueNamedProject($context->tenantId, trim($match[1]));
+            if ($project !== null && $catalogue->uniqueNamedProject($context->tenantId, trim($previous[1])) !== null) {
+                $input = ['project_id' => $project['id'], 'category' => 'LOT'];
+                $result = $this->tools->execute($context, 'buscar_propiedades', $input);
+                $trace['tools'][] = ['name' => 'buscar_propiedades', 'ok' => $result['ok'],
+                    'code' => $result['error']['code'] ?? null, 'replayed' => false, 'persisted' => false];
+                $this->collectFacts('buscar_propiedades', $input, $result, $trace);
+            }
+        }
+
         $projects = [];
-        foreach ($facts as $fact) {
+        foreach ($trace['facts'] ?? [] as $fact) {
             $name = trim((string) ($fact['project'] ?? ''));
-            if ($name === '' || ! preg_match('/(?<![a-z0-9])'.preg_quote($fold($name), '/').'(?![a-z0-9])/', $latest)) {
+            if (! $mentions($name)) {
                 continue;
             }
             $projects[$name] ??= [];

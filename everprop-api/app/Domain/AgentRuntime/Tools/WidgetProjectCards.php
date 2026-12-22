@@ -37,6 +37,14 @@ final class WidgetProjectCards
         return array_values($this->references($tenantId, $rows));
     }
 
+    /** @return array{id: string, name: string}|null */
+    public function uniqueNamedProject(int $tenantId, string $name): ?array
+    {
+        $rows = $this->query($tenantId)->where('p.name', $name)->limit(2)->get(['p.public_id', 'p.name', 'l.slug']);
+
+        return $rows->count() === 1 ? ($this->references($tenantId, $rows)[$rows->first()->public_id] ?? null) : null;
+    }
+
     /**
      * @param  list<string>  $requested
      * @return list<string>

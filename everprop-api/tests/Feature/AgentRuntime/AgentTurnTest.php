@@ -3197,10 +3197,13 @@ final class AgentTurnTest extends TestCase
                 ]);
             }
         }
+        $otherTenant = (int) DB::table('properties')->where('public_id', $f['foreign'])->value('tenant_id');
+        [$otherProject] = $this->visitProject($otherTenant, 'Molinos Sintético');
+        DB::table('properties')->where('public_id', $f['foreign'])->update(['project_id' => $otherProject, 'area_m2' => 9999]);
+
         $this->llm([
             ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
             ScriptedLlm::text('En Arenales Sintético hay lotes de 420 a 680 m².'),
-            ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
             ScriptedLlm::text('En Molinos Sintético hay lotes de 360 a 540 m².'),
             ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
             ScriptedLlm::text('En Molinos Sintético hay lotes de 177 a 902 m².'),
@@ -3211,10 +3214,42 @@ final class AgentTurnTest extends TestCase
         $this->visitorSays($f, 'Y en Molinos Sintético, ¿qué rango tienen?');
         $this->assertSame('En Molinos Sintético hay lotes de 420 a 680 m².', last($this->visible($f)));
         $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(['buscar_propiedades'], array_column($this->trace($f)['tools'], 'name'));
 
         $this->visitorSays($f, '¿Qué superficies y precios tienen en Molinos Sintético?');
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
         $this->assertStringNotContainsString('177', last($this->visible($f)));
+    }
+
+    public function test_a_missing_lookup_does_not_supply_lot_ranges_for_specific_units_other_categories_or_ambiguous_projects(): void
+    {
+        $rangeQuestion = '¿Entre qué superficies van en Arenales Sintético?';
+        foreach ([
+            ['Y en Molinos Sintético MO-31, ¿qué rango tienen?', $rangeQuestion, false],
+            ['Y en Molinos Sintético, ¿qué rango tienen los departamentos?', $rangeQuestion, false],
+            ['Y en Molinos Sintético, ¿qué rango tienen?', $rangeQuestion, true],
+            ['Y en Molinos Sintético, ¿qué rango tienen?', '¿Qué superficies tienen los departamentos en Arenales Sintético?', false],
+        ] as [$question, $previous, $ambiguous]) {
+            $f = $this->fixture();
+            $tenant = (int) $f['tenant']->id;
+            $this->visitProject($tenant, 'Arenales Sintético');
+            [$project] = $this->visitProject($tenant, 'Molinos Sintético');
+            DB::table('properties')->where('public_id', $f['priced'])->update(['project_id' => $project, 'area_m2' => 420]);
+            if ($ambiguous) {
+                $this->visitProject($tenant, 'Molinos Sintético');
+            }
+            $this->llm([
+                ScriptedLlm::text('¿Qué proyecto te interesa?'),
+                ScriptedLlm::text('En Molinos Sintético hay lotes de 177 a 902 m².'),
+            ]);
+
+            $this->visitorSays($f, $previous);
+            $this->visitorSays($f, $question);
+
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+            $this->assertSame([], $this->trace($f)['tools']);
+            $this->assertStringNotContainsString('420', last($this->visible($f)));
+        }
     }
 
     public function test_catalog_fidelity_preserves_empty_foreign_and_unverified_attribute_abstentions(): void
