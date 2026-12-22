@@ -131,16 +131,65 @@ test("a widget run meters its checkout, transfers and cached browser before any 
   assert.match(gate, /widget_artifact_bytes=\$\(\(widget_kit_bytes \+ pack_bytes\)\)/);
   assert.match(gate, /git ls-tree -rl "\$source_revision"/);
   assert.match(gate, /browser_check="\s*'\$browser_digest'"/);
-  assert.match(gate, /widget_scratch_bytes=.*\(8 \+ 108\) \* 1024 \* 1024/);
+  assert.match(gate, /widget_scratch_bytes=.*\(8 \+ 98\) \* 1024 \* 1024/);
   const browserSetup = fs.readFileSync(new URL("./staging-gemini-chromium.sh", import.meta.url), "utf8");
   const widget = fs.readFileSync(new URL("./staging-gemini-widget.sh", import.meta.url), "utf8");
   assert.match(widget, /configure_staging_qa_chromium "\$kit" "\$web_network" "\$ca" true/);
-  assert.match(widget, /exec \{browser_node_fd\}<"\/proc\/\$browser_pid\/root\/usr\/local\/bin\/node"/);
-  assert.match(widget, /docker_local cp "\$browser_id:\/qa\/node_modules\/playwright-core" "\$attempt\/host\/node_modules\/playwright-core"/);
-  assert.match(widget, /import \{ chromium as remote \} from "playwright-core"/);
-  assert.doesNotMatch(widget, /docker_local cp "\$browser_id:\/qa\/node_modules"/);
-  assert.doesNotMatch(widget, /docker_local cp .*\/usr\/local\/bin\/node/);
+  assert.match(widget, /exec \{browser_root_fd\}<"\/proc\/\$browser_pid\/root"/);
+  assert.match(widget, /exec \{browser_node_fd\}<"\$browser_root\/usr\/local\/bin\/node"/);
+  assert.match(widget, /exec \{browser_client_fd\}<"\$browser_root\/qa\/node_modules\/playwright-core"/);
+  assert.match(widget, /await import\(pathToFileURL\(process\.env\.E2E_GEMINI_BROWSER_CLIENT\)\)/);
+  assert.match(widget, /"\$node" --preserve-symlinks "\$runner" --run /);
+  assert.doesNotMatch(widget, /docker_local cp /);
+  assert.ok(widget.indexOf('"$node" --preserve-symlinks "$attempt/host/browser.mjs"') < widget.indexOf("qa_case_reserved"));
   assert.ok(browserSetup.indexOf('[[ $cached_only != true ]]') < browserSetup.indexOf("docker --host"));
+});
+
+test("widget rejects a changed browser or an unexpected mount before exposing the pinned client", (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-widget-browser-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const widget = fs.readFileSync(new URL("./staging-gemini-widget.sh", import.meta.url), "utf8");
+  const verification = widget.slice(widget.indexOf("browser_identity="), widget.indexOf('node="$attempt/host/node"'))
+    .replace('"/proc/$browser_pid/root"', '"$QA_TEST_BROWSER_ROOT"');
+  const root = path.join(directory, "root");
+  fs.mkdirSync(path.join(root, "usr/local/bin"), { recursive: true });
+  fs.mkdirSync(path.join(root, "qa/node_modules/playwright-core"), { recursive: true });
+  fs.writeFileSync(path.join(root, "usr/local/bin/node"), "fixture");
+  const browser = "b".repeat(64);
+  const image = "sha256:" + "c".repeat(64);
+  const identity = `${browser}|true|0|1|127.0.0.1|42|2026-12-22T13:00:00Z|true|${image}|/qa/ca.pem /qa/fixture-ca.pem `;
+  const run = (name, initial, after) => {
+    const attempt = path.join(directory, name);
+    fs.mkdirSync(attempt);
+    return spawnSync("bash", ["-c", `
+      set -euo pipefail
+      die() { printf '%s\\n' "$*" >&2; exit 1; }
+      browser_id="$QA_TEST_ID"
+      qa_browser_image_id="$QA_TEST_IMAGE"
+      attempt="$QA_TEST_ATTEMPT"
+      docker_local() {
+        if [[ -e "$attempt/observed" ]]; then
+          printf '%s\\n' "$QA_TEST_AFTER"
+        else
+          touch "$attempt/observed"
+          printf '%s\\n' "$QA_TEST_INITIAL"
+        fi
+      }
+      ${verification}
+    `], {
+      encoding: "utf8", env: { ...process.env, QA_TEST_BROWSER_ROOT: root, QA_TEST_ID: browser, QA_TEST_IMAGE: image,
+        QA_TEST_ATTEMPT: attempt, QA_TEST_INITIAL: initial, QA_TEST_AFTER: after },
+    });
+  };
+  assert.equal(run("same", identity, identity).status, 0);
+  const replaced = run("restarted", identity, identity.replace("13:00:00", "13:00:01"));
+  assert.equal(replaced.status, 1);
+  assert.match(replaced.stderr, /navegador cambió/);
+  assert.equal(fs.existsSync(path.join(directory, "restarted/host/node")), false);
+  const mounted = run("mount", identity + "/qa/node_modules ", identity);
+  assert.equal(mounted.status, 1);
+  assert.match(mounted.stderr, /montaje inesperado/);
+  assert.equal(fs.existsSync(path.join(directory, "mount/host")), false);
 });
 
 test("widget materializes only the runner and corpus from the exact revision without a remote", (t) => {

@@ -432,9 +432,8 @@ jobs:
               checkout_bytes=$(git ls-tree -rl "$source_revision" -- everprop-api/tests/e2e evals/cases .gitattributes .gitignore everprop-api/.gitattributes everprop-api/.gitignore | awk '$2=="blob" && $4~/^[0-9]+$/ {n+=4096*(int(($4+4095)/4096)+1)} END {printf "%.0f", n}')
               [[ "$checkout_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
               # A second pack, checkout and Git metadata, plus Playwright, DB growth and screenshots.
-              # The runner pins Node from the verified browser image rather than copying its 119 MiB binary.
-              # Copying only playwright-core removes over 5 MB from the pinned image's client files.
-              widget_scratch_bytes=$((pack_bytes + checkout_bytes + (8 + 108) * 1024 * 1024))
+              # Node and playwright-core are read from the verified image. The client copy measured 13.7 MB.
+              widget_scratch_bytes=$((pack_bytes + checkout_bytes + (8 + 98) * 1024 * 1024))
               browser_digest=$(sha256sum deploy/vps/staging-gemini-browser.Dockerfile | cut -d ' ' -f1)
               [[ "$browser_digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
               browser_check=" '$browser_digest'"

@@ -2,7 +2,7 @@
 
 # Shared browser configuration for the HTTPS check and widget run.
 configure_staging_qa_chromium() {
-    local browser_kit=$1 network=$2 certificate=$3 cached_only=${4:-false} digest
+    local browser_kit=$1 network=$2 certificate=$3 cached_only=${4:-false} digest image_identity
     digest=$(sha256sum "$browser_kit/staging-gemini-browser.Dockerfile")
     digest=${digest%% *}
     qa_browser_image="everprop-staging-e2e-browser:${digest:0:16}"
@@ -12,7 +12,10 @@ configure_staging_qa_chromium() {
             --label "everprop.qa.browser.dockerfile=$digest" -t "$qa_browser_image" - \
             < "$browser_kit/staging-gemini-browser.Dockerfile"
     fi
-    [[ $(docker_local image inspect --format '{{index .Config.Labels "everprop.qa.browser.dockerfile"}}|{{.Config.User}}' "$qa_browser_image") == "$digest|node" ]] ||
+    image_identity=$(docker_local image inspect --format '{{.Id}}|{{index .Config.Labels "everprop.qa.browser.dockerfile"}}|{{.Config.User}}' "$qa_browser_image") ||
+        die 'no se pudo acreditar la imagen del navegador de QA'
+    qa_browser_image_id=${image_identity%%|*}
+    [[ $qa_browser_image_id =~ ^sha256:[a-f0-9]{64}$ && $image_identity == "$qa_browser_image_id|$digest|node" ]] ||
         die 'la imagen del navegador no coincide con la configuración de QA'
 
     qa_browser_options=(--rm --init --pull never --network "$network" --read-only --cap-drop ALL

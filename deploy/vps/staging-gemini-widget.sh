@@ -61,28 +61,40 @@ source "$kit/staging-gemini-chromium.sh"
 configure_staging_qa_chromium "$kit" "$web_network" "$ca" true
 browser_id=$(docker_local run -d "${qa_browser_options[@]}" \
     --mount "type=bind,source=$fixture_ca,target=/qa/fixture-ca.pem,readonly" \
-    "$qa_browser_image" sh -ec "$qa_browser_entry" chromium \
+    "$qa_browser_image_id" sh -ec "$qa_browser_entry" chromium \
     node /qa/node_modules/playwright/cli.js run-server --host 0.0.0.0 --port 3000)
 [[ $browser_id =~ ^[0-9a-f]{64}$ ]] || die 'no se pudo iniciar Chromium privado'
-browser_identity='{{.State.Running}}|{{len .HostConfig.PortBindings}}|{{len .NetworkSettings.Networks}}|{{(index .NetworkSettings.Networks "everprop-staging-e2e-web").IPAddress}}|{{.State.Pid}}|{{.HostConfig.ReadonlyRootfs}}|{{.Config.Image}}'
+browser_identity='{{.Id}}|{{.State.Running}}|{{len .HostConfig.PortBindings}}|{{len .NetworkSettings.Networks}}|{{(index .NetworkSettings.Networks "everprop-staging-e2e-web").IPAddress}}|{{.State.Pid}}|{{.State.StartedAt}}|{{.HostConfig.ReadonlyRootfs}}|{{.Image}}|{{range .Mounts}}{{.Destination}} {{end}}'
 identity=$(docker_local inspect --format "$browser_identity" "$browser_id")
-IFS='|' read -r running ports networks ip browser_pid readonly_root browser_image <<< "$identity"
-[[ $running == true && $ports == 0 && $networks == 1 && $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ &&
-    $browser_pid =~ ^[1-9][0-9]*$ && $readonly_root == true && $browser_image == "$qa_browser_image" ]] ||
+IFS='|' read -r inspected_id running ports networks ip browser_pid browser_started readonly_root browser_image browser_mounts <<< "$identity"
+[[ $inspected_id == "$browser_id" && $running == true && $ports == 0 && $networks == 1 && $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ &&
+    $browser_pid =~ ^[1-9][0-9]*$ && $browser_started != "" && $readonly_root == true && $browser_image == "$qa_browser_image_id" ]] ||
     die 'Chromium no corresponde a la red privada'
+read -r -a mount_destinations <<< "$browser_mounts"
+for mount in "${mount_destinations[@]}"; do
+    case "$mount" in
+        /tmp|/home/node|/dev/shm|/qa/ca.pem|/qa/fixture-ca.pem) ;;
+        *) die 'Chromium tiene un montaje inesperado' ;;
+    esac
+done
 
 mkdir "$attempt/host"
-# Keep the verified executable open without copying its 119 MiB to disk or depending on PID reuse.
-exec {browser_node_fd}<"/proc/$browser_pid/root/usr/local/bin/node" || die 'no se pudo abrir Node de la imagen verificada'
-[[ $(docker_local inspect --format "$browser_identity" "$browser_id") == "$identity" ]] || die 'el navegador cambió al abrir Node'
+# Open both from the same pinned read-only root before rechecking container identity.
+exec {browser_root_fd}<"/proc/$browser_pid/root" || die 'no se pudo abrir la raíz de Chromium'
+browser_root="/proc/$$/fd/$browser_root_fd"
+exec {browser_node_fd}<"$browser_root/usr/local/bin/node" || die 'no se pudo abrir Node de la imagen verificada'
+exec {browser_client_fd}<"$browser_root/qa/node_modules/playwright-core" || die 'no se pudo abrir el cliente de Chromium'
+[[ $(docker_local inspect --format "$browser_identity" "$browser_id") == "$identity" ]] || die 'el navegador cambió al abrir Node y Playwright'
 ln -s "/proc/$$/fd/$browser_node_fd" "$attempt/host/node"
-mkdir "$attempt/host/node_modules"
-docker_local cp "$browser_id:/qa/node_modules/playwright-core" "$attempt/host/node_modules/playwright-core"
 node="$attempt/host/node"
 export PATH="$attempt/host:$PATH"
 export E2E_GEMINI_BROWSER_ENDPOINT="ws://$ip:3000/"
+export E2E_GEMINI_BROWSER_CLIENT="/proc/$$/fd/$browser_client_fd/index.mjs"
 cat > "$attempt/host/browser.mjs" <<'JS'
-import { chromium as remote } from "playwright-core";
+import { pathToFileURL } from "node:url";
+
+const { chromium: remote } = await import(pathToFileURL(process.env.E2E_GEMINI_BROWSER_CLIENT));
+if (typeof remote?.connect !== "function") throw new Error("QA_BROWSER_CLIENT_INVALID");
 
 function routeName(rawUrl) {
   const url = new URL(rawUrl);
@@ -129,6 +141,7 @@ export const chromium = {
   },
 };
 JS
+"$node" --preserve-symlinks "$attempt/host/browser.mjs" || die 'no se pudo importar el cliente verificado de Chromium'
 curl --noproxy '*' --silent --show-error --fail --retry 5 --retry-connrefused --retry-delay 1 --max-time 3 \
     --output /dev/null "http://$ip:3000/json"
 
@@ -196,7 +209,7 @@ else
         die 'este caso ya tiene un intento para la revisión. Revisar su informe y consumo antes de repetir.'
 fi
 result=0
-timeout "$run_timeout" "$node" "$runner" --run "${case_args[@]}" || result=$?
+timeout "$run_timeout" "$node" --preserve-symlinks "$runner" --run "${case_args[@]}" || result=$?
 after=$(generation) || die 'no se pudo verificar el runtime al finalizar'
 [[ $before == "$after" ]] || die 'el runtime de QA cambió durante la corrida'
 
