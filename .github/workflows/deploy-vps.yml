@@ -336,6 +336,7 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           QA_RELEASE_RESERVE_BYTES: ${{ vars.QA_RELEASE_RESERVE_BYTES }}
           QA_RELEASE_CONTAINERD_ROOT: ${{ vars.QA_RELEASE_CONTAINERD_ROOT }}
+          QA_REVIEW_RECIPIENT_CERT: ${{ vars.QA_REVIEW_RECIPIENT_CERT }}
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
           case "$ACTION" in
@@ -348,6 +349,14 @@ jobs:
             SCP_OPTS+=(-o ConnectionAttempts=2)
           fi
           DEST="${VPS_USER}@${VPS_HOST}"
+
+          if [ "$ACTION" = "qa-widget-report" ]; then
+            set -o pipefail
+            [[ -n "$QA_REVIEW_RECIPIENT_CERT" && "$QA_REVIEW_RECIPIENT_CERT" != *"PRIVATE KEY"* ]] ||
+              { echo '::error::Se requiere el certificado público RSA del revisor de QA en staging.'; exit 1; }
+            printf '%s\n' "$QA_REVIEW_RECIPIENT_CERT" | openssl x509 -out /tmp/artifacts/review-recipient.pem
+            printf '%s\n' 'QA' | bash deploy/vps/staging-gemini-review-cms.sh /tmp/artifacts/review-recipient.pem >/dev/null
+          fi
 
           if [ "$ACTION" = "qa-release" ]; then
             set -o pipefail
@@ -412,6 +421,7 @@ jobs:
               ARGS="$QA_WIDGET_REVISION $QA_WIDGET_CASE $WORK/qa-source.pack"
               ;;
             qa-widget-report)
+              scp "${SCP_OPTS[@]}" /tmp/artifacts/review-recipient.pem "$DEST:$WORK/review-recipient.pem"
               RUN_SCRIPT=deploy/vps/staging-gemini-widget-report.sh
               ARGS="$QA_WIDGET_REVISION $WORK $QA_WIDGET_CASE"
               ;;
@@ -441,15 +451,15 @@ jobs:
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash $RUN_SCRIPT $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tail -n +1 -f --pid=\$(cat run.pid) run.log && grep -qx EXIT=0 run.log"
           if [ "$ACTION" = "qa-widget-report" ]; then
-            scp "${SCP_OPTS[@]}" "$DEST:$WORK/review.tar.gz" /tmp/artifacts/review.tar.gz
-            ssh "${SSH_OPTS[@]}" "$DEST" "rm -f '$WORK/review.tar.gz'"
+            scp "${SCP_OPTS[@]}" "$DEST:$WORK/review.tar.gz.cms" /tmp/artifacts/review.tar.gz.cms
+            ssh "${SSH_OPTS[@]}" "$DEST" "rm -f '$WORK/review.tar.gz.cms'"
           fi
 
-      - name: Conservar el informe sintético para revisión
+      - name: Conservar el informe cifrado para revisión
         if: env.ACTION == 'qa-widget-report'
         uses: actions/upload-artifact@v4
         with:
-          name: bellomito-staging-widget-review
-          path: /tmp/artifacts/review.tar.gz
+          name: bellomito-staging-widget-review-encrypted
+          path: /tmp/artifacts/review.tar.gz.cms
           if-no-files-found: error
           retention-days: 14

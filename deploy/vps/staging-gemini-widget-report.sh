@@ -53,9 +53,11 @@ done
 
 archive=$(mktemp "$work/.review.XXXXXXXX")
 trap 'rm -f -- "$archive"' EXIT
-tar -C "$report_dir" -czf "$archive" -- "${files[@]}"
+tar -C "$report_dir" -czf - -- "${files[@]}" |
+    bash "$kit/staging-gemini-review-cms.sh" "$destination/review-recipient.pem" >"$archive"
 owner=$(stat -c %u -- "$destination")
 group=$(stat -c %g -- "$destination")
-[[ ! -e $destination/review.tar.gz && ! -L $destination/review.tar.gz ]] || die 'ya existe un archivo en el destino'
-install -o "$owner" -g "$group" -m 0600 -- "$archive" "$destination/review.tar.gz"
+[[ ! -e $destination/review.tar.gz.cms && ! -L $destination/review.tar.gz.cms ]] ||
+    die 'ya existe un archivo en el destino'
+install -o "$owner" -g "$group" -m 0600 -- "$archive" "$destination/review.tar.gz.cms"
 printf 'staging-qa-review ready revision=%s files=%s case=%s\n' "$revision" "${#files[@]}" "$case_id"

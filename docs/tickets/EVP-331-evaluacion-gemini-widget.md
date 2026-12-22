@@ -158,6 +158,18 @@ La búsqueda de catálogo ahora admite el filtro exacto de dormitorios y solo en
 
 `qa-release` instala el worker de casos con la misma imagen que la API, cinco archivos PHP de la revisión montados en solo lectura y el chequeo de salud del comando que ejecuta. El preflight verifica el hash de esos archivos, las redes y la base privada. Después de `qa-fixtures`, `qa-widget` admite FAIL-020 para comprobar la derivación por falta de documentos sin llamadas a Gemini. WIDGET-01 y WIDGET-02 requieren que FAIL-011 haya aprobado en la misma generación y reservan hasta USD 0,10 por caso. `qa-widget-report` recupera el informe del caso indicado y las capturas disponibles. Con la opción `auto`, el workflow sigue usando FAIL-011 para ejecutar y WIDGET-01 para exportar.
 
+La exportación requiere que `QA_REVIEW_RECIPIENT_CERT` contenga el certificado público RSA en PEM del revisor autorizado, configurado como variable del entorno `staging` en GitHub Actions. La clave privada queda bajo custodia del revisor. El VPS comprime el informe y las capturas directamente hacia OpenSSL 3 con AES-256-GCM y RSA-OAEP SHA-256. Actions publica únicamente `review.tar.gz.cms` en `bellomito-staging-widget-review-encrypted`.
+
+Para revisar el archivo, ejecutar en un directorio privado y abrir el resultado únicamente si OpenSSL termina correctamente.
+
+```sh
+umask 077
+openssl cms -decrypt -binary -inform DER -in review.tar.gz.cms \
+  -recip certificado-revisor.pem -inkey clave-revisor.pem -out review.tar.gz
+```
+
+En local se comprobó la exportación completa con un informe y una captura sintéticos. El revisor recuperó ambos archivos byte por byte. Un certificado ausente impidió exportar, y el descifrado rechazó otra clave y un archivo adulterado. La primera ejecución en Actions requiere el certificado del revisor configurado en staging.
+
 La revisión `96c136c` acreditó el worker y los fixtures en el VPS. FAIL-020 comprobó una falla de lectura y una derivación visible en escritorio y a 390 px, con cero llamadas a Gemini y cero entradas en el ledger. FAIL-011 también acreditó cero llamadas en ambos tamaños. [Worker activo](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/50917043261) · [Informe FAIL-020](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/50918360523) · [Informe FAIL-011](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/50918756216)
 
 WIDGET-01 pasó las comprobaciones automáticas con el worker nuevo. Completó tres turnos en los dos tamaños, conciliando diez llamadas por 4988 microdólares. La revisión humana permanece pendiente. [Corrida con Gemini](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/50919830095) · [Informe y capturas](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/50920143003)
