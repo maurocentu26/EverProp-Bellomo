@@ -64,6 +64,20 @@ final class ProductionEnvironmentTest extends TestCase
         }
     }
 
+    public function test_project_landing_drafts_forward_is_required_for_connections_check(): void
+    {
+        $this->artisan('everprop:production-check --connections')
+            ->expectsOutputToContain('OK Schema: project landing drafts');
+        DB::beginTransaction();
+        try {
+            DB::table('schema_versions')->where('version', '2026-12-22.001')->delete();
+            $this->artisan('everprop:production-check --connections')
+                ->expectsOutputToContain('FAIL Schema: project landing drafts')->assertFailed();
+        } finally {
+            DB::rollBack();
+        }
+    }
+
     public function test_simulation_routes_are_not_exposed(): void
     {
         foreach (['/setup-simulation-database', '/api/setup-simulation-database', '/api/v1/setup-simulation-database'] as $path) {

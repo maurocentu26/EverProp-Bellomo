@@ -476,7 +476,8 @@ final class ProjectLanding
             ->where('project_id', $project->id)
             ->first();
 
-        if ($landing !== null && is_string($landing->content) && str_contains($landing->content, $url)) {
+        // EVP-338: an unpublished draft still points at its files.
+        if ($landing !== null && str_contains($landing->content.($landing->draft_content ?? ''), $url)) {
             throw ValidationException::withMessages([
                 'url' => 'No podés eliminar un archivo que está siendo utilizado en la landing del proyecto.',
             ]);

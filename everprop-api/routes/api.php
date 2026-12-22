@@ -81,6 +81,12 @@ Route::middleware(['tenant', 'auth:sanctum', TouchLastActive::class])->group(fun
         Route::get('/web/projects', [ProjectLandingController::class, 'index']);
         Route::get('/projects/{project}/landing', [ProjectLandingController::class, 'show'])->whereUuid('project');
         Route::put('/projects/{project}/landing', [ProjectLandingController::class, 'update'])->whereUuid('project')->middleware('throttle:30,1');
+        Route::put('/projects/{project}/landing/draft', [ProjectLandingController::class, 'saveDraft'])->whereUuid('project')->middleware('throttle:30,1');
+        Route::delete('/projects/{project}/landing/draft', [ProjectLandingController::class, 'discardDraft'])->whereUuid('project')->middleware('throttle:30,1');
+        Route::post('/projects/{project}/landing/publish', [ProjectLandingController::class, 'publish'])->whereUuid('project')->middleware('throttle:30,1');
+        Route::get('/projects/{project}/landing/versions', [ProjectLandingController::class, 'versions'])->whereUuid('project');
+        Route::post('/projects/{project}/landing/versions/{version}/restore', [ProjectLandingController::class, 'restoreVersion'])->whereUuid('project')->whereNumber('version')->middleware('throttle:30,1');
+        Route::post('/projects/{project}/landing/preview-token', [ProjectLandingController::class, 'previewToken'])->whereUuid('project')->middleware('throttle:30,1');
         Route::get('/projects/{project}/landing/media', [ProjectLandingController::class, 'assets'])->whereUuid('project');
         Route::post('/projects/{project}/landing/media/upload-url', [ProjectLandingController::class, 'createUploadUrl'])->whereUuid('project')->middleware('throttle:30,1');
         Route::post('/projects/{project}/landing/media/confirm', [ProjectLandingController::class, 'confirmUpload'])->whereUuid('project')->middleware('throttle:30,1');
@@ -199,6 +205,7 @@ Route::middleware(['tenant', 'auth:sanctum', TouchLastActive::class])->group(fun
 
 Route::middleware('tenant')->group(function (): void {
     Route::get('/public/landing/projects', [ProjectLandingController::class, 'snapshot'])->middleware('throttle:120,1');
+    Route::get('/public/landing/preview', [ProjectLandingController::class, 'preview'])->middleware('throttle:60,1');
     Route::get('/public/projects', [PublicProjectController::class, 'index'])->name('public.projects.index');
     Route::get('/public/projects/{project}', [PublicProjectController::class, 'show'])->name('public.projects.show');
     Route::get('/public/properties', [PublicPropertyController::class, 'index'])->name('public.properties.index');

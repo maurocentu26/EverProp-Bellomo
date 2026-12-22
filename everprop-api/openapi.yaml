@@ -3440,6 +3440,277 @@
                 }
             }
         },
+        "/api/v1/public/landing/preview": {
+            "get": {
+                "tags": [
+                    "Public inventory"
+                ],
+                "summary": "EVP-338: published catalog with one project's draft, for the landing's Draft Mode",
+                "description": "Same shape as /public/landing/projects. The token's project is replaced by its draft (or its saved content when there is no draft) and is included even when hidden. Read-only token, 10 minutes, bound to the request's tenant. Throttle 60/min.",
+                "parameters": [
+                    {
+                        "name": "X-Landing-Preview-Token",
+                        "in": "header",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 4096
+                        },
+                        "description": "Opaque token from POST /admin/projects/{project}/landing/preview-token. Sent as a header, never in the query."
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Cache-Control: private, no-store; X-Robots-Tag: noindex, nofollow",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "schema_version",
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "schema_version": {
+                                            "const": "1.1"
+                                        },
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/ProjectLandingV11Fields"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Missing, malformed, expired or foreign token. Generic body {\"message\": \"Vista previa no autorizada.\"}"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/projects/{project}/landing/draft": {
+            "parameters": [
+                {
+                    "name": "project",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            ],
+            "put": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "summary": "EVP-338: save the draft (same body and validation as PUT /landing; never published)",
+                "description": "Requires update. The first draft of a project without a landing row also requires publish, because the hidden row withdraws it from the public API. Throttle 30/min.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProjectLandingV11Fields"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "{ draft, meta }",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProjectLandingDraftState"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Field validation errors"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "summary": "EVP-338: discard the draft (requires update)",
+                "responses": {
+                    "200": {
+                        "description": "{ draft: null, meta }",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProjectLandingDraftState"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/projects/{project}/landing/publish": {
+            "parameters": [
+                {
+                    "name": "project",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            ],
+            "post": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "summary": "EVP-338: validate the draft again, publish it, record version published_version+1 and clear the draft",
+                "description": "Requires update and publish. Throttle 30/min.",
+                "responses": {
+                    "200": {
+                        "description": "{ data (published configuration), draft: null, meta }"
+                    },
+                    "403": {
+                        "description": "Missing publish permission"
+                    },
+                    "422": {
+                        "description": "No draft (errors.draft) or field validation errors"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/projects/{project}/landing/versions": {
+            "parameters": [
+                {
+                    "name": "project",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            ],
+            "get": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "summary": "EVP-338: published versions, newest first, at most 50: { data: [{ version_no, published_at, published_by: { name } }] }",
+                "responses": {
+                    "200": {
+                        "description": "Versions"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/projects/{project}/landing/versions/{version}/restore": {
+            "parameters": [
+                {
+                    "name": "project",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                {
+                    "name": "version",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "integer"
+                    }
+                }
+            ],
+            "post": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "summary": "EVP-338: copy a published version into the draft (does not publish; requires update)",
+                "responses": {
+                    "200": {
+                        "description": "{ draft, meta }",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProjectLandingDraftState"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown version"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/projects/{project}/landing/preview-token": {
+            "parameters": [
+                {
+                    "name": "project",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            ],
+            "post": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "summary": "EVP-338: issue a 10-minute read-only preview token (requires view, throttle 30/min)",
+                "responses": {
+                    "200": {
+                        "description": "{ data: { token, expires_at, expires_in_seconds: 600, preview_url } }; preview_url = LANDING_PREVIEW_URL + /api/preview?token=...&slug=... (draft slug, else published slug)"
+                    },
+                    "422": {
+                        "description": "The project has no slug yet (errors.slug)"
+                    },
+                    "503": {
+                        "description": "LANDING_PREVIEW_URL is not configured"
+                    }
+                }
+            }
+        },
         "/api/v1/admin/projects/{project}/landing": {
             "parameters": [
                 {
@@ -3461,7 +3732,7 @@
                         "cookieAuth": []
                     }
                 ],
-                "summary": "Read landing configuration, including v1.1 fields",
+                "summary": "Read landing configuration, including v1.1 fields; EVP-338 adds draft and meta (see ProjectLandingDraftState) next to data, which stays the published configuration",
                 "responses": {
                     "200": {
                         "description": "Project configuration; v1.1 fields always present",
@@ -5287,6 +5558,58 @@
                     "province"
                 ],
                 "description": "Guided manual unit creation. Parent project comes only from path UUID; project_id is prohibited. Default status UNKNOWN. Same tenant request_key + same body returns the existing unit even after edits; changed body or parent returns 409."
+            },
+            "ProjectLandingDraftState": {
+                "type": "object",
+                "description": "EVP-338: draft payload (same fields as PUT /landing, including slug, is_visible and sort_order) or null, plus publication metadata. GET /landing returns these keys next to data and assets.",
+                "required": [
+                    "draft",
+                    "meta"
+                ],
+                "properties": {
+                    "draft": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ProjectLandingV11Fields"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "meta": {
+                        "type": "object",
+                        "required": [
+                            "has_draft",
+                            "draft_updated_at",
+                            "published_version",
+                            "first_published_at"
+                        ],
+                        "properties": {
+                            "has_draft": {
+                                "type": "boolean"
+                            },
+                            "draft_updated_at": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ],
+                                "format": "date-time"
+                            },
+                            "published_version": {
+                                "type": "integer",
+                                "minimum": 0
+                            },
+                            "first_published_at": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ],
+                                "format": "date-time"
+                            }
+                        }
+                    }
+                }
             },
             "ProjectLandingV11Fields": {
                 "type": "object",
