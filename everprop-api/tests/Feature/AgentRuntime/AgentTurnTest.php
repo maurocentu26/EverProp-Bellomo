@@ -140,6 +140,8 @@ final class AgentTurnTest extends TestCase
         foreach ([
             'Quiero que me contacten por este chat.',
             'Quiero que me contacten por este mismo chat. Quiero hablar con un asesor.',
+            'Quiero que me contacten por una consulta. Pasame con un asesor ahora.',
+            'Quiero que me contacten por una consulta. Derivame a un asesor.',
             'Quiero que me contacten por teléfono para una consulta.',
             'Quiero que me contacten para una consulta. Mi correo es visita@example.invalid.',
             'No quiero que me contacten para una consulta.',

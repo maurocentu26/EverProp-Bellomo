@@ -694,7 +694,8 @@ final class AgentCoordinator
         $latest = trim($this->clientMessages($context)[0] ?? '');
         if (preg_match('/^(?:por favor,?\s+)?(?:quiero|quisiera|necesito|me gustar[ií]a)\s+que\s+me\s+contacten\b/iu', $latest) !== 1
             || preg_match('/\b(?:por|en)\s+(?:este\s+(?:mismo\s+)?chat|(?:el\s+)?chat|ac[aá]|aqu[ií])\b/iu', $latest)
-            || preg_match('/\b(?:no|nunca)\s+me\s+contacten\b|\bhablar\s+con\s+(?:un[ao]?\s+)?(?:asesor[a]?|persona|alguien)\b/iu', $latest)) {
+            || preg_match('/\b(?:no|nunca)\s+me\s+contacten\b/iu', $latest)
+            || preg_match('/\b(?:(?:hablar|comunicarme)\s+con|(?:p[aá]same|der[ií]vame|comunic[aá]me)\s+(?:con|a))\s+(?:un[ao]?\s+)?(?:asesor[a]?|persona|alguien)\b/iu', $latest)) {
             return false;
         }
 
