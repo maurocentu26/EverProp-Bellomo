@@ -107,7 +107,17 @@ final class ToolGateway
                 }
             }
 
-            return $this->ok($tool->execute($context, $arguments, $this->executions), $context, persisted: false, replayed: false);
+            $data = $tool->execute($context, $arguments, $this->executions);
+            $envelope = $this->ok($data, $context, persisted: false, replayed: false);
+            if ($name === 'buscar_propiedades' && is_array($data['items'] ?? null)) {
+                // Record effective filter names after server scoping, without preserving any arguments or rows.
+                $envelope['catalogue_lookup'] = [
+                    'catalogue_result' => $data['items'] === [] ? 'EMPTY' : 'FOUND',
+                    'catalogue_filters' => array_values(array_intersect(BuscarPropiedades::TRACE_FILTERS, array_keys($arguments))),
+                ];
+            }
+
+            return $envelope;
         } catch (ToolError $e) {
             return $this->error($e->errorCode, $e->getMessage(), $context, $e->retryable, $e->clarification);
         } catch (Throwable $e) {

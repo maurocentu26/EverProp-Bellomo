@@ -6,6 +6,11 @@ use Illuminate\Database\Query\Builder;
 
 final class BuscarPropiedades implements AgentTool
 {
+    public const TRACE_FILTERS = [
+        'operation', 'category', 'bedrooms', 'city', 'neighborhood',
+        'project', 'location', 'query', 'project_id', 'unit_code',
+    ];
+
     public function __construct(private readonly PublicInventory $inventory) {}
 
     public function name(): string

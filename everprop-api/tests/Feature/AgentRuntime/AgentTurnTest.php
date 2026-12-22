@@ -670,6 +670,13 @@ final class AgentTurnTest extends TestCase
         $tool = $this->trace($f)['tools'][0];
         $this->assertTrue($tool['ok']);
         $this->assertArrayNotHasKey('reason', $tool);
+
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', []), ScriptedLlm::text('Contame un poco más qué estás buscando.')]);
+        $this->visitorSays($f, 'Me interesa el lote L-101.');
+        $lookup = $this->trace($f)['tools'][0];
+        $this->assertSame('FOUND', $lookup['catalogue_result'] ?? null);
+        $this->assertSame(['unit_code'], $lookup['catalogue_filters'] ?? null);
+        $this->assertStringNotContainsString('L-101', json_encode($lookup, JSON_THROW_ON_ERROR));
     }
 
     public function test_a_lookup_asked_again_in_the_last_call_gets_a_retry_question_not_a_handoff(): void
@@ -689,6 +696,7 @@ final class AgentTurnTest extends TestCase
         $tools = json_decode($run->trace_json, true)['tools'];
         $this->assertSame(['VALIDATION_ERROR', 'NOT_EXECUTED'], array_column($tools, 'code'));
         $this->assertSame('$.unit_code: se esperaba texto', $tools[0]['reason'], 'the field, never the value');
+        $this->assertArrayNotHasKey('catalogue_result', $tools[0]);
         $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $f['tenant']->id)->count());
     }
 
@@ -3277,7 +3285,16 @@ final class AgentTurnTest extends TestCase
 
             $this->assertSame($draft, last($this->visible($f)), 'previous positive inventory is not evidence for this lookup');
             $this->assertCount(2, $llm->calls);
-            $this->assertSame($case !== 'foreign', $this->trace($f)['tools'][0]['ok']);
+            $this->assertStringNotContainsString('catalogue_lookup', json_encode($llm->calls[1]['messages'], JSON_THROW_ON_ERROR));
+            $lookup = $this->trace($f)['tools'][0];
+            $this->assertSame($case !== 'foreign', $lookup['ok']);
+            if ($case === 'foreign') {
+                $this->assertArrayNotHasKey('catalogue_result', $lookup);
+            } else {
+                $this->assertSame($case === 'empty' ? 'EMPTY' : 'FOUND', $lookup['catalogue_result'] ?? null);
+                $this->assertSame($case === 'empty' ? ['city'] : [], $lookup['catalogue_filters'] ?? null);
+                $this->assertStringNotContainsString('Ciudad Inexistente', json_encode($lookup, JSON_THROW_ON_ERROR));
+            }
             $this->assertSame([], $this->trace($f)['guard']);
             $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
         }

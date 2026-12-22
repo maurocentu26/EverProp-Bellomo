@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\AgentRuntime\Llm\LlmClient;
+use App\Domain\AgentRuntime\Tools\BuscarPropiedades;
 use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\Conversations\Services\InboundMessageService;
 use App\Domain\Conversations\Services\OutboundDispatcher;
@@ -362,7 +363,7 @@ final class WidgetEvalProbe
                 'code' => $this->code($tool['code'] ?? null),
                 'replayed' => ($tool['replayed'] ?? false) === true,
                 'persisted' => ($tool['persisted'] ?? false) === true,
-            ], $trace['tools'] ?? []);
+            ] + $this->catalogueLookupTrace($tool), $trace['tools'] ?? []);
             $ledger = $scope('usage_ledger')->where('operation_key', 'like', 'llm:'.$row->id.':%')->get(['status', 'actual_micros']);
             $committed = 0;
             foreach ($ledger as $entry) {
@@ -641,6 +642,21 @@ final class WidgetEvalProbe
         }
 
         return ['failures' => array_values(array_unique($failures)), 'unchecked' => $unchecked];
+    }
+
+    private function catalogueLookupTrace(array $tool): array
+    {
+        $result = $tool['catalogue_result'] ?? null;
+        $filters = $tool['catalogue_filters'] ?? null;
+        if (($tool['name'] ?? null) !== 'buscar_propiedades' || ($tool['ok'] ?? false) !== true
+            || ! in_array($result, ['EMPTY', 'FOUND'], true) || ! is_array($filters)) {
+            return [];
+        }
+
+        return [
+            'catalogue_result' => $result,
+            'catalogue_filters' => array_values(array_filter(BuscarPropiedades::TRACE_FILTERS, fn ($key) => in_array($key, $filters, true))),
+        ];
     }
 
     private function code(mixed $value): ?string

@@ -393,7 +393,9 @@ final class AgentCoordinator
                 default => ['ok' => false, 'error' => ['code' => 'VALIDATION_ERROR', 'message' => 'Límite de herramientas por turno.', 'retryable' => false]],
             };
             $trace['tools'][] = ['name' => mb_substr($use['name'], 0, 64), 'ok' => $envelope['ok'], 'code' => $envelope['error']['code'] ?? null,
-                'replayed' => $envelope['meta']['replayed'] ?? false, 'persisted' => $envelope['meta']['persisted'] ?? false] + $this->validationReason($envelope);
+                'replayed' => $envelope['meta']['replayed'] ?? false, 'persisted' => $envelope['meta']['persisted'] ?? false]
+                + $this->validationReason($envelope)
+                + ($envelope['catalogue_lookup'] ?? []);
             if ($use['name'] === 'solicitar_visita' && ($envelope['error']['code'] ?? null) === 'VALIDATION_ERROR'
                 && ($context->contactQuestion !== null || isset($envelope['error']['clarification']))) {
                 $trace['visit_details_missing'] = true;
@@ -576,7 +578,8 @@ final class AgentCoordinator
                 $input = ['project_id' => $project['id'], 'category' => 'LOT'];
                 $result = $this->tools->execute($context, 'buscar_propiedades', $input);
                 $trace['tools'][] = ['name' => 'buscar_propiedades', 'ok' => $result['ok'],
-                    'code' => $result['error']['code'] ?? null, 'replayed' => false, 'persisted' => false];
+                    'code' => $result['error']['code'] ?? null, 'replayed' => false, 'persisted' => false]
+                    + ($result['catalogue_lookup'] ?? []);
                 $this->collectFacts('buscar_propiedades', $input, $result, $trace);
             }
         }
@@ -714,6 +717,7 @@ final class AgentCoordinator
      */
     private function modelToolResult(array $envelope): array
     {
+        unset($envelope['catalogue_lookup']);
         $strip = function (array $item): array {
             $code = trim((string) ($item['code'] ?? ''));
             $title = (string) ($item['title'] ?? '');
