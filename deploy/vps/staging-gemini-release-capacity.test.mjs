@@ -213,9 +213,12 @@ test("a derived release remeasures space for the compact database and its exact 
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
   const build = workflow.indexOf('built=$(ssh');
   const switchAt = workflow.indexOf('PREPARE="bash deploy/vps/staging-gemini-data.sh', build);
+  const firstCheck = workflow.slice(workflow.indexOf('browser_check=""'), workflow.indexOf('WORK="/tmp/everprop-staging-qa-release-'));
+  assert.match(firstCheck, /runtime_scratch_bytes=.*192.*32/);
+  assert.match(firstCheck, /if \[\[ -n "\$QA_REUSE_DATA_FROM" \]\]; then\n\s+runtime_scratch_bytes=.*32/);
+  assert.match(firstCheck, /remaining_bytes=.*widget_scratch_bytes \+ runtime_scratch_bytes/);
+  assert.match(firstCheck, /if \(\( widget_artifact_bytes \+ remaining_bytes > artifact_bytes \+ image_bytes \)\); then\n\s+image_bytes=.*widget_artifact_bytes \+ remaining_bytes - artifact_bytes/);
   const check = workflow.slice(build, switchAt);
-  assert.match(check, /remaining_bytes=.*widget_scratch_bytes.*192.*32/);
-  assert.match(check, /if \[\[ -n "\$QA_REUSE_DATA_FROM" \]\]; then\n\s+remaining_bytes=.*widget_scratch_bytes \+ 32/);
   assert.match(check, /\$widget_artifact_bytes \$remaining_bytes \$QA_RELEASE_RESERVE_BYTES[^\n]+\$browser_digest/);
   assert.match(workflow.slice(switchAt), /RUN_SCRIPT=deploy\/vps\/staging-gemini-activate\.sh/);
   const activate = fs.readFileSync(new URL("./staging-gemini-activate.sh", import.meta.url), "utf8");
