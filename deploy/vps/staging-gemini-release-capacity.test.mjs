@@ -163,6 +163,12 @@ test("storage inventory attributes a MySQL volume only when Docker attests its Q
   const modern = volume + "_" + revision;
   for (const item of [volume, modern]) fs.mkdirSync(path.join(dockerRoot, "volumes", item, "_data"), { recursive: true });
   fs.mkdirSync(path.join(staging, "gemini-qa-data", "widget-runs"), { recursive: true });
+  const recipe = path.join(staging, "gemini-qa-data", "database-" + revision);
+  fs.mkdirSync(recipe);
+  for (const name of ["schema.sql", "mysql.env", "staging-gemini-data.compose.yaml", "staging-gemini-data-grant.sql",
+    "staging-gemini-data-volume.compose.yaml"]) {
+    fs.writeFileSync(path.join(recipe, name), name === "schema.sql" ? "-- disposable QA\n" : "", { mode: 0o600 });
+  }
   const inventory = fileURLToPath(new URL("./staging-gemini-storage.sh", import.meta.url));
   const helper = path.join(directory, "storage.sh");
   fs.writeFileSync(helper, fs.readFileSync(inventory, "utf8")
@@ -174,6 +180,7 @@ case "$*" in
   *" info "*) printf '%s\n' "$QA_TEST_DOCKER_ROOT";;
   *" inspect "*) printf '%s\n' "$QA_TEST_MOUNT";;
   *" volume ls "*) printf '%s\n' "$QA_TEST_LEGACY" "$QA_TEST_VERSIONED";;
+  *" ps "*) if [[ "$*" == *"$QA_TEST_VERSIONED"* ]]; then printf 'running\n'; fi;;
   *) exit 1;;
 esac
 `, { mode: 0o700 });
@@ -187,12 +194,14 @@ esac
   assert.equal(valid.status, 0, valid.stderr);
   assert.match(valid.stdout, /active_qa_mysql paths=1 bytes=\d+/);
   assert.match(valid.stdout, /other_qa_mysql paths=1 bytes=\d+/);
+  assert.match(valid.stdout, /QA volume: revision=legacy .*references=0 running=0 recipe=incomplete/);
+  assert.match(valid.stdout, /QA volume: revision=a{40} .*references=1 running=1 recipe=complete schema=[a-f0-9]{64}/);
 
   const unverified = run(`true|another-project|${modern}`);
   assert.equal(unverified.status, 0, unverified.stderr);
   assert.match(unverified.stdout, /active_qa_mysql paths=0 bytes=0/);
   assert.match(unverified.stdout, /unattributed_qa_mysql paths=2 bytes=\d+/);
-  assert.doesNotMatch(unverified.stdout, /other_qa_mysql|everprop-staging-e2e-data_qa_mysql/);
+  assert.doesNotMatch(unverified.stdout, /other_qa_mysql|everprop-staging-e2e-data_qa_mysql|mysql.env/);
 });
 
 test("widget capacity uses the preloaded Chromium image and refuses missing or unverifiable storage", (t) => {

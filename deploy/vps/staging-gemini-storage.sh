@@ -26,6 +26,42 @@ usage() {
     fi
 }
 
+volume_row() {
+    local volume=$1 data=$2 revision=legacy recipe_dir=$state run_dir="$state/widget-runs"
+    local reference_rows references=unknown running_refs=unknown recipe=incomplete schema=unknown allocated=unknown marker=no file
+    local -a recipe_files=(schema.sql staging-gemini-data.compose.yaml staging-gemini-data-grant.sql)
+    if [[ $volume != "${project}_qa_mysql" ]]; then
+        revision=${volume##*_}
+        recipe_dir="$state/database-$revision"
+        run_dir="$run_dir/$revision"
+        recipe_files+=(staging-gemini-data-volume.compose.yaml)
+    fi
+    if [[ -e $recipe_dir/staging-gemini-data-compact.compose.yaml || -L $recipe_dir/staging-gemini-data-compact.compose.yaml ]]; then
+        recipe_files+=(staging-gemini-data-compact.compose.yaml staging-gemini-data-compact.cnf)
+    fi
+    if [[ -d $recipe_dir && ! -L $recipe_dir && -O $recipe_dir && -f $recipe_dir/mysql.env &&
+        ! -L $recipe_dir/mysql.env && -O $recipe_dir/mysql.env && $(stat -c %a -- "$recipe_dir/mysql.env") == 600 ]]; then
+        recipe=complete
+        for file in "${recipe_files[@]}"; do
+            if [[ ! -f $recipe_dir/$file || -L $recipe_dir/$file || ! -O $recipe_dir/$file ]]; then
+                recipe=incomplete
+                break
+            fi
+        done
+        if [[ $recipe == complete ]]; then
+            schema=$(sha256sum -- "$recipe_dir/schema.sql" | awk '{print $1}') || schema=unknown
+        fi
+    fi
+    if [[ -f $run_dir/run-id && ! -L $run_dir/run-id && -O $run_dir/run-id ]]; then marker=yes; fi
+    if reference_rows=$(docker_local ps -a --filter "volume=$volume" --format '{{.State}}' 2>/dev/null); then
+        references=$(awk 'NF {n++} END {print n+0}' <<< "$reference_rows")
+        running_refs=$(awk '$0 == "running" || $0 == "paused" || $0 == "restarting" {n++} END {print n+0}' <<< "$reference_rows")
+    fi
+    allocated=$(timeout 5s ionice -c3 nice -n 19 du -x -s -B1 -- "$data" 2>/dev/null | awk '{print $1}') || allocated=unknown
+    printf 'QA volume: revision=%s bytes=%s references=%s running=%s recipe=%s schema=%s run_marker=%s\n' \
+        "$revision" "$allocated" "$references" "$running_refs" "$recipe" "$schema" "$marker"
+}
+
 docker_root=$(docker_local info --format '{{.DockerRootDir}}')
 [[ $docker_root == /* && -d $docker_root/volumes ]] || { printf 'ERROR [QA storage]: raíz Docker sin acreditar\n' >&2; exit 1; }
 mounts=(/tmp /opt/everprop-staging "$docker_root/volumes" /dev/shm)
@@ -40,10 +76,13 @@ usage widget_runs "$state/widget-runs"
 usage image_store "$docker_root/overlay2" "$1"
 usage host_logs /var/log
 
-identity=$(docker_local inspect --type container --format '{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' \
+identity=$(docker_local inspect --type container --format '{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project"}}|{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}|{{.Image}}' \
     "$project-mysql-1" 2>/dev/null || true)
-IFS='|' read -r live owner active <<< "$identity"
+IFS='|' read -r live owner active image <<< "$identity"
 if [[ $live != true || $owner != "$project" ]]; then active=""; fi
+if [[ -n $active && $image =~ ^sha256:[a-f0-9]{64}$ ]]; then
+    printf 'QA MySQL: image=%s\n' "$image"
+fi
 volumes=$(docker_local volume ls --filter "label=com.docker.compose.project=$project" --format '{{.Name}}')
 running=() others=()
 while IFS= read -r volume; do
@@ -56,6 +95,7 @@ while IFS= read -r volume; do
     else
         others+=("$path")
     fi
+    volume_row "$volume" "$path"
 done <<< "$volumes"
 usage active_qa_mysql "${running[@]}"
 if (( ${#running[@]} )); then
