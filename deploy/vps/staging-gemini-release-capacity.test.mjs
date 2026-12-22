@@ -182,6 +182,11 @@ test("widget rejects a changed browser or an unexpected mount before exposing th
     });
   };
   assert.equal(run("same", identity, identity).status, 0);
+  const reordered = identity.replace("/qa/ca.pem /qa/fixture-ca.pem", "/qa/fixture-ca.pem /qa/ca.pem");
+  assert.equal(run("reordered", identity, reordered).status, 0);
+  const changedMounts = run("missing", identity, identity.replace("/qa/fixture-ca.pem ", ""));
+  assert.equal(changedMounts.status, 1);
+  assert.match(changedMounts.stderr, /navegador cambió/);
   const replaced = run("restarted", identity, identity.replace("13:00:00", "13:00:01"));
   assert.equal(replaced.status, 1);
   assert.match(replaced.stderr, /navegador cambió/);

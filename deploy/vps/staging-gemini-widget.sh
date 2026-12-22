@@ -65,7 +65,17 @@ browser_id=$(docker_local run -d "${qa_browser_options[@]}" \
     node /qa/node_modules/playwright/cli.js run-server --host 0.0.0.0 --port 3000)
 [[ $browser_id =~ ^[0-9a-f]{64}$ ]] || die 'no se pudo iniciar Chromium privado'
 browser_identity='{{.Id}}|{{.State.Running}}|{{len .HostConfig.PortBindings}}|{{len .NetworkSettings.Networks}}|{{(index .NetworkSettings.Networks "everprop-staging-e2e-web").IPAddress}}|{{.State.Pid}}|{{.State.StartedAt}}|{{.HostConfig.ReadonlyRootfs}}|{{.Image}}|{{range .Mounts}}{{.Destination}} {{end}}'
-identity=$(docker_local inspect --format "$browser_identity" "$browser_id")
+browser_snapshot() {
+    local inspection
+    local -a destinations
+    inspection=$(docker_local inspect --format "$browser_identity" "$browser_id") || return 1
+    [[ $inspection == *'|'* ]] || return 1
+    read -r -a destinations <<< "${inspection##*|}"
+    # Docker can list the same mounts in a different order on each inspection.
+    printf '%s|' "${inspection%|*}"
+    printf '%s\n' "${destinations[@]}" | LC_ALL=C sort | paste -sd ' ' -
+}
+identity=$(browser_snapshot) || die 'no se pudo comprobar la identidad de Chromium'
 IFS='|' read -r inspected_id running ports networks ip browser_pid browser_started readonly_root browser_image browser_mounts <<< "$identity"
 [[ $inspected_id == "$browser_id" && $running == true && $ports == 0 && $networks == 1 && $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ &&
     $browser_pid =~ ^[1-9][0-9]*$ && $browser_started != "" && $readonly_root == true && $browser_image == "$qa_browser_image_id" ]] ||
@@ -84,7 +94,7 @@ exec {browser_root_fd}<"/proc/$browser_pid/root" || die 'no se pudo abrir la ra�
 browser_root="/proc/$$/fd/$browser_root_fd"
 exec {browser_node_fd}<"$browser_root/usr/local/bin/node" || die 'no se pudo abrir Node de la imagen verificada'
 exec {browser_client_fd}<"$browser_root/qa/node_modules/playwright-core" || die 'no se pudo abrir el cliente de Chromium'
-[[ $(docker_local inspect --format "$browser_identity" "$browser_id") == "$identity" ]] || die 'el navegador cambió al abrir Node y Playwright'
+[[ $(browser_snapshot) == "$identity" ]] || die 'el navegador cambió al abrir Node y Playwright'
 ln -s "/proc/$$/fd/$browser_node_fd" "$attempt/host/node"
 node="$attempt/host/node"
 export PATH="$attempt/host:$PATH"
