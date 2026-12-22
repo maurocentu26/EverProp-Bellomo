@@ -126,6 +126,56 @@ test("a widget run meters its checkout, transfers and cached browser before any 
   assert.ok(browserSetup.indexOf('[[ $cached_only != true ]]') < browserSetup.indexOf("docker --host"));
 });
 
+test("widget materializes only the runner and corpus from the exact revision without a remote", (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-widget-source-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const run = (command, args) => spawnSync(command, args, { cwd: directory, encoding: "utf8" });
+  const git = (...args) => {
+    const result = run("git", args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const initFiles = {
+    ".gitattributes": "* text=auto\n",
+    "everprop-api/.gitattributes": "*.mjs text\n",
+    "everprop-api/tests/e2e/gemini-widget.mjs": "export const revision = 1;\n",
+    "evals/cases/catalogue.jsonl": '{"id":"WIDGET-01"}\n',
+    "elsewhere/.gitattributes": "*.bin binary\n",
+  };
+  git("init", "--quiet");
+  git("config", "user.name", "QA fixture");
+  git("config", "user.email", "qa@example.invalid");
+  for (const [name, content] of Object.entries(initFiles)) {
+    const filename = path.join(directory, name);
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+    fs.writeFileSync(filename, content);
+  }
+  fs.writeFileSync(path.join(directory, "elsewhere", "large.bin"), new Uint8Array(2 * 1024 * 1024).map((_, i) => (i * 97) % 251));
+  git("add", ".");
+  git("commit", "--quiet", "-m", "target");
+  const revision = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(directory, "everprop-api", "tests", "e2e", "gemini-widget.mjs"), "export const revision = 2;\n");
+  git("commit", "-qam", "newer target");
+  const newer = git("rev-parse", "HEAD");
+  const helper = fileURLToPath(new URL("./staging-gemini-widget-source.sh", import.meta.url));
+  const output = path.join(directory, "source.pack");
+  const packed = run("bash", [helper, "pack", revision, output]);
+  assert.equal(packed.status, 0, packed.stderr);
+  const checkout = path.join(directory, "runner");
+  const restored = run("bash", [helper, "checkout", revision, output, checkout]);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(restored.stderr, "");
+  assert.equal(git("-C", checkout, "rev-parse", "HEAD"), revision);
+  assert.equal(git("-C", checkout, "status", "--porcelain"), "");
+  for (const name of ["everprop-api/tests/e2e/gemini-widget.mjs", "evals/cases/catalogue.jsonl"]) {
+    assert.equal(fs.readFileSync(path.join(checkout, name), "utf8"), initFiles[name]);
+  }
+  assert.equal(fs.existsSync(path.join(checkout, "elsewhere", "large.bin")), false);
+  const unrelatedBlob = git("rev-parse", `${revision}:elsewhere/large.bin`);
+  assert.notEqual(run("git", ["-C", checkout, "cat-file", "-e", unrelatedBlob]).status, 0);
+  assert.notEqual(run("bash", [helper, "checkout", newer, output, path.join(directory, "wrong")]).status, 0);
+});
+
 test("qa-release meters and streams image loads without a second copy on the VPS", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
   const writtenFiles = workflow.split("\n").find((line) => line.includes("artifact_bytes=$(stat") && line.includes("qa-schema.sql"));
@@ -145,7 +195,7 @@ test("a private release derives images only after the capacity check and before 
   assert.match(workflow, /- name: Compilar imagen Panel en GitHub Actions\n[^\n]+env\.QA_RELEASE_BASE == ''/);
 });
 
-test("the patch contains only the two approved PHP files and rejects changed panel inputs", (t) => {
+test("the patch contains only the three approved PHP files and rejects changed panel inputs", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-reuse-source-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const env = { ...process.env, DEPLOY_ENV: "staging" };
@@ -169,8 +219,8 @@ test("the patch contains only the two approved PHP files and rejects changed pan
   git("init", "-q");
   git("config", "user.name", "QA fixture");
   git("config", "user.email", "qa@example.invalid");
-  const coordinator = "everprop-api/app/Domain/AgentRuntime/Coordinator";
-  const files = [coordinator + "/AgentCoordinator.php", coordinator + "/OutputGuard.php"];
+  const runtime = "everprop-api/app/Domain/AgentRuntime";
+  const files = [runtime + "/Coordinator/AgentCoordinator.php", runtime + "/Coordinator/OutputGuard.php", runtime + "/Tools/ToolGateway.php"];
   const workflow = ".github/workflows/deploy-vps.yml";
   const recipe = "      - name: Compilar imagen Panel en GitHub Actions\n        uses: docker/build-push-action@v6\n        with:\n          build-args: PANEL_QA_BUILD=true\n";
   write(workflow, recipe);

@@ -21,17 +21,17 @@ limit=1048576
 head -c "$((limit + 1))" -- "$patch" > "$snapshot"
 [[ $(stat -c %s -- "$snapshot") -le $limit && $(digest "$snapshot") == "$patch_sha" ]] || die 'tamaño o SHA-256 del archivo inválido'
 
-directory=everprop-api/app/Domain/AgentRuntime/Coordinator
-files=(AgentCoordinator.php OutputGuard.php)
+directory=everprop-api/app/Domain/AgentRuntime
+files=(Coordinator/AgentCoordinator.php Coordinator/OutputGuard.php Tools/ToolGateway.php)
 listing=$(LC_ALL=C tar -tvf "$snapshot" --ignore-zeros --numeric-owner --full-time --quoting-style=escape) || die 'archivo tar inválido'
 declare -A members expected_hash
 while read -r mode owner size date time name; do
     case "$name" in
-        everprop-api/|everprop-api/app/|everprop-api/app/Domain/|everprop-api/app/Domain/AgentRuntime/|"$directory/")
+        everprop-api/|everprop-api/app/|everprop-api/app/Domain/|everprop-api/app/Domain/AgentRuntime/|"$directory/"|"$directory/Coordinator/"|"$directory/Tools/")
             [[ $mode == drwxrwxr-x || $mode == drwxr-xr-x ]] || die 'el tar contiene un directorio inválido'
             [[ $size == 0 ]] || die 'el tar contiene un directorio con datos'
             ;;
-        "$directory/AgentCoordinator.php"|"$directory/OutputGuard.php")
+        "$directory/Coordinator/AgentCoordinator.php"|"$directory/Coordinator/OutputGuard.php"|"$directory/Tools/ToolGateway.php")
             [[ $mode == -rw-rw-r-- || $mode == -rw-r--r-- ]] || die 'el tar contiene un PHP no regular o con modo inválido'
             [[ $size =~ ^[1-9][0-9]{0,6}$ && $size -le $limit ]] || die 'tamaño de PHP inválido'
             ;;
@@ -45,10 +45,12 @@ mkdir -- "$work/api" "$work/panel"
 for file in "${files[@]}"; do
     member="$directory/$file"
     [[ -n ${members[$member]:-} ]] || die "falta $file en el tar"
-    tar -xOf "$snapshot" -- "$member" > "$work/api/$file"
-    [[ $(stat -c %s -- "$work/api/$file") == "${members[$member]}" ]] || die "tamaño extraído inválido para $file"
-    chmod 0644 -- "$work/api/$file"
-    expected_hash[$file]=$(digest "$work/api/$file")
+    destination="$work/api/${member#everprop-api/}"
+    mkdir -p -- "$(dirname -- "$destination")"
+    tar -xOf "$snapshot" -- "$member" > "$destination"
+    [[ $(stat -c %s -- "$destination") == "${members[$member]}" ]] || die "tamaño extraído inválido para $file"
+    chmod 0644 -- "$destination"
+    expected_hash[$file]=$(digest "$destination")
 done
 
 project=everprop-staging-e2e-runtime
@@ -129,7 +131,7 @@ done
 
 printf 'ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n' > "$work/panel/Dockerfile"
 cp -- "$work/panel/Dockerfile" "$work/api/Dockerfile"
-printf 'COPY --chown=everprop:everprop AgentCoordinator.php OutputGuard.php /var/www/html/app/Domain/AgentRuntime/Coordinator/\n' >> "$work/api/Dockerfile"
+printf 'COPY --chown=everprop:everprop app/ /var/www/html/app/\n' >> "$work/api/Dockerfile"
 for service in api panel; do
     image=${existing_id[$service]}
     if [[ -z $image ]]; then
@@ -147,15 +149,17 @@ for service in api panel; do
 done
 
 # Check the candidate without invoking the application entrypoint or mounting QA data.
+installed=()
+for file in "${files[@]}"; do installed+=("/var/www/html/${directory#everprop-api/}/$file"); done
 observed=$(docker_local run --rm --pull=never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
     --entrypoint /bin/sh "${release_id[api]}" -ec '
         for file in "$@"; do
             stat -c "%a|%U|%G" -- "$file"
             sha256sum < "$file" | cut -d " " -f 1
         done
-    ' sh "/var/www/html/${directory#everprop-api/}/${files[0]}" "/var/www/html/${directory#everprop-api/}/${files[1]}") ||
+    ' sh "${installed[@]}") ||
     die 'no se pudieron comprobar los PHP de la API derivada'
-expected=$(printf '644|everprop|everprop\n%s\n644|everprop|everprop\n%s\n' "${expected_hash[${files[0]}]}" "${expected_hash[${files[1]}]}")
+expected=$(for file in "${files[@]}"; do printf '644|everprop|everprop\n%s\n' "${expected_hash[$file]}"; done)
 [[ $observed == "$expected" ]] || die 'los PHP de la candidata no coinciden con el archivo verificado'
 
 for service in api worker panel; do

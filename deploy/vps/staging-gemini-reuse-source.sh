@@ -9,11 +9,11 @@ base=$1 revision=$2 archive=$3
     die 'la candidata debe ser el checkout exacto y distinta de la base'
 git merge-base --is-ancestor "$base" "$revision" || die 'la base debe ser un ancestro de la candidata'
 
-coordinator=everprop-api/app/Domain/AgentRuntime/Coordinator
-files=("$coordinator/AgentCoordinator.php" "$coordinator/OutputGuard.php")
+runtime=everprop-api/app/Domain/AgentRuntime
+files=("$runtime/Coordinator/AgentCoordinator.php" "$runtime/Coordinator/OutputGuard.php" "$runtime/Tools/ToolGateway.php")
 # A change to the frontend, dependencies, helpers or evaluation fixtures requires a full release.
 git diff --quiet --no-ext-diff "$base" "$revision" -- everprop-api everprop-public deploy/vps/panel.Dockerfile \
-    ":(exclude)${files[0]}" ":(exclude)${files[1]}" \
+    ":(exclude)${files[0]}" ":(exclude)${files[1]}" ":(exclude)${files[2]}" \
     ':(exclude)everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php' \
     ':(exclude)everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php' ||
     die 'el árbol contiene cambios que requieren un release completo'

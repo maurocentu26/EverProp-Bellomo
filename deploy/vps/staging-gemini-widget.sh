@@ -149,12 +149,7 @@ if [[ $budget -gt 1 ]]; then
 fi
 
 checkout="$attempt/source"
-git init --quiet "$checkout"
-printf '%s\n' "$revision" > "$checkout/.git/shallow"
-git -C "$checkout" unpack-objects -q < "$pack"
-git -C "$checkout" checkout -q --detach "$revision"
-[[ $(git -C "$checkout" rev-parse HEAD) == "$revision" && -z $(git -C "$checkout" status --porcelain) ]] ||
-    die 'el código no corresponde al SHA acreditado'
+bash "$kit/staging-gemini-widget-source.sh" checkout "$revision" "$pack" "$checkout"
 
 runner="$checkout/everprop-api/tests/e2e/gemini-widget.mjs"
 case_args=()

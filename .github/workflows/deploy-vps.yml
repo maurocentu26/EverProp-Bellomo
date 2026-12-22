@@ -320,7 +320,7 @@ jobs:
           fi
           if [ "$ACTION" = "qa-widget" ]; then
             git fetch --no-tags --depth=1 origin "$QA_WIDGET_REVISION"
-            printf '%s\n' "$QA_WIDGET_REVISION" | git pack-objects --stdout --revs > /tmp/artifacts/qa-source.pack
+            bash deploy/vps/staging-gemini-widget-source.sh pack "$QA_WIDGET_REVISION" /tmp/artifacts/qa-source.pack
           fi
           if [[ -n "$QA_RELEASE_BASE" ]]; then
             git fetch --no-tags --deepen=64 origin "$GITHUB_SHA"
@@ -385,11 +385,12 @@ jobs:
             browser_check=""
             if [ "$ACTION" = "qa-widget" ]; then
               artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-source.pack | awk '{n+=$1} END {printf "%.0f", n}')
-              # One allocation bound for Git objects and another for the checkout. The allowance covers the
-              # Node/Playwright copy (137 MiB in the paired image), screenshots, database growth and scratch.
-              checkout_bytes=$(git ls-tree -rl "$QA_WIDGET_REVISION" | awk '$2=="blob" && $4~/^[0-9]+$/ {n+=4096*(int(($4+4095)/4096)+1)} END {printf "%.0f", n}')
+              # The transfer remains in /tmp while Git stores a second packed copy in the QA directory.
+              pack_bytes=$(stat -c %s /tmp/artifacts/qa-source.pack)
+              checkout_bytes=$(git ls-tree -rl "$QA_WIDGET_REVISION" -- everprop-api/tests/e2e evals/cases .gitattributes .gitignore everprop-api/.gitattributes everprop-api/.gitignore | awk '$2=="blob" && $4~/^[0-9]+$/ {n+=4096*(int(($4+4095)/4096)+1)} END {printf "%.0f", n}')
               [[ "$checkout_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
-              image_bytes=$((2 * checkout_bytes + 224 * 1024 * 1024))
+              # Keep 8 MiB for Git's indexes and leave the Node/Playwright, DB and screenshot allowance intact.
+              image_bytes=$((pack_bytes + checkout_bytes + (8 + 224) * 1024 * 1024))
               browser_digest=$(sha256sum deploy/vps/staging-gemini-browser.Dockerfile | cut -d ' ' -f1)
               [[ "$browser_digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
               browser_check=" '$browser_digest'"
