@@ -140,7 +140,8 @@ async function runCase(browser, target, profile, scenario, viewport) {
   let visitWriteProposal;
   let visitor;
   const capture = async () => {
-    const png = await visitor.locator("#eversys-widget-frame").screenshot({ animations: "disabled", timeout: 3000 });
+    // Use the same interaction timeout for the rendered widget and its screenshot.
+    const png = await visitor.locator("#eversys-widget-frame").screenshot({ animations: "disabled" });
     fs.writeFileSync(target.screenshot, png, { mode: 0o600, flag: "wx" });
     return path.basename(target.screenshot);
   };
