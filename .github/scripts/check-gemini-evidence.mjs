@@ -87,13 +87,25 @@ function selectedWebCount(git, head) {
   return ids.size + longCases.length;
 }
 
-function validateRun(run, expectedCases) {
-  if (!exactKeys(run, ["at", "environment", "model", "result", "viewports", "costMicros", "reviewDigest", "reportDigest"]) ||
+function validateRun(run, expectedCases, commit) {
+  const staging = run.environment === "staging";
+  const fields = ["at", "environment", "model", "result", "viewports", "costMicros", "reviewDigest", "reportDigest"];
+  if (staging) fields.push("runtime");
+  if (!exactKeys(run, fields) ||
       !utc(run.at) || typeof run.model !== "string" || !/^gemini-[a-z0-9][a-z0-9.-]{1,60}$/.test(run.model) ||
       run.model === "gemini-widget-fixture" || run.result !== "PASS" || !exactKeys(run.viewports, ["desktop", "mobile390"]) ||
       !unsigned(run.costMicros) || typeof run.reviewDigest !== "string" || typeof run.reportDigest !== "string" ||
       !/^[a-f0-9]{64}$/.test(run.reviewDigest) || !/^[a-f0-9]{64}$/.test(run.reportDigest)) {
     throw new Error("Metadatos de ejecución inválidos o incompletos.");
+  }
+  if (staging) {
+    const { runtime } = run;
+    if (!exactKeys(runtime, ["panelOrigin", "api", "worker", "panel", "apiWorkerSameImage", "generation", "generationAfter"]) ||
+        runtime.panelOrigin !== "https://staging.everprop.app" || runtime.api !== commit || runtime.worker !== commit ||
+        runtime.panel !== commit || runtime.apiWorkerSameImage !== true || typeof runtime.generation !== "string" ||
+        runtime.generation.length !== 64 || !/^[a-f0-9]{64}$/.test(runtime.generation) || runtime.generationAfter !== runtime.generation) {
+      throw new Error("La atestación del runtime de staging es inválida o no corresponde al SHA evaluado.");
+    }
   }
   for (const viewport of Object.values(run.viewports)) {
     if (!exactKeys(viewport, ["cases", "passed", "graded", "criticalFailed"]) ||
@@ -143,10 +155,11 @@ export function checkEvidence({ cwd = process.cwd(), base, head, branch }) {
   }
 
   const expectedCases = selectedWebCount(git, head);
-  if (evidence.runs.map((run) => run?.environment).sort().join(",") !== "local,staging") {
+  const environments = evidence.runs.map((run) => run?.environment);
+  if (!environments.includes("local") || !environments.includes("staging")) {
     throw new Error("Se requiere una ejecución local y una en staging.");
   }
-  for (const run of evidence.runs) validateRun(run, expectedCases);
+  for (const run of evidence.runs) validateRun(run, expectedCases, evidence.commit);
   if (new Set(evidence.runs.map((run) => run.reportDigest)).size !== 2 ||
       new Set(evidence.runs.map((run) => run.reviewDigest)).size !== 2) throw new Error("Cada entorno necesita evidencia propia.");
   if (evidence.runs[0].model !== evidence.runs[1].model) throw new Error("Las ejecuciones deben usar el mismo modelo Gemini.");

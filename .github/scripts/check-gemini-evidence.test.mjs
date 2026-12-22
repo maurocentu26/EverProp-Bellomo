@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { buildEvidence } from "../../everprop-api/tests/e2e/gemini-widget-evidence.mjs";
 import { checkEvidence } from "./check-gemini-evidence.mjs";
 
 const runtime = "everprop-api/app/Domain/AgentRuntime/Coordinator/PromptBuilder.php";
@@ -29,23 +31,38 @@ function repo(t) {
   git("config", "user.name", "Local Git Test");
   git("config", "commit.gpgsign", "false");
   write(runtime, "baseline");
-  const webCases = Array.from({ length: 227 }, (_, index) => JSON.stringify({ channel: "web", id: `Demo-${index}` }));
-  write("evals/cases/demo.jsonl", [...webCases, '{"channel":"whatsapp","id":"Demo-2"}'].join("\n") + "\n");
-  write("everprop-api/tests/e2e/gemini-widget-scenarios.json", JSON.stringify(
-    Array.from({ length: 6 }, (_, index) => ({ id: `WIDGET-${index + 1}` })),
-  ));
+  const scenario = (id) => ({ id, channel: "web", turns: [{ role: "user" }] });
+  const webCases = Array.from({ length: 227 }, (_, index) => scenario(`Demo-${index}`));
+  const longCases = Array.from({ length: 6 }, (_, index) => scenario(`WIDGET-${index + 1}`));
+  write("evals/cases/demo.jsonl", [...webCases.map((entry) => JSON.stringify(entry)), '{"channel":"whatsapp","id":"Demo-2"}'].join("\n") + "\n");
+  write("everprop-api/tests/e2e/gemini-widget-scenarios.json", JSON.stringify(longCases));
   const base = commit("initial tree");
   git("switch", "-c", branch);
   const check = (opts = {}) => checkEvidence({ cwd, base, head: git("rev-parse", "HEAD"), branch, ...opts });
   function evidence(sha, edit = (report) => report) {
-    const viewport = { cases: 233, passed: 233, graded: 233, criticalFailed: 0 };
-    const run = (environment) => ({
-      at: new Date().toISOString(), environment, model: "gemini-test-model",
-      result: "PASS", viewports: { desktop: viewport, mobile390: viewport }, costMicros: 200,
-      reportDigest: (environment === "local" ? "a" : "b").repeat(64),
-      reviewDigest: (environment === "local" ? "c" : "d").repeat(64),
+    const corpus = { cases: [...webCases, ...longCases] };
+    const at = new Date().toISOString();
+    const cases = ["desktop", "mobile390"].flatMap((viewport) => corpus.cases.map(({ id }) => ({
+      id, viewport, critical: false, result: "PENDING_REVIEW", failures: [], unchecked: [], stored: [true], visitorSequences: [1],
+      runs: [{ sequence: 1, status: "SUCCEEDED", gemini: true, providerFixture: false, inputTokens: 1,
+        costMicros: 1, ledgerEntries: 1, ledgerCommittedMicros: 1 }],
+      usage: { calls: 1, committedMicros: 1, reserved: 0, unknown: 0 },
+    })));
+    const sources = ["local", "staging"].map((environment) => {
+      const report = { schema: 1, environment, commit: sha, model: "gemini-test-model",
+        at, completedAt: at, costMicros: cases.length, cases };
+      if (environment === "staging") {
+        report.runtime = { panelOrigin: "https://staging.everprop.app", expected: sha, api: sha, worker: sha, panel: sha,
+          apiWorkerSameImage: true, matchesExpected: true, generation: "a".repeat(64) };
+        report.runtimeAfter = { ...report.runtime };
+      }
+      const reportBytes = JSON.stringify(report);
+      const reviewBytes = JSON.stringify({ schema: 1, at, reviewer: "Synthetic QA fixture",
+        reportDigest: createHash("sha256").update(reportBytes).digest("hex"),
+        grades: cases.map(({ id, viewport }) => ({ id, viewport, result: "PASS", reason: "Synthetic test record" })) });
+      return { reportBytes, reviewBytes };
     });
-    write(evidencePath, JSON.stringify(edit({ schema: 1, ticket: "EVP-331", commit: sha, runs: [run("local"), run("staging")] })));
+    write(evidencePath, JSON.stringify(edit(buildEvidence("EVP-331", sources, corpus))));
     return commit("synthetic evidence unit test fixture");
   }
   return { cwd, git, write, base, commit, check, evidence };
@@ -61,12 +78,39 @@ test("omits evidence for unrelated changes and requires it for runtime changes",
   assert.throws(r.check, /Falta gemini-run/);
 });
 
-test("accepts an ancestor snapshot with both complete runs and metadata-only follow-up commits", (t) => {
+test("accepts generated local and attested staging evidence with a metadata-only follow-up", (t) => {
   const r = repo(t);
   r.write(runtime, "new prompt");
   const tested = r.commit("prompt");
   r.evidence(tested);
   assert.match(r.check(), /completa y vigente/);
+});
+
+test("rejects missing or altered runtime attestations and runtime fields on the local run", (t) => {
+  const r = repo(t);
+  r.write(runtime, "new prompt");
+  const tested = r.commit("prompt");
+  for (const { edit, error } of [
+    { edit: (local, staging) => { staging.environment = ["staging"]; }, error: /local y una en staging/ },
+    { edit: (local, staging) => { delete staging.runtime; }, error: /Metadatos/ },
+    { edit: (local, staging) => { local.runtime = staging.runtime; }, error: /Metadatos/ },
+    { edit: (local, staging) => { staging.runtime.extra = true; }, error: /atestación/ },
+    { edit: (local, staging) => { delete staging.runtime.generationAfter; }, error: /atestación/ },
+    { edit: (local, staging) => { staging.runtime.panelOrigin = "https://everprop.app"; }, error: /atestación/ },
+    ...["api", "worker", "panel"].map((service) => ({
+      edit: (local, staging) => { staging.runtime[service] = r.base; }, error: /atestación/,
+    })),
+    { edit: (local, staging) => { staging.runtime.apiWorkerSameImage = false; }, error: /atestación/ },
+    { edit: (local, staging) => { staging.runtime.generationAfter = "b".repeat(64); }, error: /atestación/ },
+    { edit: (local, staging) => { staging.runtime.generation = staging.runtime.generationAfter = ["a".repeat(64)]; }, error: /atestación/ },
+    { edit: (local, staging) => { staging.runtime.generation = staging.runtime.generationAfter = "a".repeat(64) + "\n"; }, error: /atestación/ },
+  ]) {
+    r.evidence(tested, (report) => {
+      edit(...report.runs);
+      return report;
+    });
+    assert.throws(r.check, error);
+  }
 });
 
 test("requires fresh evidence for the widget map and its published project data", (t) => {
