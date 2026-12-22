@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { expectsQuotaDenial, loadCorpus, reconciledPaidTurns, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesReadFailureFixture, usesVisitControlFixture, usesVisitWriteFailureFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, verifiedVisitWriteFailure, viewports } from "./gemini-widget-corpus.mjs";
+import { expectsQuotaDenial, loadCorpus, reconciledPaidTurns, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesReadFailureFixture, usesVisitControlFixture, usesVisitWriteFailureFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProjectVisit, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, verifiedVisitWriteFailure, viewports } from "./gemini-widget-corpus.mjs";
 
 const digest = (record) => createHash("sha256").update(record).digest("hex");
 const sha = /^[a-f0-9]{40}$/;
@@ -130,6 +130,7 @@ export function buildEvidence(ticket, sources, corpus = loadCorpus()) {
           !verifiedVisitorProvider(scenario, entry) ||
           (usesInventoryWithdrawalFixture(scenario) && !verifiedInventoryWithdrawal(entry)) ||
           (scenario.fixtures?.now && entry.runs.some((run) => run.clockMatched !== true)) ||
+          (scenario.id === "WIDGET-07" && !verifiedProjectVisit(entry)) ||
           (scenario.id === "FAIL-003" && !verifiedCommitRecovery(entry))) throw new Error("RUN_INCOMPLETE");
       observed.add(key);
       accounted += entry.usage.committedMicros;

@@ -44,7 +44,7 @@ report_dir=$(dirname "$report")
 [[ -f $report && ! -L $report && -O $report && ! -L $report_dir ]] || die 'el informe no corresponde al directorio privado'
 files=(private-report.json)
 for selected in "${qa_cases[@]}"; do
-    for screenshot in "$selected-desktop.png" "$selected-mobile390.png" "$selected-desktop-takeover.png" "$selected-mobile390-takeover.png"; do
+    for screenshot in "$selected-desktop.png" "$selected-mobile390.png" "$selected-desktop-takeover.png" "$selected-mobile390-takeover.png" "$selected-desktop-agenda.png" "$selected-mobile390-agenda.png"; do
         if [[ -f $report_dir/$screenshot && ! -L $report_dir/$screenshot && -O $report_dir/$screenshot ]]; then
             files+=("$screenshot")
         fi

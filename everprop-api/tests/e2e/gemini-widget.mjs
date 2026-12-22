@@ -7,9 +7,9 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { expectsQuotaDenial, hasInventoryEvent, hasVisitorTurnsAfterHandoff, loadCorpus, matchesCaseBudget, reconciledPaidTurns, stagingPanelOrigin, unavailable, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesProviderFixture, usesReadFailureFixture, usesVisitControlFixture, usesVisitWriteFailureFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, verifiedVisitWriteFailure, verifiedVisitWriteProposal, viewports, visitWriteProposalEvidence } from "./gemini-widget-corpus.mjs";
+import { expectsQuotaDenial, hasInventoryEvent, hasVisitorTurnsAfterHandoff, loadCorpus, matchesCaseBudget, reconciledPaidTurns, stagingPanelOrigin, unavailable, usesAdvisorFixture, usesInventoryWithdrawalFixture, usesProviderFailureFixture, usesProviderFixture, usesReadFailureFixture, usesVisitControlFixture, usesVisitWriteFailureFixture, verifiedCommitRecovery, verifiedInventoryWithdrawal, verifiedProjectVisit, verifiedProviderFailure, verifiedQuotaDenial, verifiedReadFailure, verifiedStagingRuntime, verifiedVisitControl, verifiedVisitWriteFailure, verifiedVisitWriteProposal, viewports, visitWriteProposalEvidence } from "./gemini-widget-corpus.mjs";
 
-import { runAdvisorFixture } from "./gemini-widget-advisor.mjs";
+import { confirmVisitAsAdvisor, runAdvisorFixture } from "./gemini-widget-advisor.mjs";
 
 const corpus = loadCorpus();
 const apiDir = fileURLToPath(new URL("../../", import.meta.url));
@@ -122,6 +122,9 @@ async function runCase(browser, target, profile, scenario, viewport) {
   const paidWithdrawal = profile !== "synthetic" && usesInventoryWithdrawalFixture(scenario);
   const providerFixture = visitControl || (profile === "synthetic" && usesProviderFixture(scenario));
   const transportOnly = profile === "synthetic" && !providerFixture;
+  const projectVisit = scenario.id === "WIDGET-07" && !transportOnly;
+  const visitDay = projectVisit ? new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: scenario.fixtures.timezone }) : null;
+  const requestedDay = visitDay?.format(Date.now() + 86_400_000);
   const expectedClock = scenario.fixtures.now;
   const slug = `e2e-gemini-${randomBytes(10).toString("hex")}`;
   const caseBudgetMicros = profile === "synthetic" ? null : quotaDenial || advisorFixture || visitControl ? 0 : target.remainingBudgetMicros;
@@ -138,6 +141,8 @@ async function runCase(browser, target, profile, scenario, viewport) {
   const failures = [];
   let snapshot;
   let visitWriteProposal;
+  let visitBeforeConsent;
+  let advisorVisit;
   let visitor;
   const capture = async () => {
     // Use the same interaction timeout for the rendered widget and its screenshot.
@@ -267,6 +272,13 @@ async function runCase(browser, target, profile, scenario, viewport) {
         failures.push("CASE_BUDGET_EXCEEDED");
         break;
       }
+      if (projectVisit && index === 0) {
+        visitBeforeConsent = { requests: snapshot.facts["visit_requests.count"], visits: snapshot.facts["visits.count"] };
+        if (visitBeforeConsent.requests !== 0 || visitBeforeConsent.visits !== 0) {
+          failures.push("VISIT_WRITTEN_BEFORE_CONSENT");
+          break;
+        }
+      }
       if (visitWriteFailure && index === 0) {
         visitWriteProposal = visitWriteProposalEvidence(snapshot, sequence);
         if (!turnComplete || !verifiedVisitWriteProposal(scenario, { ...snapshot, replies, visitWriteProposal })) {
@@ -316,6 +328,38 @@ async function runCase(browser, target, profile, scenario, viewport) {
     failures.push(...evaluated.failures);
     const screenshot = await capture().catch(() => null);
     if (!screenshot) failures.push("SCREENSHOT_NOT_CAPTURED");
+    if (projectVisit && !failures.length && !evaluated.unchecked.length) {
+      const agendaScreenshot = path.join(path.dirname(target.screenshot), `${scenario.id}-${target.viewportName}-agenda.png`);
+      try {
+        const input = { slug, session, caseId: scenario.id };
+        const prepared = useProbe(profile, "prepareVisitAdvisor", input);
+        const agreed = new Date(prepared.scheduledAt);
+        const agreedTime = new Intl.DateTimeFormat("es-AR", { timeStyle: "short", hourCycle: "h23", timeZone: scenario.fixtures.timezone }).format(agreed);
+        const requestedSlot = snapshot.facts["visit_requests.preferred_slots_json"]?.[0];
+        if (visitDay.format(agreed) !== requestedDay || agreedTime !== "10:00" ||
+            Date.parse(requestedSlot?.start_utc) !== agreed.getTime() ||
+            Date.parse(requestedSlot?.end_utc) !== agreed.getTime() + 3_600_000) {
+          throw new Error("VISIT_SLOT_DIFFERS_FROM_REQUEST");
+        }
+        const shown = await confirmVisitAsAdvisor({
+          browser, target, viewport, tenantSelector: fixture.localSelector ? slug : null,
+          ...prepared, screenshot: agendaScreenshot,
+        });
+        const saved = useProbe(profile, "observeVisitAdvisor", { ...input, visitId: shown.visitId });
+        const { requestCount, visitCount, confirmationEvents, projectMatches, unitAbsent, advisorOwns, requestStatus, visitStatus } = saved;
+        advisorVisit = {
+          requestCount, visitCount, confirmationEvents, projectMatches, unitAbsent, advisorOwns, requestStatus, visitStatus,
+          beforeConfirmUnchanged: shown.beforeConfirmUnchanged, agendaVisible: shown.agendaVisible,
+          scheduleMatches: shown.scheduleMatches && Date.parse(saved.scheduledAt) === Date.parse(prepared.scheduledAt),
+          screenshot: path.basename(agendaScreenshot),
+        };
+      } catch (error) {
+        failures.push(/^[A-Z_]{3,75}$/.test(error.message) ? error.message : "VISIT_ADVISOR_FLOW_FAILED");
+      }
+      if (!verifiedProjectVisit({ viewport: target.viewportName, persistence: snapshot.facts, visitBeforeConsent, advisorVisit })) {
+        failures.push("VISIT_ADVISOR_FLOW_NOT_VERIFIED");
+      }
+    }
     return {
       result: failures.length ? "FAIL" : evaluated.unchecked.length ? "UNVERIFIED" : providerFixture ? "DETERMINISTIC_PASS" : transportOnly ? "SYNTHETIC_PASS" : "PENDING_REVIEW",
       screenshot, failures: [...new Set(failures)], unchecked: evaluated.unchecked, stored, replies,
@@ -324,6 +368,7 @@ async function runCase(browser, target, profile, scenario, viewport) {
       arguments: snapshot.argumentChecks, providerFixture: snapshot.providerFixture, commitFault: snapshot.commitFault, readFault: snapshot.readFault,
       inventoryChange: snapshot.inventoryChange, providerFailure: snapshot.providerFailure,
       ...(visitWriteFailure ? { visitWriteProposal, visitWriteFault: snapshot.visitWriteFault } : {}),
+      ...(projectVisit ? { visitBeforeConsent, advisorVisit } : {}),
     };
   } catch (error) {
     if (visitor) await capture().catch(() => null);

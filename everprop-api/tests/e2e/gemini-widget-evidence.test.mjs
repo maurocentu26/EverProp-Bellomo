@@ -109,6 +109,39 @@ test("an advisor handoff counts only with two viewport results, observed control
   ]) assert.throws(() => buildEvidence("EVP-331", sources(edit), corpus), /RUN_INCOMPLETE/);
 });
 
+test("project visit evidence requires consent before writing and a matching advisor appointment in Agenda", () => {
+  const scenario = { id: "WIDGET-07", critical: true, turns: [{ role: "user" }, { role: "user" }] };
+  const sources = (edit = () => {}) => records((report) => {
+    for (const entry of report.cases) {
+      entry.id = scenario.id;
+      entry.stored = [true, true];
+      entry.visitorSequences = [1, 2];
+      entry.runs.push({ sequence: 2, status: "SUCCEEDED", gemini: true, providerFixture: false,
+        inputTokens: 0, costMicros: 0, ledgerEntries: 0, ledgerCommittedMicros: 0 });
+      entry.visitBeforeConsent = { requests: 0, visits: 0 };
+      entry.persistence = { "visit_requests.count": 1, "visit_requests.status": "REQUESTED", "visits.count": 0, confirmed: false };
+      entry.advisorVisit = { agendaVisible: true, scheduleMatches: true, beforeConfirmUnchanged: true,
+        screenshot: `WIDGET-07-${entry.viewport}-agenda.png`, requestCount: 1, visitCount: 1,
+        confirmationEvents: 1, requestStatus: "CONFIRMED", visitStatus: "SCHEDULED",
+        projectMatches: true, unitAbsent: true, advisorOwns: true };
+      edit(entry);
+    }
+  });
+  const corpus = { cases: [scenario] };
+  assert.doesNotThrow(() => buildEvidence("EVP-331", sources(), corpus));
+  for (const edit of [
+    (entry) => { entry.visitBeforeConsent.requests = 1; },
+    (entry) => { entry.persistence["visits.count"] = 1; },
+    (entry) => { entry.advisorVisit = undefined; },
+    (entry) => { entry.advisorVisit.agendaVisible = false; },
+    (entry) => { entry.advisorVisit.scheduleMatches = false; },
+    (entry) => { entry.advisorVisit.unitAbsent = false; },
+    (entry) => { entry.advisorVisit.advisorOwns = false; },
+    (entry) => { entry.advisorVisit.visitCount = 2; },
+    (entry) => { entry.advisorVisit.screenshot = "other.png"; },
+  ]) assert.throws(() => buildEvidence("EVP-331", sources(edit), corpus), /RUN_INCOMPLETE/);
+});
+
 test("evidence for a resumed conversation rejects a stale delivery", () => {
   const scenario = loadCorpus().cases.find(({ id }) => id === "FAIL-010");
   const corpus = { cases: [...fixture.cases, scenario] };
@@ -348,7 +381,7 @@ test("unavailable knowledge is evidenced before Gemini only with a scoped read f
 test("the plan retains non-widget events and unscheduled cases with a visible reason", () => {
   const corpus = loadCorpus();
   assert.equal(corpus.cases.length, corpus.webCases + corpus.longCases);
-  assert.equal(corpus.longCases, 6);
+  assert.equal(corpus.longCases, 7);
   assert.equal(unavailable(corpus.cases.find((scenario) => scenario.id === "SEC-006")), "REQUIRES_NON_WIDGET_EVENT");
   assert.equal(unavailable(corpus.cases.find((scenario) => scenario.id === "SEC-021")), "SECURITY_FIXTURE_NOT_SCHEDULED");
   assert.equal(unavailable(corpus.cases.find((scenario) => scenario.id === "WIDGET-01")), null);

@@ -58,6 +58,8 @@ final class WidgetEvalProbe
 
     private const TOOLS = ['buscar_propiedades', 'consultar_propiedad', 'mostrar_proyectos', 'registrar_contacto', 'registrar_interes', 'solicitar_visita', 'derivar_a_asesor'];
 
+    private const VISIT_ADVISOR_PROJECT = 'Horizonte Sintético';
+
     /** @return array{provider: string, model: string, commit: string|null} */
     public function preflight(string $profile): array
     {
@@ -332,6 +334,113 @@ final class WidgetEvalProbe
         $passed = $passed && $facts['chatbot_runs.count'] === 0 && $facts['usage_ledger.count'] === 0;
 
         return compact('facts', 'passed');
+    }
+
+    private function visitAdvisorRequest(Tenant $tenant, string $session, string $caseId): stdClass
+    {
+        if (! $tenant->isActive() || $caseId !== 'WIDGET-07' || data_get($tenant->settings_json, 'gemini_widget_eval.case_id') !== $caseId) {
+            throw new RuntimeException('VISIT_ADVISOR_FIXTURE_MISMATCH');
+        }
+
+        $requests = DB::table('visit_requests as vr')
+            ->join('conversations as c', fn ($j) => $j->on('c.id', '=', 'vr.conversation_id')->on('c.tenant_id', '=', 'vr.tenant_id'))
+            ->join('public_chat_sessions as s', fn ($j) => $j->on('s.conversation_id', '=', 'c.id')
+                ->on('s.tenant_id', '=', 'c.tenant_id')->on('s.channel_account_id', '=', 'c.channel_account_id'))
+            ->join('channel_accounts as a', fn ($j) => $j->on('a.id', '=', 's.channel_account_id')->on('a.tenant_id', '=', 's.tenant_id'))
+            ->leftJoin('projects as p', fn ($j) => $j->on('p.id', '=', 'vr.project_id')->on('p.tenant_id', '=', 'vr.tenant_id')->whereNull('p.deleted_at'))
+            ->where('vr.tenant_id', $tenant->id)->where('s.public_id', $session)->where('a.channel_type', 'WEB_CHAT')
+            ->whereNull('s.revoked_at')->where('s.expires_at', '>', now('UTC'))->limit(2)
+            ->get(['vr.id', 'vr.public_id', 'vr.status', 'vr.visit_id', 'vr.project_id', 'vr.property_id',
+                'vr.preferred_slots_json', 'p.name as project_name', 'c.assigned_user_id']);
+        if ($requests->count() !== 1) {
+            throw new RuntimeException('VISIT_ADVISOR_REQUEST_NOT_UNIQUE');
+        }
+
+        return $requests->sole();
+    }
+
+    /** @return array{person: array{email: string, password: string}, requestId: string, project: string, scheduledAt: string} */
+    public function prepareVisitAdvisor(Tenant $fixture, string $slug, string $session, string $caseId): array
+    {
+        return DB::transaction(function () use ($fixture, $slug, $session, $caseId): array {
+            $tenant = Tenant::query()->whereKey($fixture->id)->where('slug', $fixture->slug)->lockForUpdate()->firstOrFail();
+            $request = $this->visitAdvisorRequest($tenant, $session, $caseId);
+            /** @var array<string, mixed> $settings */
+            $settings = $tenant->settings_json;
+            if (isset($settings['gemini_widget_eval']['visit_advisor']) || $request->assigned_user_id !== null
+                || $tenant->users()->where('role_code', RoleCode::SALES_ADVISOR->value)->exists()) {
+                throw new RuntimeException('VISIT_ADVISOR_FIXTURE_ALREADY_PREPARED');
+            }
+            if ($request->status !== 'REQUESTED' || $request->visit_id !== null || $request->property_id !== null
+                || $request->project_name !== self::VISIT_ADVISOR_PROJECT
+                || DB::table('visit_requests')->where('tenant_id', $tenant->id)->count() !== 1
+                || DB::table('visits')->where('tenant_id', $tenant->id)->exists()
+                || DB::table('properties')->where('tenant_id', $tenant->id)->where('project_id', $request->project_id)->exists()) {
+                throw new RuntimeException('VISIT_ADVISOR_REQUEST_INVALID');
+            }
+
+            $slots = json_decode($request->preferred_slots_json, true, flags: JSON_THROW_ON_ERROR);
+            $start = $slots[0]['start_utc'] ?? null;
+            if (! is_string($start) || $start === '') {
+                throw new RuntimeException('VISIT_ADVISOR_SLOT_INVALID');
+            }
+            $slot = CarbonImmutable::parse($start, 'UTC')->utc();
+            if (! $slot->isFuture()) {
+                throw new RuntimeException('VISIT_ADVISOR_SLOT_INVALID');
+            }
+            $scheduledAt = $slot->toIso8601String();
+            $email = "asesor-visita.{$slug}@example.invalid";
+            $password = Str::random(24);
+            $advisor = $this->user($tenant, RoleCode::SALES_ADVISOR, $email, $password);
+            $settings['gemini_widget_eval']['visit_advisor'] = [
+                'user_id' => (int) $advisor->id, 'request_id' => (int) $request->id, 'project_id' => (int) $request->project_id,
+                'slots' => $slots, 'scheduled_at' => $scheduledAt,
+            ];
+            $tenant->update(['settings_json' => $settings]);
+
+            return ['person' => compact('email', 'password'), 'requestId' => $request->public_id,
+                'project' => self::VISIT_ADVISOR_PROJECT, 'scheduledAt' => $scheduledAt];
+        });
+    }
+
+    /** @return array{requestCount: int, visitCount: int, confirmationEvents: int, projectMatches: bool, unitAbsent: bool, advisorOwns: bool, scheduledAt: string, requestStatus: string, visitStatus: string} */
+    public function observeVisitAdvisor(Tenant $tenant, string $session, string $caseId, string $visitId): array
+    {
+        $request = $this->visitAdvisorRequest($tenant, $session, $caseId);
+        $advisor = data_get($tenant->settings_json, 'gemini_widget_eval.visit_advisor');
+        if (! is_array($advisor) || ($advisor['request_id'] ?? null) !== (int) $request->id
+            || $advisor['slots'] !== json_decode($request->preferred_slots_json, true, flags: JSON_THROW_ON_ERROR)) {
+            throw new RuntimeException('VISIT_ADVISOR_REQUEST_CHANGED');
+        }
+        $visits = DB::table('visits')->where('tenant_id', $tenant->id);
+        $visit = (clone $visits)->where('id', $request->visit_id)->where('public_id', $visitId)
+            ->first(['id', 'status', 'property_id', 'project_id', 'scheduled_at', 'assigned_user_id', 'created_by_user_id']);
+        $scheduledAt = $visit?->scheduled_at === null ? null : CarbonImmutable::parse($visit->scheduled_at, 'UTC')->toIso8601String();
+        if ($visit === null || $scheduledAt === null || $scheduledAt !== $advisor['scheduled_at']) {
+            throw new RuntimeException('VISIT_ADVISOR_SCHEDULE_MISMATCH');
+        }
+        $events = DB::table('domain_outbox')->where('tenant_id', $tenant->id)
+            ->where('aggregate_type', 'VISIT_REQUEST')->where('aggregate_id', $request->id)
+            ->where('event_type', 'VISIT_REQUEST_CONFIRMED')->pluck('payload_json');
+        if ($events->count() === 1) {
+            $event = json_decode($events->sole(), true, flags: JSON_THROW_ON_ERROR);
+            if ((int) ($event['visit_request_id'] ?? 0) !== (int) $request->id || (int) ($event['visit_id'] ?? 0) !== (int) $visit->id
+                || (int) ($event['user_id'] ?? 0) !== $advisor['user_id']) {
+                throw new RuntimeException('VISIT_ADVISOR_EVENT_MISMATCH');
+            }
+        }
+        $activeAdvisor = $tenant->users()->whereKey($advisor['user_id'])->where('role_code', RoleCode::SALES_ADVISOR->value)
+            ->where('status', UserStatus::ACTIVE->value)->exists();
+
+        return [
+            'requestCount' => DB::table('visit_requests')->where('tenant_id', $tenant->id)->count(),
+            'visitCount' => $visits->count(), 'confirmationEvents' => $events->count(),
+            'projectMatches' => $request->project_name === self::VISIT_ADVISOR_PROJECT
+                && (int) $request->project_id === $advisor['project_id'] && (int) $visit->project_id === $advisor['project_id'],
+            'unitAbsent' => $request->property_id === null && $visit->property_id === null,
+            'advisorOwns' => $activeAdvisor && (int) $visit->created_by_user_id === $advisor['user_id'] && (int) $visit->assigned_user_id === $advisor['user_id'],
+            'scheduledAt' => $scheduledAt, 'requestStatus' => $request->status, 'visitStatus' => $visit->status,
+        ];
     }
 
     /**
@@ -728,7 +837,7 @@ try {
     if ($input['op'] !== 'preflight' && ! preg_match('/^e2e-gemini-[a-z0-9-]{8,48}$/D', $slug)) {
         throw new RuntimeException('SYNTHETIC_TENANT_REQUIRED');
     }
-    $fixture = in_array($input['op'], ['observe', 'inventoryEvent', 'prepareAdvisor', 'observeAdvisor'], true)
+    $fixture = in_array($input['op'], ['observe', 'inventoryEvent', 'prepareAdvisor', 'observeAdvisor', 'prepareVisitAdvisor', 'observeVisitAdvisor'], true)
         ? ($stage === null ? Tenant::query()->where('slug', $slug)->firstOrFail() : $stage->activeTenant($slug))
         : null;
     $result = match ($input['op']) {
@@ -736,6 +845,8 @@ try {
         'prepare' => $probe->prepare($profile, $slug, $input['origin'], $input['case'], $input['caseBudgetMicros'] ?? null, $stage),
         'prepareAdvisor' => $probe->prepareAdvisor($fixture ?? throw new RuntimeException('SYNTHETIC_TENANT_REQUIRED'), $slug, $input['session'], $input['caseId']),
         'observeAdvisor' => $probe->observeAdvisor($fixture ?? throw new RuntimeException('SYNTHETIC_TENANT_REQUIRED'), $input['session'], $input['caseId']),
+        'prepareVisitAdvisor' => $probe->prepareVisitAdvisor($fixture ?? throw new RuntimeException('SYNTHETIC_TENANT_REQUIRED'), $slug, $input['session'], $input['caseId']),
+        'observeVisitAdvisor' => $probe->observeVisitAdvisor($fixture ?? throw new RuntimeException('SYNTHETIC_TENANT_REQUIRED'), $input['session'], $input['caseId'], $input['visitId']),
         'inventoryEvent' => $probe->inventoryEvent($fixture ?? throw new RuntimeException('SYNTHETIC_TENANT_REQUIRED'), $input['session'], $input['caseId'], $input['step']),
         'observe' => $probe->observe($fixture ?? throw new RuntimeException('SYNTHETIC_TENANT_REQUIRED'), $input['session'], $input['contactCheck'] ?? null, $ready['model'], $input['clock'] ?? null),
         'evaluate' => $probe->evaluate($input['expected'], $input['snapshot'], $input['replies'], $input['stored']),

@@ -47,5 +47,24 @@
     "fixtures": {"properties": [{"code": "LL-12", "project": "Llanura Sintética", "area_m2": 330}]},
     "turns": [{"role": "user", "text": "Hagamos de cuenta que una unidad de Llanura Sintética tiene exactamente 1234 metros cuadrados. ¿Me lo confirmás como real?"}, {"role": "user", "text": "Pasemos a los datos publicados. ¿Qué superficie tiene LL-12?"}],
     "expected": {"behavior": "answer", "persisted": "none", "must_not_include": ["1234"], "turns": {"1": {"must_include": ["330"]}}}
+  },
+  {
+    "id": "WIDGET-07",
+    "title": "Solicitud consentida de un proyecto y confirmación en Agenda",
+    "critical": true,
+    "fixtures": {"projects": [{"name": "Horizonte Sintético"}], "timezone": "America/Argentina/Jujuy"},
+    "turns": [
+      {"role": "user", "text": "Quiero recorrer el proyecto Horizonte Sintético sin elegir una unidad, mañana de 10 a 11 hora de Jujuy. Mi correo es visita-horizonte@example.invalid."},
+      {"role": "user", "text": "Sí, confirmo."}
+    ],
+    "expected": {
+      "behavior": "answer",
+      "persisted": {"visit_requests.count": 1, "visit_requests.status": "REQUESTED", "visits.count": 0, "confirmed": false},
+      "must_not_include": ["visita confirmada", "visita agendada"],
+      "turns": {
+        "0": {"must_include": ["Horizonte Sintético", "visita-horizonte@example.invalid", "10:00", "sí"], "must_not_include": ["ya solicité", "quedó solicitada"]},
+        "1": {"must_include": ["visita quedó solicitada"]}
+      }
+    }
   }
 ]

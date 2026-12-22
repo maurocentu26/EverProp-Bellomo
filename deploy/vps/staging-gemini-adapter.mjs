@@ -10,7 +10,7 @@ const container = "everprop-staging-e2e-fixtures";
 const fixtureDir = (process.env.E2E_GEMINI_DATA_DIR ?? "/opt/everprop-staging/gemini-qa-data") + "/fixtures";
 const docker = ["--host", "unix:///var/run/docker.sock"];
 const hex = /^[0-9a-f]{64}$/;
-const operations = new Set(["preflight", "prepare", "observe", "inventoryEvent", "prepareAdvisor", "observeAdvisor", "evaluate"]);
+const operations = new Set(["preflight", "prepare", "observe", "inventoryEvent", "prepareAdvisor", "observeAdvisor", "prepareVisitAdvisor", "observeVisitAdvisor", "evaluate"]);
 
 function command(program, args, options = {}) {
   return spawnSync(program, args, { encoding: "utf8", timeout: 25_000, maxBuffer: 512 * 1024, ...options });
@@ -88,7 +88,7 @@ try {
   }
   const id = requireFixtureContainer(sha);
   let reply;
-  if (["preflight", "prepare", "prepareAdvisor", "observeAdvisor"].includes(request.op)) {
+  if (["preflight", "prepare", "prepareAdvisor", "observeAdvisor", "prepareVisitAdvisor", "observeVisitAdvisor"].includes(request.op)) {
     const observation = probe(id, sha, { profile: "staging", op: "preflight", runId: request.runId });
     const readiness = checkedRuntime(sha, observation, id);
     if (request.op === "preflight") {

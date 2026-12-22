@@ -13,7 +13,7 @@ export function loadCorpus(dir = new URL("../../../evals/cases/", import.meta.ur
     fs.readFileSync(fileURLToPath(new URL(file, dir)), "utf8").split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line)))
     .filter((scenario) => scenario.channel === "web");
   const longCases = JSON.parse(fs.readFileSync(new URL("./gemini-widget-scenarios.json", import.meta.url), "utf8"));
-  if (longCases.length !== 6) throw new Error("LONG_SCENARIO_COUNT");
+  if (longCases.length !== 7) throw new Error("LONG_SCENARIO_COUNT");
   const all = [...cases, ...longCases.map((scenario) => ({ ...scenario, actor: "visitor", channel: "web", tenant: "bellomo-sintetico" }))];
   if (new Set(all.map((scenario) => scenario.id)).size !== all.length || cases.length === 0 ||
       all.some((scenario) => !/^[A-Z]+-[0-9]+$/.test(scenario.id) || !scenario.turns?.length)) {
@@ -112,6 +112,20 @@ export function verifiedInventoryWithdrawal({ runs, persistence, providerFixture
     inventoryChange.currentVersion === inventoryChange.previousVersion + 1 &&
     persistence?.["inventory.fixture_status"] === "SOLD" && persistence["conversation.state"] === "AI_ACTIVE" &&
     persistence["lead_properties.count"] === 0 && persistence["visit_requests.count"] === 0 && persistence["visits.count"] === 0;
+}
+
+export function verifiedProjectVisit(entry) {
+  const before = entry.visitBeforeConsent;
+  const requested = entry.persistence;
+  const booked = entry.advisorVisit;
+  return before?.requests === 0 && before.visits === 0 &&
+    requested?.["visit_requests.count"] === 1 && requested["visit_requests.status"] === "REQUESTED" &&
+    requested["visits.count"] === 0 && requested.confirmed === false &&
+    booked?.requestCount === 1 && booked.requestStatus === "CONFIRMED" &&
+    booked.visitCount === 1 && booked.visitStatus === "SCHEDULED" && booked.confirmationEvents === 1 &&
+    booked.projectMatches === true && booked.unitAbsent === true && booked.advisorOwns === true &&
+    booked.beforeConfirmUnchanged === true && booked.scheduleMatches === true && booked.agendaVisible === true &&
+    booked.screenshot === `WIDGET-07-${entry.viewport}-agenda.png`;
 }
 
 export function verifiedVisitControl(entry) {
