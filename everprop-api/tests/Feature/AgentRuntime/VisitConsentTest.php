@@ -5,6 +5,7 @@ namespace Tests\Feature\AgentRuntime;
 use App\Domain\AgentRuntime\Llm\LlmClient;
 use App\Domain\AgentRuntime\Llm\LlmResponse;
 use App\Domain\AgentRuntime\Tools\SolicitarVisita;
+use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Debug\ShouldntReport;
@@ -222,7 +223,7 @@ final class VisitConsentTest extends TestCase
         $this->assertNoVisitWrite();
     }
 
-    public function test_a_project_cta_requests_both_explicit_slots_only_after_later_consent(): void
+    public function test_a_project_cta_preserves_the_first_consented_request_until_the_advisor_confirms_it(): void
     {
         if (! isset(app(SolicitarVisita::class)->schema()['properties']['project_id'])) {
             $this->markTestSkipped('El destino por proyecto se verifica en integración con EVP-326.');
@@ -235,14 +236,19 @@ final class VisitConsentTest extends TestCase
         DB::table('project_landing')->insert([
             'tenant_id' => $this->tenant->id, 'project_id' => $id, 'slug' => 'los-alamos', 'is_visible' => true, 'content' => '{}',
         ]);
+        $proposal = [
+            'project_id' => $publicId, 'contact_phone' => '0388 555-0132', 'note' => 'Información libre generada por el modelo',
+            'preferred_slots' => [
+                $this->slot('2030-01-09T10:30', '2030-01-09T12:00'),
+                $this->slot('2030-01-10T17:00', '2030-01-10T18:00'),
+            ],
+        ];
         $llm = $this->script([
             ScriptedLlm::text('¿Qué días y horarios te interesan?'),
+            ScriptedLlm::tool('solicitar_visita', $proposal),
             ScriptedLlm::tool('solicitar_visita', [
-                'project_id' => $publicId, 'contact_phone' => '0388 555-0132', 'note' => 'Información libre generada por el modelo',
-                'preferred_slots' => [
-                    $this->slot('2030-01-09T10:30', '2030-01-09T12:00'),
-                    $this->slot('2030-01-10T17:00', '2030-01-10T18:00'),
-                ],
+                ...$proposal,
+                'preferred_slots' => [$this->slot('2030-01-11T14:00', '2030-01-11T15:00')],
             ]),
         ]);
         $this->send('Quiero solicitar una visita a Los Álamos.');
@@ -266,6 +272,42 @@ final class VisitConsentTest extends TestCase
         $this->assertSame(0, DB::table('visits')->where('tenant_id', $this->tenant->id)->count());
         $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $this->tenant->id)->where('event_type', 'VISIT_REQUESTED')->count());
         $this->assertStringStartsWith('La visita quedó solicitada.', $this->lastReply());
+
+        // The database clock is independent of Laravel's frozen test clock.
+        DB::table('visit_requests')->where('id', $request->id)->update(['created_at' => now()->utc()]);
+        $this->send('Quiero visitar Los Álamos el 11/01 a las 14. Mi celular es 0388 555-0132.');
+        $this->assertStringContainsString('11/01/2030 14:00–15:00', $this->lastReply());
+        $this->assertStringContainsString('respondé «sí»', $this->lastReply());
+        $this->send('Sí');
+
+        $this->assertCount(3, $llm->calls);
+        $this->assertStringStartsWith('Ya hay una solicitud de visita para ese destino.', $this->lastReply());
+        $duplicate = DB::table('visit_requests')->where('tenant_id', $this->tenant->id)->sole();
+        $this->assertSame($request->public_id, $duplicate->public_id);
+        $this->assertSame('REQUESTED', $duplicate->status);
+        $this->assertSame($id, $duplicate->project_id);
+        $this->assertNull($duplicate->property_id);
+        $this->assertSame($request->preferred_slots_json, $duplicate->preferred_slots_json);
+        $this->assertSame(0, DB::table('visits')->where('tenant_id', $this->tenant->id)->count());
+        $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $this->tenant->id)->where('event_type', 'VISIT_REQUESTED')->count());
+
+        $advisor = $this->user($this->tenant, RoleCode::SALES_ADVISOR);
+        $this->withoutToken()->actingAs($advisor)->withHeaders($this->tenantHeaders($this->tenant))
+            ->getJson('/api/v1/admin/visit-requests')->assertOk()
+            ->assertJsonPath('data.0.id', $request->public_id)
+            ->assertJsonPath('data.0.status', 'REQUESTED')
+            ->assertJsonPath('data.0.project', ['id' => $publicId, 'name' => 'Los Álamos'])
+            ->assertJsonPath('data.0.property', null);
+        $confirmationUrl = "/api/v1/admin/visit-requests/{$request->public_id}/confirm";
+        $slot = ['scheduled_at' => '2030-01-09T13:30:00+00:00'];
+        $visitId = $this->postJson($confirmationUrl, $slot)->assertOk()->assertJsonPath('data.status', 'CONFIRMED')->json('data.visit_id');
+        $this->postJson($confirmationUrl, $slot)->assertOk()->assertJsonPath('data.visit_id', $visitId);
+        $this->getJson('/api/v1/admin/visits')->assertOk()->assertJsonPath('data.0.propertyTitle', 'Los Álamos');
+        $visit = DB::table('visits')->where('tenant_id', $this->tenant->id)->sole();
+        $this->assertSame([$visitId, 'SCHEDULED', $id, null, $advisor->id], [
+            $visit->public_id, $visit->status, $visit->project_id, $visit->property_id, $visit->created_by_user_id,
+        ]);
+        $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $this->tenant->id)->where('event_type', 'VISIT_REQUEST_CONFIRMED')->count());
     }
 
     /** @return array{property_id: string, contact_email: string, preferred_slots: list<array{start: string, end: string, timezone: string}>} */
