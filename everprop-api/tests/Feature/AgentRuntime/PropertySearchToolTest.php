@@ -117,6 +117,36 @@ final class PropertySearchToolTest extends TestCase
         $this->assertNotContains('12H', $codes);
     }
 
+    public function test_project_street_references_match_without_exposing_addresses_or_other_tenants(): void
+    {
+        $f = $this->seedTwoTenants();
+        DB::table('projects')->where('tenant_id', $f['tenant']->id)->where('name', 'Huasi Sintético')
+            ->update(['address' => 'Sargento Cabral 123, acceso principal']);
+        DB::table('projects')->where('tenant_id', $f['tenant']->id)->where('name', 'Huasi Oculto')
+            ->update(['address' => 'Sargento Cabral 999']);
+        DB::table('projects')->whereIn('tenant_id', array_values(array_diff($this->tenants, [(int) $f['tenant']->id])))->where('name', 'Huasi Sintético')
+            ->update(['address' => 'Sargento Cabral 555, dato ajeno']);
+        $context = new ToolContext($f['tenant']->id, 0, 0, $f['web_channel_id'], 'WEB_CHAT', 0, 0, 0, (string) Str::uuid());
+        $gateway = app(ToolGateway::class);
+
+        foreach (['query', 'location', 'neighborhood'] as $filter) {
+            $result = $gateway->execute($context, 'buscar_propiedades', [$filter => 'Sargento Cabral']);
+            $this->assertTrue($result['ok']);
+            $this->assertSame(['12A'], array_column($result['data']['items'], 'code'), $filter);
+            $this->assertSame(['Huasi Sintético'], array_column($result['data']['projects'], 'project'));
+            $payload = json_encode($result['data'], JSON_THROW_ON_ERROR);
+            foreach (['price', 'status', 'address'] as $field) {
+                $this->assertArrayNotHasKey($field, $result['data']['items'][0]);
+            }
+            $this->assertStringNotContainsString('dato ajeno', $payload);
+            $this->assertStringNotContainsString('999', $payload);
+        }
+        $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', ['city' => 'Sargento Cabral'])['data']['items']);
+        foreach (['query', 'location', 'neighborhood'] as $filter) {
+            $this->assertSame([], $gateway->execute($context, 'buscar_propiedades', [$filter => 'Cabral%'])['data']['items']);
+        }
+    }
+
     public function test_public_inventory_summary_and_detail_expose_neighborhood_without_price_or_status(): void
     {
         $f = $this->seedTwoTenants();
@@ -240,6 +270,30 @@ final class PropertySearchToolTest extends TestCase
         $this->assertSame(['Proyecto Alfa'], array_values(array_unique(array_column($webRes['data']['items'], 'project'))));
         $this->assertTrue($webRes['data']['more_results']);
 
+        $insertProp($tenant->id, $projA, 'ALFA-COCHERA', 'San Salvador de Jujuy', 'Reyes', 'AVAILABLE', $older);
+        $insertProp($tenant->id, $projA, 'ALFA-VENDIDO', 'San Salvador de Jujuy', 'Reyes', 'SOLD', $older);
+        $insertProp($tenant->id, $projA, 'ALFA-BORRADO', 'San Salvador de Jujuy', 'Reyes', 'AVAILABLE', $older, deleted: true);
+        DB::table('properties')->where('tenant_id', $tenant->id)->where('code', 'ALFA-COCHERA')->update(['category' => 'GARAGE']);
+
+        $areaByCode = ['ALFA-1' => '412.50', 'ALFA-6' => '300.00', 'ALFA-COCHERA' => '12.00',
+            'ALFA-VENDIDO' => '600.00', 'ALFA-BORRADO' => '100.00', 'BETA-1' => '220.00', 'AJ-1' => '1.00'];
+        foreach ($areaByCode as $code => $area) {
+            DB::table('properties')->where('code', $code)->whereIn('tenant_id', [(int) $tenant->id, (int) $other->id])
+                ->update(['area_m2' => $area]);
+        }
+        $limited = $gateway->execute($webCtx, 'buscar_propiedades', ['category' => 'LOT', 'limit' => 1]);
+        $this->assertTrue($limited['ok']);
+        $byName = array_column($limited['data']['projects'], null, 'project');
+        $this->assertSame('300.00', $byName['Proyecto Alfa']['area_m2_min']);
+        $this->assertSame('412.50', $byName['Proyecto Alfa']['area_m2_max']);
+        $this->assertSame('220.00', $byName['Proyecto Beta']['area_m2_min']);
+        $this->assertNull($byName['Proyecto Gamma']['area_m2_min']);
+        $this->assertArrayNotHasKey('Proyecto Ajeno', $byName);
+        $wide = $gateway->execute($webCtx, 'buscar_propiedades', ['project' => 'Proyecto Alfa', 'limit' => 1]);
+        $this->assertTrue($wide['ok']);
+        $areasByCategory = array_column($wide['data']['projects'], 'area_m2_min', 'category');
+        $this->assertSame(['GARAGE' => '12.00', 'LOT' => '300.00'], $areasByCategory);
+
         // Project Beta and Project Gamma STILL appear in projects and zones despite limit = 5 items bias.
         $webProjects = array_column($webRes['data']['projects'], 'project');
         $this->assertSame(['Proyecto Alfa', 'Proyecto Beta', 'Proyecto Gamma'], $webProjects);
@@ -256,7 +310,7 @@ final class PropertySearchToolTest extends TestCase
 
         // EVP-200: zero unit counts, stock, price or status in summary rows.
         foreach ([...$webRes['data']['projects'], ...$webRes['data']['zones']] as $entry) {
-            foreach (['count', 'total_units', 'available_units', 'stock', 'price', 'status', 'availability'] as $forbiddenKey) {
+            foreach (['code', 'unit_code', 'count', 'total_units', 'available_units', 'stock', 'price', 'status', 'availability'] as $forbiddenKey) {
                 $this->assertArrayNotHasKey($forbiddenKey, $entry);
             }
         }

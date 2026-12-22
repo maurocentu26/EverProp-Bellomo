@@ -17,11 +17,11 @@ final class BuscarPropiedades implements AgentTool
     {
         return 'Busca propiedades publicadas en el catálogo actual. Usala antes de mencionar cualquier propiedad. '
             .'Filtrá por neighborhood (barrio o zona específica, ej. "Los Arenales", "Chijra"), '
-            .'location (búsqueda unificada por ciudad, barrio o nombre de proyecto/loteo), '
+            .'location (búsqueda unificada por ciudad, barrio, dirección o nombre de proyecto/loteo), '
             .'project (nombre de proyecto, ej. "Huasi" o "Colinas"), '
-            .'query (texto libre por proyecto, título, ciudad o barrio), '
+            .'query (texto libre por proyecto, dirección de proyecto, título, ciudad o barrio), '
             .'city (solo ciudad), category, operation, project_id, unit_code (código exacto) o limit. '
-            .'Sin unit_code, devuelve también un resumen agrupado en projects y zones para responder consultas generales por proyecto o zona sin listar códigos internos. '
+            .'Sin unit_code, devuelve projects con la superficie mínima y máxima en m² del proyecto por categoría y operación dentro de la búsqueda y zones con las zonas. Respondé por proyecto sin mencionar unidades puntuales ni códigos. '
             .'No devuelve precios ni disponibilidad: figurar en el catálogo no confirma que esté disponible.';
     }
 
@@ -55,12 +55,12 @@ final class BuscarPropiedades implements AgentTool
             ->when(isset($arguments['operation']), fn ($q) => $q->where('p.operation', $arguments['operation']))
             ->when(isset($arguments['category']), fn ($q) => $q->where('p.category', $arguments['category']))
             ->when(isset($arguments['city']), fn ($q) => $this->whereLikeAny($q, ['p.city'], $this->needles((string) $arguments['city'])))
-            ->when(isset($arguments['neighborhood']), fn ($q) => $this->whereLikeAny($q, ['p.neighborhood'], $this->needles((string) $arguments['neighborhood'])))
+            ->when(isset($arguments['neighborhood']), fn ($q) => $this->whereLikeAny($q, ['p.neighborhood', 'pr.address'], $this->needles((string) $arguments['neighborhood'])))
             ->when(isset($arguments['project']), fn ($q) => $this->whereLikeAny($q, ['pr.name'], $this->needles((string) $arguments['project'])))
-            ->when(isset($arguments['location']), fn ($q) => $this->whereLikeAny($q, ['pr.name', 'p.city', 'p.neighborhood'], $this->needles((string) $arguments['location'])))
+            ->when(isset($arguments['location']), fn ($q) => $this->whereLikeAny($q, ['pr.name', 'pr.address', 'p.city', 'p.neighborhood'], $this->needles((string) $arguments['location'])))
             ->when(isset($arguments['query']), function ($q) use ($arguments): void {
                 // EVP-200: never match against description or price/status fields (would act as a price/financing oracle).
-                $this->whereLikeAny($q, ['pr.name', 'p.title', 'p.city', 'p.neighborhood'], $this->needles((string) $arguments['query']));
+                $this->whereLikeAny($q, ['pr.name', 'pr.address', 'p.title', 'p.city', 'p.neighborhood'], $this->needles((string) $arguments['query']));
             })
             ->when(isset($arguments['project_id']), fn ($q) => $q->where('pr.public_id', $arguments['project_id']))
             // EVP-200: no budget filter: which units fit an amount would reveal their prices.

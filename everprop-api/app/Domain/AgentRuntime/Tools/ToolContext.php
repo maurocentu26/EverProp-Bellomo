@@ -16,6 +16,9 @@ final class ToolContext
      */
     public ?array $handoff = null;
 
+    /** A server-owned question when callback contact data is incomplete; never a model instruction. */
+    public ?string $contactQuestion = null;
+
     public function __construct(
         public readonly int $tenantId,
         public readonly int $conversationId,

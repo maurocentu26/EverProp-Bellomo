@@ -103,6 +103,14 @@ function statisticsPage({ mock, user, request = () => Promise.resolve({ data: nu
   if(name==='@/components/admin/statistics/StatisticsProjectFilter')return {
    StatisticsProjectFilter:'ProjectFilter',StatisticsProjectChips:'ProjectChips',statisticsProjectLabel:()=>'Todos los proyectos',
   };
+  if(name==='@/lib/statistics-excel-export')return {
+   describeExportScope:()=>({hasFilters:true,activeFilters:[],headline:'',warning:null}),
+   exportStatisticsToExcel:()=>'estadisticas.xlsx',
+  };
+  if(name==='@/components/ui/dialog')return {
+   Dialog:({open,children})=>open?{type:'dialog',props:{children}}:null,
+   DialogContent:'div',DialogHeader:'div',DialogTitle:'h2',DialogDescription:'p',DialogFooter:'div',
+  };
   return new Proxy({}, {get:(_,key)=>key});
  }};
  vm.runInNewContext(compile('../src/app/admin/estadisticas/page.tsx'),context);

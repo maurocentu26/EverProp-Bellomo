@@ -52,6 +52,34 @@ final class VisitRequestAdminTest extends TestCase
         $this->actingAs($manager)->withHeaders($h)->postJson("/api/v1/admin/visit-requests/$requestId/decline")->assertStatus(409);
     }
 
+    public function test_project_requests_are_visible_and_can_be_confirmed_once_without_a_property(): void
+    {
+        [$tenant, $requestId, , $projectId, $projectPublicId] = $this->request(project: true);
+        $advisor = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        ['tenant' => $other] = $this->tenantWithIntegration();
+        $outsider = $this->user($other, RoleCode::TENANT_ADMIN);
+        $when = now()->addDays(2)->setTime(13, 0)->toIso8601String();
+        $headers = $this->tenantHeaders($tenant);
+
+        $this->actingAs($outsider)->withHeaders($this->tenantHeaders($other))
+            ->getJson('/api/v1/admin/visit-requests')->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])->assertNotFound();
+
+        $this->actingAs($advisor)->withHeaders($headers)->getJson('/api/v1/admin/visit-requests')->assertOk()
+            ->assertJsonPath('data.0.project', ['id' => $projectPublicId, 'name' => 'Santa Emilia'])
+            ->assertJsonPath('data.0.property', null);
+        $this->assertSame(0, DB::table('visits')->where('tenant_id', $tenant->id)->count());
+
+        $visitId = $this->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])
+            ->assertOk()->assertJsonPath('data.status', 'CONFIRMED')->json('data.visit_id');
+        $this->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])
+            ->assertOk()->assertJsonPath('data.visit_id', $visitId);
+        $this->assertDatabaseHas('visits', ['tenant_id' => $tenant->id, 'public_id' => $visitId,
+            'status' => 'SCHEDULED', 'property_id' => null, 'project_id' => $projectId]);
+        $this->getJson('/api/v1/admin/visits')->assertOk()
+            ->assertJsonPath('data.0.propertyTitle', 'Santa Emilia')->assertJsonPath('data.0.propertyId', null);
+    }
+
     public function test_provisioning_command_creates_the_widget_once_and_updates_origins(): void
     {
         $tenant = Tenant::factory()->create();
@@ -66,8 +94,8 @@ final class VisitRequestAdminTest extends TestCase
         $this->assertSame(['https://panel.example', 'https://www.panel.example'], json_decode($channels[0]->metadata_json, true)['allowed_origins']);
     }
 
-    /** @return array{0: Tenant, 1: string, 2: int} */
-    private function request(): array
+    /** @return array{Tenant, string, int, int|null, string|null} */
+    private function request(bool $project = false): array
     {
         ['tenant' => $tenant, 'integration' => $integration] = $this->tenantWithIntegration('WEB');
         $channel = $this->webChannel($tenant->id, $integration);
@@ -77,13 +105,17 @@ final class VisitRequestAdminTest extends TestCase
         $this->flushHeaders();
         $conversation = DB::table('conversations')->where('tenant_id', $tenant->id)->first(['id', 'contact_id']);
         DB::table('contacts')->where('id', $conversation->contact_id)->update(['phone_e164' => '+5493885550000', 'display_name' => 'Ana']);
-        $propertyId = (int) DB::table('properties')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'code' => 'L-1',
+        $projectPublicId = $project ? (string) Str::uuid() : null;
+        $projectId = $project ? (int) DB::table('projects')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => $projectPublicId,
+            'name' => 'Santa Emilia', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'PRE_SALE', 'city' => 'Jujuy', 'province' => 'Jujuy']) : null;
+        $propertyId = $project ? null : (int) DB::table('properties')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'code' => 'L-1',
             'title' => 'Lote 1', 'operation' => 'SALE', 'category' => 'LOT', 'city' => 'Jujuy', 'province' => 'Jujuy']);
         $publicId = (string) Str::uuid();
         DB::table('visit_requests')->insert(['tenant_id' => $tenant->id, 'public_id' => $publicId, 'conversation_id' => $conversation->id,
             'contact_id' => $conversation->contact_id, 'property_id' => $propertyId, 'status' => 'REQUESTED',
+            ...($project ? ['project_id' => $projectId] : []),
             'preferred_slots_json' => json_encode([['start_utc' => now()->addDay()->toIso8601String(), 'end_utc' => now()->addDay()->addHour()->toIso8601String(), 'timezone' => 'America/Argentina/Jujuy']])]);
 
-        return [$tenant, $publicId, (int) $conversation->id];
+        return [$tenant, $publicId, (int) $conversation->id, $projectId, $projectPublicId];
     }
 }

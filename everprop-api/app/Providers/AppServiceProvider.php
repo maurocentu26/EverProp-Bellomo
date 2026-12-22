@@ -45,7 +45,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(StartSession::class, StartRevocableSession::class);
         $this->app->singleton(TransportRegistry::class);
-        // Explicit rates and budget are required; Gemini additionally permits an opted-in staging deployment.
+        // Explicit rates and budget are required; Gemini additionally permits an opted-in staging or production deployment.
         if (config('agent.llm_provider') === 'openai') {
             config(['agent.input_micros_per_token' => (float) config('services.openai.input_rate'),
                 'agent.output_micros_per_token' => (float) config('services.openai.output_rate')]);
@@ -124,6 +124,24 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute((int) config('conversations.copilot_per_minute'))->by('copilot-min|'.$request->user()?->tenant_id.'|'.$request->user()?->id),
             Limit::perDay((int) config('conversations.copilot_per_day'))->by('copilot-day|'.$request->user()?->tenant_id.'|'.$request->user()?->id),
         ]);
+        // Polling must not consume a mutation's quota; sessions share each operation's per-user ceiling.
+        RateLimiter::for('assistant-test-sessions', static function (Request $request): Limit {
+            $operation = $request->route()?->getActionMethod();
+            $attempts = match ($operation) {
+                'store', 'finish' => 30,
+                'show' => 120,
+                default => 60,
+            };
+
+            return Limit::perMinute($attempts)
+                ->by(app(TrustedTenantResolver::class)->resolve($request)->id.'|'.$request->user()?->id.'|'.$operation)
+                ->response(static function (Request $request, array $headers) {
+                    $retry = max(1, (int) ($headers['Retry-After'] ?? 60));
+                    $unit = $retry === 1 ? 'segundo' : 'segundos';
+
+                    return response()->json(['message' => "Demasiadas solicitudes. Esperá {$retry} {$unit} y volvé a intentar."], 429, $headers);
+                });
+        });
         // Throttle runs before tenant middleware; use the trusted resolver here too.
         RateLimiter::for('password-recovery', static fn (Request $request): Limit => Limit::perMinute(5)
             ->by('password-recovery|'.app(TrustedTenantResolver::class)->resolve($request)->id.'|'.self::clientIp($request)));

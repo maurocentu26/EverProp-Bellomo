@@ -68,6 +68,67 @@ final class GeminiChatClientTest extends TestCase
         $this->assertInstanceOf(DisabledLlmClient::class, app(LlmClient::class));
     }
 
+    public function test_vps_deploy_identity_feeds_the_same_gate_and_railway_identity_wins(): void
+    {
+        $identity = function (?string $railway, ?string $vps): mixed {
+            foreach (['RAILWAY_ENVIRONMENT_NAME' => $railway, 'EVERPROP_DEPLOY_ENV' => $vps] as $name => $value) {
+                if ($value === null) {
+                    putenv($name);
+                    unset($_ENV[$name], $_SERVER[$name]);
+                } else {
+                    putenv("$name=$value");
+                    $_ENV[$name] = $_SERVER[$name] = $value;
+                }
+            }
+
+            return (require base_path('config/services.php'))['gemini']['railway_environment'];
+        };
+
+        try {
+            $this->assertSame('staging', $identity(null, 'staging'));
+            $this->assertSame('production', $identity('production', 'staging'));
+            $this->assertNull($identity(null, null));
+        } finally {
+            $identity(null, null);
+        }
+
+        // The VPS value is only an identity: without the opt-in, or with any other value, production refuses Gemini.
+        $this->app['env'] = 'production';
+        config(['agent.llm_provider' => 'gemini', 'agent.llm_model' => 'test-model', 'services.gemini.key' => 'test-key',
+            'services.gemini.input_rate' => 0.075, 'services.gemini.output_rate' => 0.30, 'services.gemini.local_budget_usd' => 2]);
+        foreach ([['staging', false], ['production', true], ['Staging', true]] as [$environment, $enabled]) {
+            config(['services.gemini.railway_environment' => $environment, 'services.gemini.staging_enabled' => $enabled]);
+            $this->assertFalse(GeminiChatClient::environmentAllowed(), "$environment/".var_export($enabled, true));
+        }
+        config(['services.gemini.railway_environment' => 'staging', 'services.gemini.staging_enabled' => true]);
+        $this->assertInstanceOf(GeminiChatClient::class, app(LlmClient::class));
+    }
+
+    public function test_production_needs_its_own_opt_in_and_each_flag_only_opens_its_environment(): void
+    {
+        $this->app['env'] = 'production';
+        config(['agent.llm_provider' => 'gemini', 'agent.llm_model' => 'test-model', 'services.gemini.key' => 'test-key',
+            'services.gemini.input_rate' => 0.075, 'services.gemini.output_rate' => 0.30, 'services.gemini.local_budget_usd' => 2]);
+        $allowed = function (string $environment, bool $staging, bool $production): bool {
+            config(['services.gemini.railway_environment' => $environment,
+                'services.gemini.staging_enabled' => $staging, 'services.gemini.production_enabled' => $production]);
+
+            return GeminiChatClient::environmentAllowed();
+        };
+
+        $this->assertFalse($allowed('production', false, false));
+        $this->assertFalse($allowed('production', true, false));
+        $this->assertFalse($allowed('staging', false, true));
+        $this->assertFalse($allowed('Production', false, true));
+        $this->assertFalse($allowed('preview', true, true));
+        $this->assertTrue($allowed('production', false, true));
+        $this->assertInstanceOf(GeminiChatClient::class, app(LlmClient::class));
+
+        // The ledger still needs real rates once a deployment identity is present.
+        config(['services.gemini.output_rate' => 0]);
+        $this->assertInstanceOf(DisabledLlmClient::class, app(LlmClient::class));
+    }
+
     public function test_gemini_budget_clamps_all_existing_consumption_caps(): void
     {
         config([

@@ -19,6 +19,10 @@ import {
   type VisitRequest,
 } from "@/lib/assistant-api";
 
+function visitTarget(item: VisitRequest): string {
+  return item.project?.name ?? ([item.property?.code, item.property?.title].filter(Boolean).join(" · ") || "Destino sin informar");
+}
+
 export function VisitRequestsBoard({ conversationId, channelLabel }: { conversationId?: string; channelLabel?: string } = {}) {
   const { user } = useCurrentSession();
   const readOnly = user?.apiRole === "READ_ONLY";
@@ -149,7 +153,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
       {conversationId && <section className="conversation-about">
         <h2>Sobre este cliente</h2>
         <dl>
-          <div><dt>Interés solicitado</dt><dd>{error ? "No se pudo cargar el interés de las solicitudes." : visibleItems.length ? visibleItems.map(item => [item.property.code, item.property.title].filter(Boolean).join(" · ")).join("; ") : "Sin solicitudes de visita pendientes."}</dd></div>
+          <div><dt>Interés solicitado</dt><dd>{error ? "No se pudo cargar el interés de las solicitudes." : visibleItems.length ? visibleItems.map(visitTarget).join("; ") : "Sin solicitudes de visita pendientes."}</dd></div>
           <div><dt>Etapa comercial</dt><dd>Consultar en la ficha del cliente</dd></div>
           <div><dt>Origen de la conversación</dt><dd>{channelLabel}</dd></div>
         </dl>
@@ -171,7 +175,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="font-bold">Solicitada · por confirmar</p>
-                <p className="flex items-center gap-2 font-semibold"><CalendarCheck className="h-4 w-4" aria-hidden /> {item.property.code ?? ""} {item.property.title}</p>
+                <p className="flex items-center gap-2 font-semibold"><CalendarCheck className="h-4 w-4" aria-hidden /> {visitTarget(item)}</p>
                 <p className="text-sm text-muted-foreground">
                   {item.contact.name || "Visitante"} · {item.contact.phone ?? "sin teléfono"} {item.contact.email ? `· ${item.contact.email}` : ""}
                   {item.contact.unverified.length > 0 && " · datos declarados en el chat, sin verificar"}
@@ -216,7 +220,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
             <p className="visit-date">{item.slots[0] ? formatSlot(item.slots[0]) : "Fecha a coordinar"}</p>
             <span className="visit-status">Solicitada · por confirmar</span>
             <h2>{item.contact.name || "Visitante"}</h2>
-            <p>{item.property.code ?? "Código sin informar"} · {item.property.title}</p>
+            <p>{visitTarget(item)}</p>
             <p>Canal: {item.channel || "Sin informar"}</p>
             <p>Pidió el {new Date(item.created_at).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Buenos_Aires" })}</p>
             {item.contact.unverified.length > 0 && <p>Datos declarados en el chat, sin verificar</p>}
@@ -233,7 +237,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
             {selected.map(item => <div className="visit-table-row" role="row" key={item.id}>
               <div role="cell"><span className="visit-mobile-label">Día y hora</span><b>{scheduledLabel(item)}</b></div>
               <div role="cell"><span className="visit-mobile-label">Cliente</span>{item.contact.name || "Visitante"}</div>
-              <div role="cell"><span className="visit-mobile-label">Qué va a ver</span>{item.property.code ? `${item.property.code} · ` : item.conversation_id ? "Código sin informar · " : ""}{item.property.title}</div>
+              <div role="cell"><span className="visit-mobile-label">Qué va a ver</span>{visitTarget(item)}</div>
               <div role="cell"><span className={`visit-status ${item.status === "CONFIRMED" ? "visit-success" : ""}`}>{item.status === "CONFIRMED" ? (item.confirmed_by ? `Confirmada por ${item.confirmed_by}` : "Confirmada · autor no disponible") : item.status === "DECLINED" ? "Rechazada" : item.status === "REQUESTED" ? "Solicitada · horario vencido" : "Cancelada"}</span></div>
               <div role="cell">{item.conversation_id ? <Link className="mi-day-secondary" href={`/admin/conversaciones?c=${item.conversation_id}`}>Ver conversación</Link> : <Link className="mi-day-secondary" href="/admin/agenda">Ver en agenda</Link>}</div>
             </div>)}
@@ -247,7 +251,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
           <DialogDescription>Revisá los datos antes de agendar. Después avisale al cliente desde la conversación.</DialogDescription>
           {confirmation && <dl className="space-y-3 break-words">
             <div><dt className="font-bold">Cliente</dt><dd>{confirmation.item.contact.name || "Visitante (nombre sin informar)"}</dd></div>
-            <div><dt className="font-bold">Unidad</dt><dd>{confirmation.item.property.code ?? "Código sin informar"} · {confirmation.item.property.title}</dd></div>
+            <div><dt className="font-bold">{confirmation.item.project ? "Proyecto" : "Unidad"}</dt><dd>{visitTarget(confirmation.item)}</dd></div>
             <div><dt className="font-bold">Fecha y hora</dt><dd>{(() => { const slot = confirmation.item.slots.find(s => new Date(s.start_utc).getTime() === new Date(confirmation.date).getTime()); return slot ? formatSlot(slot) : new Date(confirmation.date).toLocaleString("es-AR", { dateStyle: "full", timeStyle: "short", timeZone: "America/Argentina/Buenos_Aires" }); })()}</dd></div>
           </dl>}
           {confirmError && <p role="alert" className="text-rose-700 dark:text-rose-300">{confirmError}</p>}
