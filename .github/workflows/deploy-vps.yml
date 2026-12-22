@@ -75,7 +75,7 @@ on:
         type: string
         default: ""
       qa_release_base:
-        description: "SHA completo del QA activo para reutilizar sus capas en qa-release"
+        description: "SHA completo de las imágenes originales de QA para reutilizar sus capas en qa-release"
         required: false
         type: string
         default: ""

@@ -57,7 +57,7 @@ image_format='{{.Id}}|{{.Os}}|{{.Architecture}}|{{with index . "Variant"}}{{.}}{
 derived_format="$image_format"'|{{index .Config.Labels "com.everprop.qa.base-revision"}}|{{index .Config.Labels "com.everprop.qa.base-image"}}|{{index .Config.Labels "com.everprop.qa.patch-sha256"}}'
 config_format='{{range $key := split "User Env Entrypoint Cmd WorkingDir Healthcheck ExposedPorts Volumes StopSignal OnBuild Shell ArgsEscaped" " "}}{{json (index $.Config $key)}}{{println}}{{end}}'
 layers_format='{{range .RootFS.Layers}}{{println .}}{{end}}'
-declare -A identity base_id base_tag release_tag base_layers base_config release_id existing_id
+declare -A identity active_id active_revision base_id base_tag release_tag base_layers base_config release_id existing_id
 
 for service in api worker panel; do
     name="$project-$service-1"
@@ -65,17 +65,22 @@ for service in api worker panel; do
     IFS='|' read -r id container running health owner member image revision ports <<< "${identity[$service]}"
     [[ $id =~ ^[a-f0-9]{64}$ && $container == "/$name" && $running == true && $health == healthy &&
        $owner == "$project" && $member == "$service" && $image =~ ^sha256:[a-f0-9]{64}$ &&
-       $revision == "$base" && $ports == 0 ]] || die "$service no acredita el QA privado de la revisión base"
-    base_id[$service]=$image
+       $revision =~ ^[a-f0-9]{40}$ && $ports == 0 ]] || die "$service no acredita el QA privado activo"
+    active_id[$service]=$image
+    active_revision[$service]=$revision
 done
-[[ ${base_id[api]} == "${base_id[worker]}" ]] || die 'API y worker tienen imágenes base distintas'
+active=${active_revision[api]}
+[[ ${active_revision[worker]} == "$active" && ${active_revision[panel]} == "$active" &&
+   ${active_id[api]} == "${active_id[worker]}" ]] || die 'API, worker y panel activos no acreditan una revisión común'
 
 for service in api panel; do
     base_tag[$service]="everprop-staging-qa-$service:${base:0:7}"
     release_tag[$service]="everprop-staging-qa-$service:${release:0:7}"
-    image=${base_id[$service]}
-    [[ $(docker_local image inspect --format "$image_format" "${base_tag[$service]}") == "$image|linux|amd64||$base|github-actions" ]] ||
-        die "la imagen base de $service no coincide con su ID, plataforma y procedencia"
+    info=$(docker_local image inspect --format "$image_format" "${base_tag[$service]}") || die "falta la imagen original de $service"
+    image=${info%%|*}
+    [[ $image =~ ^sha256:[a-f0-9]{64}$ && $info == "$image|linux|amd64||$base|github-actions" ]] ||
+        die "la imagen original de $service no acredita su ID, plataforma y procedencia"
+    base_id[$service]=$image
     base_layers[$service]=$(docker_local image inspect --format "$layers_format" "$image")
     [[ ${base_layers[$service]} =~ ^sha256:[a-f0-9]{64}($'\n'sha256:[a-f0-9]{64})*$ ]] || die "capas base inválidas de $service"
     base_config[$service]=$(docker_local image inspect --format "$config_format" "$image")
@@ -86,10 +91,10 @@ for service in api panel; do
 done
 
 verify_derived() {
-    local service=$1 image=$2 layers extra
+    local service=$1 image=$2 revision=$3 patch_digest=$4 layers extra
     [[ $(docker_local image inspect --format "$derived_format" "$image") == \
-       "$image|linux|amd64||$release|staging-qa-delta|$base|${base_id[$service]}|$patch_sha" ]] ||
-        die "procedencia inválida de la candidata $service"
+       "$image|linux|amd64||$revision|staging-qa-delta|$base|${base_id[$service]}|$patch_digest" ]] ||
+        die "procedencia inválida de $service para la revisión $revision"
     [[ $(docker_local image inspect --format "$config_format" "$image") == "${base_config[$service]}" ]] ||
         die "cambió la configuración de ejecución de $service"
     layers=$(docker_local image inspect --format "$layers_format" "$image")
@@ -102,9 +107,24 @@ verify_derived() {
     fi
 }
 
+if [[ $active != "$base" ]]; then
+    active_patch=$(docker_local image inspect --format '{{index .Config.Labels "com.everprop.qa.patch-sha256"}}' "${active_id[api]}")
+    [[ $active_patch =~ ^[a-f0-9]{64}$ ]] || die 'la revisión activa no acredita un SHA-256 de parche'
+fi
+
+for service in api panel; do
+    if [[ $active == "$base" ]]; then
+        [[ ${active_id[$service]} == "${base_id[$service]}" ]] || die "la imagen activa de $service difiere de la original"
+    else
+        [[ $(docker_local image inspect --format '{{.Id}}' "everprop-staging-qa-$service:${active:0:7}") == "${active_id[$service]}" ]] ||
+            die "la etiqueta activa de $service no apunta a su imagen verificada"
+        verify_derived "$service" "${active_id[$service]}" "$active" "$active_patch"
+    fi
+done
+
 for service in api panel; do
     image=${existing_id[$service]}
-    if [[ -n $image ]]; then verify_derived "$service" "$image"; fi
+    if [[ -n $image ]]; then verify_derived "$service" "$image" "$release" "$patch_sha"; fi
 done
 
 printf 'ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n' > "$work/panel/Dockerfile"
@@ -122,7 +142,7 @@ for service in api panel; do
         image=$(cat -- "$work/$service.iid")
     fi
     [[ $image =~ ^sha256:[a-f0-9]{64}$ ]] || die "ID de candidata inválido para $service"
-    verify_derived "$service" "$image"
+    verify_derived "$service" "$image" "$release" "$patch_sha"
     release_id[$service]=$image
 done
 
@@ -140,7 +160,7 @@ expected=$(printf '644|everprop|everprop\n%s\n644|everprop|everprop\n%s\n' "${ex
 
 for service in api worker panel; do
     [[ $(docker_local inspect --type container --format "$container_format" "$project-$service-1") == "${identity[$service]}" ]] ||
-        die "el contenedor base de $service cambió durante la preparación"
+        die "el contenedor activo de $service cambió durante la preparación"
 done
 for service in api panel; do
     current=$(docker_local image ls --no-trunc --quiet "${release_tag[$service]}")
