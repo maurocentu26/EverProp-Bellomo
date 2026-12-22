@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./staging-gemini-release-capacity.sh", import.meta.url));
 const reuseSource = fileURLToPath(new URL("./staging-gemini-reuse-source.sh", import.meta.url));
+const reuseImages = fileURLToPath(new URL("./staging-gemini-reuse-images.sh", import.meta.url));
 
 function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker = false, containerd = false, browser = "", browserUnavailable = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-release-capacity-"));
@@ -273,11 +274,13 @@ test("reviewed application changes bind each release to its runtime and database
   const fix = "091d55cf6d904f8be265beb9ab08aff47edaccaa";
   const qualificationSource = "fcfff8041b2c06e83e23030e7d9d52d9cb7d2221";
   const qualificationFix = "4eae50bb96f66aba6942624526a33b1578445b9f";
+  const expenseSource = "a9eb96e3070abc10556c1fcb3981ce2e45999f00";
+  const expenseFix = "030e31620380bd370dff84f7853ec3f517aa9210";
   const expectedDatabase = "cf8a2f5f617d7c66652da653dc064c904ea7f065";
-  for (const revision of [source, fix, qualificationSource, qualificationFix]) {
+  for (const revision of [source, fix, qualificationSource, qualificationFix, expenseSource, expenseFix]) {
     const result = spawnSync("git", ["cat-file", "-e", revision + "^{commit}"], { cwd: repository });
     if (result.status !== 0) {
-      t.skip("The two reviewed release commits are required in the checkout.");
+      t.skip("The reviewed release commits are required in the checkout.");
       return;
     }
   }
@@ -299,15 +302,18 @@ test("reviewed application changes bind each release to its runtime and database
   assert.equal(check(qualificationSource, qualificationFix).status, 0);
   assert.equal(check(qualificationSource, qualificationFix).stdout.trim(), expectedDatabase);
   assert.equal(check(source, qualificationFix).status, 1);
+  assert.equal(check(expenseSource, expenseFix).stdout.trim(), expectedDatabase);
+  assert.equal(check(qualificationSource, expenseFix).status, 1);
   for (const [file, expected] of [
     ["everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php", 1],
     ["everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php", 1],
+    ["everprop-api/app/Domain/AgentRuntime/Knowledge/KnowledgeService.php", 1],
     ["everprop-api/composer.lock", 1],
     ["everprop-public/package-lock.json", 1],
     ["deploy/vps/staging-gemini-data-grant.sql", 1],
     ["everprop-api/tests/e2e/gemini-widget.mjs", 0],
   ]) {
-    for (const [runtime, reviewedFix] of [[source, fix], [qualificationSource, qualificationFix]]) {
+    for (const [runtime, reviewedFix] of [[source, fix], [qualificationSource, qualificationFix], [expenseSource, expenseFix]]) {
       git("read-tree", reviewedFix);
       const changed = git("rev-parse", reviewedFix + ":docs/tickets/EVP-331-evaluacion-gemini-widget.md");
       git("update-index", "--cacheinfo", "100644," + changed + "," + file);
@@ -449,7 +455,7 @@ test("a compatible runtime keeps the physical database revision and fingerprint"
 test("a CRM-029 activation accepts the pinned database", (t) => checkActivation(t, { reuse: true, success: true, pin: "correct" }));
 test("a CRM-029 activation rejects a different database before touching the runtime", (t) => checkActivation(t, { reuse: true, pin: "wrong" }));
 
-test("the patch contains only the three approved PHP files and rejects changed panel inputs", (t) => {
+test("the patch admits the pinned expense source alongside the three original files", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-reuse-source-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const env = { ...process.env, DEPLOY_ENV: "staging" };
@@ -475,11 +481,13 @@ test("the patch contains only the three approved PHP files and rejects changed p
   git("config", "user.email", "qa@example.invalid");
   const runtime = "everprop-api/app/Domain/AgentRuntime";
   const files = [runtime + "/Coordinator/AgentCoordinator.php", runtime + "/Coordinator/OutputGuard.php", runtime + "/Tools/ToolGateway.php"];
+  const knowledge = runtime + "/Knowledge/KnowledgeService.php";
   const workflow = ".github/workflows/deploy-vps.yml";
   const recipe = "      - name: Compilar imagen Panel en GitHub Actions\n        uses: docker/build-push-action@v6\n        with:\n          build-args: PANEL_QA_BUILD=true\n";
   write(workflow, recipe);
   write("everprop-api/.dockerignore", "tests\n!.env.example\n");
   for (const file of files) write(file, "<?php\n// Base\n");
+  write(knowledge, "<?php\n// Conocimiento original\n");
   const base = commit();
   for (const file of files) write(file, "<?php\n// Candidata\n");
   const head = commit();
@@ -497,6 +505,21 @@ test("the patch contains only the three approved PHP files and rejects changed p
   write("everprop-api/tests/e2e/gemini-widget-case-worker.php", "<?php\n// Se empaqueta por separado.\n");
   assert.equal(prepare(commit()).status, 0);
   assert.deepEqual(run("tar", ["-tf", archive]).stdout, contents.stdout);
+
+  write(knowledge, "<?php\n// No corresponde a la revisión\n");
+  const unreviewed = commit();
+  assert.match(prepare(unreviewed).stderr, /servicio de conocimiento difiere/);
+  git("archive", "-o", archive, unreviewed, ...files, knowledge);
+  const fixtureDigest = run("sha256sum", [archive]).stdout.split(" ")[0];
+  const rejectedImage = run("bash", [reuseImages, base, unreviewed, archive, fixtureDigest]);
+  assert.equal(rejectedImage.status, 1);
+  assert.match(rejectedImage.stderr, /servicio de conocimiento difiere/);
+
+  write(knowledge, fs.readFileSync(new URL("../../" + knowledge, import.meta.url)));
+  const reviewed = prepare(commit());
+  assert.equal(reviewed.status, 0, reviewed.stderr);
+  const reviewedPaths = run("tar", ["-tf", archive]).stdout.trim().split("\n").filter((entry) => !entry.endsWith("/"));
+  assert.deepEqual(reviewedPaths.sort(), [...files, knowledge].sort());
 
   write("everprop-api/Dockerfile.dockerignore", "!tests\n");
   assert.match(prepare(commit()).stderr, /requieren un release completo/);
