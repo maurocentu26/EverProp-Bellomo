@@ -98,6 +98,12 @@ return [
         'messenger_redirect_uris' => json_decode((string) env('META_MESSENGER_REDIRECT_URIS_JSON', '{}'), true),
     ],
 
+    // EVP-338: landing origin that opens a draft preview (/api/preview). ponytail: one value per environment;
+    // if more tenants get a landing, move it to tenant_domains.
+    'landing' => [
+        'preview_url' => env('LANDING_PREVIEW_URL'),
+    ],
+
     'webhooks' => [
         'secrets' => $webhookSecrets,
         'tolerance_seconds' => (int) env('WEBHOOK_TOLERANCE_SECONDS', 300),
