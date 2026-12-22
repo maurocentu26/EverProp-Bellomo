@@ -56,7 +56,7 @@ final class WidgetEvalProbe
         'DATA-023' => ['column' => 'status', 'before' => 'AVAILABLE', 'after' => 'RESERVED'],
     ];
 
-    private const TOOLS = ['buscar_propiedades', 'consultar_propiedad', 'registrar_contacto', 'registrar_interes', 'solicitar_visita', 'derivar_a_asesor'];
+    private const TOOLS = ['buscar_propiedades', 'consultar_propiedad', 'mostrar_proyectos', 'registrar_contacto', 'registrar_interes', 'solicitar_visita', 'derivar_a_asesor'];
 
     /** @return array{provider: string, model: string, commit: string|null} */
     public function preflight(string $profile): array

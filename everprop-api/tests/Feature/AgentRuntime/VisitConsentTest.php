@@ -94,6 +94,55 @@ final class VisitConsentTest extends TestCase
         $this->assertNoVisitWrite();
     }
 
+    public function test_repeated_visit_with_only_a_day_requires_contact_time_and_consent(): void
+    {
+        $arguments = $this->unitArguments();
+        DB::table('properties')->where('public_id', $arguments['property_id'])
+            ->update(['code' => '12A', 'title' => 'Lote 12A']);
+        $arguments['preferred_slots'] = [$this->slot('2030-01-11T10:00', '2030-01-11T11:00')];
+        $noContact = $arguments;
+        unset($noContact['contact_email']);
+        $askContact = '¿Me pasás un teléfono o un correo para solicitar la visita?';
+        $ask = function (array $payload) use ($askContact): LlmResponse {
+            $result = ScriptedLlm::lastToolResult($payload);
+            $this->assertSame('VALIDATION_ERROR', $result['error']['code']);
+            $this->assertTrue($result['error']['retryable']);
+
+            return ScriptedLlm::text($askContact)($payload);
+        };
+        $llm = $this->script([
+            ScriptedLlm::tool('solicitar_visita', $noContact), $ask,
+            ScriptedLlm::tool('solicitar_visita', $noContact), $ask,
+            ScriptedLlm::tool('solicitar_visita', $arguments),
+            ScriptedLlm::tool('solicitar_visita', $arguments),
+        ]);
+
+        // The original CRM-028 wording supplies a day without the remaining details.
+        foreach (['quiero visitar el 12A el viernes', 'te repito: visita al 12A el viernes'] as $text) {
+            $this->send($text);
+            $this->assertSame($askContact, $this->lastReply());
+            $this->assertNoVisitWrite();
+        }
+        $this->assertSame('AI_ACTIVE', DB::table('conversations')->where('tenant_id', $this->tenant->id)->value('control_state'));
+
+        $this->send('Mi correo es visita@example.test.');
+        $this->assertStringContainsString('fecha y a qué hora', $this->lastReply());
+        $this->assertStringNotContainsString('respondé «sí»', $this->lastReply());
+        $this->assertNoVisitWrite();
+
+        $this->send('Quiero visitar el lote 12A el viernes 11/01 a las 10. Mi correo es visita@example.test.');
+        $this->assertStringContainsString('11/01/2030 10:00–11:00', $this->lastReply());
+        $this->assertStringContainsString('respondé «sí»', $this->lastReply());
+        $this->assertNoVisitWrite();
+        $this->send('sí');
+        $request = DB::table('visit_requests')->where('tenant_id', $this->tenant->id)->sole();
+        $this->assertSame('REQUESTED', $request->status);
+        $this->assertSame(DB::table('properties')->where('public_id', $arguments['property_id'])->value('id'), $request->property_id);
+        $this->assertSame(0, DB::table('visits')->where('tenant_id', $this->tenant->id)->count());
+        $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $this->tenant->id)->where('event_type', 'VISIT_REQUESTED')->count());
+        $this->assertCount(6, $llm->calls);
+    }
+
     public function test_consent_requires_the_exact_delivered_summary(): void
     {
         $this->script([ScriptedLlm::tool('solicitar_visita', $this->unitArguments()), ScriptedLlm::text('¿En qué puedo ayudarte?')]);
