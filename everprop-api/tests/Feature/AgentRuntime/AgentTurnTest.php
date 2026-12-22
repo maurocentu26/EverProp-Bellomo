@@ -1052,16 +1052,26 @@ final class AgentTurnTest extends TestCase
 
         $lostAcknowledgement = false;
         $failedReceiptRead = false;
+        $receiptWriteAttempts = 0;
+        $leadProcedureResults = 0;
         $connection = DB::connection();
-        $connection->beforeExecuting(function (string $sql, array $bindings) use ($tenantId, $connection, &$lostAcknowledgement, &$failedReceiptRead): void {
+        $connection->beforeExecuting(function (string $sql, array $bindings) use (
+            $tenantId, $connection, &$lostAcknowledgement, &$failedReceiptRead, &$receiptWriteAttempts, &$leadProcedureResults,
+        ): void {
+            if (str_contains($sql, '@everprop_lead_id AS lead_id')) {
+                $leadProcedureResults++;
+            }
             if (($bindings[0] ?? null) !== $tenantId) {
                 return;
             }
-            if (! $lostAcknowledgement && str_starts_with($sql, 'insert into `tool_executions`')) {
-                $connection->afterCommit(function () use (&$lostAcknowledgement): never {
-                    $lostAcknowledgement = true;
-                    throw new class('Synthetic lost tool acknowledgement.') extends \RuntimeException implements ShouldntReport {};
-                });
+            if (str_starts_with($sql, 'insert into `tool_executions`')) {
+                $receiptWriteAttempts++;
+                if (! $lostAcknowledgement) {
+                    $connection->afterCommit(function () use (&$lostAcknowledgement): never {
+                        $lostAcknowledgement = true;
+                        throw new class('Synthetic lost tool acknowledgement.') extends \RuntimeException implements ShouldntReport {};
+                    });
+                }
             }
             if ($lostAcknowledgement && ! $failedReceiptRead && str_contains($sql, 'from `tool_executions`')) {
                 $failedReceiptRead = true;
@@ -1074,10 +1084,16 @@ final class AgentTurnTest extends TestCase
         $this->assertTrue($failedReceiptRead);
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
         $this->assertStringNotContainsString('Ya guardé tu consulta', last($this->visible($f)));
-
-        $this->visitorSays($f, 'y? me anotaste o no?');
+        $visibleBeforeFollowup = $this->visible($f);
+        $followup = 'y? me anotaste o no?';
+        $this->visitorSays($f, $followup);
         $this->assertCount(count($steps), $llm->calls);
+        $this->assertSame([...$visibleBeforeFollowup, $followup], $this->visible($f));
+        $this->assertTrue(DB::table('messages')->where('tenant_id', $tenantId)
+            ->where('conversation_id', $this->conversationId($f))->where('direction', 'INBOUND')->where('text_body', $followup)->exists());
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertSame(1, $leadProcedureResults);
+        $this->assertSame(1, $receiptWriteAttempts);
         $this->assertSame(['SUCCEEDED'], DB::table('tool_executions')->where('tenant_id', $tenantId)
             ->where('tool_name', 'registrar_interes')->pluck('status')->all());
         $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $tenantId)->count());
