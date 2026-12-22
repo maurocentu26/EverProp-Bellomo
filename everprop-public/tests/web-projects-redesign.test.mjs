@@ -91,107 +91,29 @@ test('EVP-90: landingPayload cleans metadata and prepares clean landing payload'
   assert.equal('updated_at' in payload, false, 'updated_at must be stripped from payload');
 });
 
-test('EVP-90: ProjectWebEditor renders descriptive catalog, search bar, filters and preview modal', () => {
-  const sampleProjects = [
-    {
-      public_id: 'proj-1',
-      name: 'El Rocío Residencial',
-      can_edit: true,
-      can_publish: true,
-      slug: 'el-rocio',
-      is_visible: true,
-      category: 'LAND_DEVELOPMENT',
-      status_label: 'En pozo',
-      summary: 'Barrio abierto residencial en San Lorenzo Chico.',
-      description: 'Hermoso entorno natural con todos los servicios subterráneos.',
-      location: {
-        city: 'San Lorenzo',
-        province: 'Salta',
-        address: 'Ruta 28 km 4',
-      },
-      cover: {
-        url: 'https://pub-6e84e10f99f7480da92cffa0fbe4b8b3.r2.dev/el-rocio/portada.jpg',
-        alt: 'Portada',
-        kind: 'PHOTO',
-      },
-      logo: {
-        url: 'https://pub-6e84e10f99f7480da92cffa0fbe4b8b3.r2.dev/el-rocio/logo.png',
-        alt: 'Logo',
-      },
-      gallery: [],
-      features: ['Luz y agua', 'Calles consolidadas'],
-    },
-    {
-      public_id: 'proj-2',
-      name: 'Huasi Mitre',
-      can_edit: true,
-      can_publish: true,
-      slug: 'huasi-mitre',
-      is_visible: false,
-      category: 'HUASI',
-      status_label: 'Preventa',
-      summary: 'Complejo de departamentos premium sobre calle Mitre.',
-      description: 'Departamentos modernos con terraza y amenities.',
-      location: {
-        city: 'Salta Capital',
-        province: 'Salta',
-        address: 'Av. Mitre 540',
-      },
-      cover: null,
-      logo: null,
-      gallery: [],
-      features: ['Piscina', 'SUM con asador'],
-    },
-  ];
-
-  // Load Component with mocked context
+test('EVP-90/EVP-341: the web module lists projects with search, category and web status filters', () => {
+  const editor = { exports: {}, require: () => ({}) };
+  vm.runInNewContext(compile('../src/lib/landing-editor.ts'), editor);
   const context = {
     exports: {},
     require: (name) => {
       if (name === 'react/jsx-runtime') return jsx;
       if (name === 'react') return React;
-      if (name === 'lucide-react') {
-        return new Proxy(
-          {},
-          {
-            get: (_, prop) => (props) =>
-              React.createElement('span', { 'data-icon': String(prop), ...props }),
-          }
-        );
-      }
-      if (name === '@/components/ui/button') {
-        return {
-          Button: ({ children, className, ...props }) =>
-            React.createElement('button', { className, ...props }, children),
-        };
-      }
-      if (name === '@/components/admin/LandingV11Fields') return {};
-      if (name === '@/lib/everprop-api') {
-        return {
-          apiFetch: async () => ({ data: sampleProjects }),
-          EverpropApiError: class extends Error {},
-        };
-      }
-      if (name === '@/lib/project-landing') {
-        return landingExports.exports;
-      }
+      if (name === 'next/link') return { default: ({ children, href, ...props }) => React.createElement('a', { href, ...props }, children) };
+      if (name === 'lucide-react') return new Proxy({}, { get: (_, prop) => (props) => React.createElement('span', { 'data-icon': String(prop), ...props }) });
+      if (name === '@/components/ui/button') return { Button: ({ children, ...props }) => React.createElement('button', props, children) };
+      if (name === '@/lib/everprop-api') return { apiFetch: () => new Promise(() => {}) };
+      if (name === '@/lib/landing-editor') return editor.exports;
+      if (name === '@/lib/project-landing') return landingExports.exports;
       throw new Error(`Unhandled mock require: ${name}`);
     },
   };
+  vm.runInNewContext(compile('../src/components/admin/web/WebProjectList.tsx'), context);
+  const html = renderToStaticMarkup(React.createElement(context.exports.default, {}));
 
-  vm.runInNewContext(compile('../src/components/admin/ProjectWebEditor.tsx'), context);
-  const ProjectWebEditor = context.exports.default;
-
-  // Render component in default mode (no fixed project)
-  const html = renderToStaticMarkup(React.createElement(ProjectWebEditor, {}));
-
-  // Assert catalog search input and filters are present
-  assert.ok(html.includes('Buscar por nombre, eslogan o ubicación...'), 'Should have search placeholder');
-  assert.ok(html.includes('Loteos'), 'Should render Loteos category tab');
-  assert.ok(html.includes('Huasi'), 'Should render Huasi category tab');
-  assert.ok(html.includes('Comercial'), 'Should render Comercial tab');
-  assert.ok(html.includes('Web y Catálogo de Proyectos'), 'Should have main title');
-
-  // Adherence to Corporate Design System: no bg-gradient allowed
+  assert.ok(html.includes('Módulo web'), 'Should have main title');
+  assert.ok(html.includes('Buscar por nombre, URL, eslogan o ciudad'), 'Should have search placeholder');
+  for (const label of ['Loteo', 'Huasi', 'Comercial', 'Publicado', 'Cambios sin publicar', 'Oculto', 'Sin configurar']) assert.ok(html.includes(label), label);
+  assert.ok(html.includes('Cargando proyectos'), 'Loading state while the API answers');
   assert.ok(!html.includes('bg-gradient'), 'Must not contain gradients (corporate design system)');
 });

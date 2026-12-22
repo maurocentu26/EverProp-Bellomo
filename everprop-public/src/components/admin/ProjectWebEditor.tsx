@@ -1,32 +1,14 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { useEffect, useRef, useState, useMemo } from "react";
-import {
-  Globe,
-  Save,
-  Star,
-  Search,
-  Eye,
-  Edit,
-  MapPin,
-  ExternalLink,
-  ArrowLeft,
-  X,
-  CheckCircle2,
-  Phone,
-  Image as ImageIcon
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Save, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   CollapsibleSection, errorsFor, KeyFactField, LandingCardPreview, LotFields, MapFields, Section, SloganField, StatusFields
 } from "@/components/admin/LandingV11Fields";
 import { apiFetch, EverpropApiError } from "@/lib/everprop-api";
 import {
-  composeStatusLabel,
   landingPayload,
-  landingServices,
-  lotSizeLabel,
   uploadLandingAsset,
   type LandingAsset,
   type LandingImage,
@@ -37,7 +19,7 @@ import {
 const inputClass = "mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:outline-2 focus:outline-blue-600";
 
 type ProjectWebEditorProps = {
-  fixedProjectId?: string;
+  fixedProjectId: string;
   section?: "material" | "presentation" | "review";
   unitSummary?: { loaded: number; declared: number };
   onGoToStep?: (step: number) => void;
@@ -55,7 +37,8 @@ export default function ProjectWebEditor({
   const [selected, setSelected] = useState(fixedProjectId ?? "");
   const [project, setProject] = useState<LandingProject | null>(null);
   const [assets, setAssets] = useState<LandingAsset[]>([]);
-  const [tab, setTab] = useState<"projects" | "hero">("projects");
+  // EVP-341: el Módulo web usa WebProjectEditor; este componente queda para el alta guiada (siempre con fixedProjectId y section).
+  const [tab] = useState<"projects" | "hero">("projects");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -67,12 +50,6 @@ export default function ProjectWebEditor({
   const [retry, setRetry] = useState(0);
   const errorRef = useRef<HTMLDivElement>(null);
 
-  // Estados para la nueva vista descriptiva de catálogo
-  const [viewMode, setViewMode] = useState<"catalog" | "editor">(fixedProjectId ? "editor" : "catalog");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<"ALL" | "LAND_DEVELOPMENT" | "HUASI" | "COMMERCIAL">("ALL");
-  const [previewProject, setPreviewProject] = useState<ProjectOption | LandingProject | null>(null);
-  const [togglingVisibility, setTogglingVisibility] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -228,93 +205,9 @@ export default function ProjectWebEditor({
     } finally { setSaving(false); }
   }
 
-  // Alternar visibilidad directa desde la tarjeta del catálogo
-  async function toggleProjectVisibility(item: ProjectOption, isChecked: boolean) {
-    if (!item.can_publish) {
-      alert("Tu cuenta no tiene permisos para cambiar la publicación de este proyecto.");
-      return;
-    }
-    setTogglingVisibility(item.public_id);
-    try {
-      // Obtenemos la configuración completa si no está cargada
-      const { data: currentProject } = await apiFetch<{ data: LandingProject }>(`/api/v1/admin/projects/${item.public_id}/landing`);
-      const payload = landingPayload({ ...currentProject, is_visible: isChecked });
-      const { data: updated } = await apiFetch<{ data: LandingProject }>(`/api/v1/admin/projects/${item.public_id}/landing`, {
-        method: "PUT",
-        body: JSON.stringify(payload)
-      });
-      setProjects((prev) => prev.map((p) => p.public_id === item.public_id ? { ...p, is_visible: updated.is_visible } : p));
-      if (project?.public_id === item.public_id) {
-        setProject((prev) => prev ? { ...prev, is_visible: updated.is_visible } : prev);
-      }
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Error al actualizar la visibilidad.");
-    } finally {
-      setTogglingVisibility(null);
-    }
-  }
-
-  // Filtrado de proyectos para la grilla
-  const filteredProjects = useMemo(() => {
-    return projects.filter((p) => {
-      const matchesCategory =
-        categoryFilter === "ALL" ||
-        p.category === categoryFilter;
-
-      const q = searchQuery.toLowerCase().trim();
-      const matchesQuery =
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        (p.slug && p.slug.toLowerCase().includes(q)) ||
-        (p.summary && p.summary.toLowerCase().includes(q)) ||
-        (p.location?.city && p.location.city.toLowerCase().includes(q)) ||
-        (p.location?.province && p.location.province.toLowerCase().includes(q));
-
-      return matchesCategory && matchesQuery;
-    });
-  }, [projects, categoryFilter, searchQuery]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      {/* Encabezado General */}
-      {!section && (
-        <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200">
-          <div>
-            <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              <Globe className="text-blue-600" aria-hidden="true" />
-              Web y Catálogo de Proyectos
-            </h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Supervisá cómo se presentan tus desarrollos en la landing, fotos oficiales y textos comerciales.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <a
-              href="https://bellomojujuy.com.ar/desarrollos"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition shadow-sm"
-            >
-              <ExternalLink className="w-4 h-4 text-slate-500" />
-              Ver Landing en Vivo
-            </a>
-            {!fixedProjectId && viewMode === "editor" && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  if (dirty && !window.confirm("Hay cambios sin guardar. ¿Querés volver al catálogo y descartarlos?")) return;
-                  setViewMode("catalog");
-                  setDirty(false);
-                }}
-              >
-                <ArrowLeft className="mr-2 h-4 w-4" />
-                Volver al Catálogo
-              </Button>
-            )}
-          </div>
-        </header>
-      )}
 
       {/* Alertas y Notificaciones */}
       {error && (
@@ -337,288 +230,12 @@ export default function ProjectWebEditor({
         </p>
       )}
 
-      {/* ======================================================== */}
-      {/* VISTA 1: CATÁLOGO ENRIQUECIDO DE TARJETAS DESCRIPTIVAS  */}
-      {/* ======================================================== */}
-      {!fixedProjectId && viewMode === "catalog" && !(error && projects.length === 0) && (
-        <div className="space-y-6">
-          {/* Barra de Búsqueda y Filtros */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-            <div className="md:col-span-5 relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Buscar proyectos por nombre, eslogan o ubicación"
-                placeholder="Buscar por nombre, eslogan o ubicación..."
-                className="min-h-11 w-full pl-10 pr-4 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-slate-900 placeholder:text-slate-400"
-              />
-            </div>
-
-            <div className="md:col-span-5 flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
-              <button
-                type="button"
-                onClick={() => setCategoryFilter("ALL")}
-                className={`min-h-11 px-3.5 py-2 text-xs font-medium rounded-md border transition whitespace-nowrap ${categoryFilter === "ALL" ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
-              >
-                Todos ({projects.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setCategoryFilter("LAND_DEVELOPMENT")}
-                className={`min-h-11 px-3.5 py-2 text-xs font-medium rounded-md border transition whitespace-nowrap ${categoryFilter === "LAND_DEVELOPMENT" ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
-              >
-                Loteos ({projects.filter((p) => p.category === "LAND_DEVELOPMENT").length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setCategoryFilter("HUASI")}
-                className={`min-h-11 px-3.5 py-2 text-xs font-medium rounded-md border transition whitespace-nowrap ${categoryFilter === "HUASI" ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
-              >
-                Huasi ({projects.filter((p) => p.category === "HUASI").length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setCategoryFilter("COMMERCIAL")}
-                className={`min-h-11 px-3.5 py-2 text-xs font-medium rounded-md border transition whitespace-nowrap ${categoryFilter === "COMMERCIAL" ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
-              >
-                Comercial ({projects.filter((p) => p.category === "COMMERCIAL").length})
-              </button>
-            </div>
-
-            <div className="md:col-span-2 text-right text-xs text-slate-500 font-medium">
-              Mostrando <span className="font-bold text-slate-900">{filteredProjects.length}</span> proyectos
-            </div>
-          </div>
-
-          {/* Grilla de Tarjetas */}
-          {loading ? (
-            <div className="py-12 text-center text-slate-500">Cargando catálogo descriptivo...</div>
-          ) : filteredProjects.length === 0 ? (
-            <div className="py-12 text-center bg-white rounded-2xl border border-slate-200">
-              <Search className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-              <p className="text-sm font-semibold text-slate-700">No se encontraron proyectos con ese criterio.</p>
-              <p className="text-xs text-slate-400 mt-1">Probá con otra palabra o limpiando el filtro.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredProjects.map((p) => {
-                const categoryBadge =
-                  p.category === "HUASI" ? (
-                    <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-purple-50 text-purple-700 border border-purple-200">
-                      EDIFICIO HUASI
-                    </span>
-                  ) : p.category === "COMMERCIAL" ? (
-                    <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-amber-50 text-amber-700 border border-amber-200">
-                      COMERCIAL
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-blue-50 text-blue-700 border border-blue-200">
-                      LOTEO RESIDENCIAL
-                    </span>
-                  );
-
-                const statusLabel = p.status_label || "En comercialización";
-                const statusBadge =
-                  statusLabel.includes("Pre-venta") ? (
-                    <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">
-                      {statusLabel}
-                    </span>
-                  ) : statusLabel.includes("Venta en pozo") ? (
-                    <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                      {statusLabel}
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      {statusLabel}
-                    </span>
-                  );
-
-                return (
-                  <div
-                    key={p.public_id}
-                    className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition flex flex-col justify-between"
-                  >
-                    <div>
-                      {/* Portada y Logo Superpuesto */}
-                      <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden border-b border-slate-100">
-                        {p.cover?.url ? (
-                          <img
-                            src={p.cover.url}
-                            alt={p.cover.alt || p.name}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-slate-50">
-                            <ImageIcon className="w-8 h-8 mb-1 text-slate-300" />
-                            <span className="text-xs">Sin portada asignada</span>
-                          </div>
-                        )}
-
-                        {/* Badges Superpuestos */}
-                        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
-                          {categoryBadge}
-                          {p.is_featured && (
-                            <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-slate-900/80 backdrop-blur-sm text-amber-300 border border-amber-300/30">
-                              Destacado Hero
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Logo en esquina inferior */}
-                        {p.logo?.url && (
-                          <div className="absolute bottom-2.5 right-2.5 p-1.5 bg-white/95 backdrop-blur-sm rounded-lg shadow-sm border border-slate-200/80 max-w-[95px] max-h-[40px] flex items-center justify-center">
-                            <img
-                              src={p.logo.url}
-                              alt={p.logo.alt || `Logo ${p.name}`}
-                              className="max-h-6 w-auto object-contain"
-                            />
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Cuerpo Descriptivo */}
-                      <div className="p-5 space-y-3">
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <h3 className="text-lg font-bold text-slate-900 tracking-tight">{p.name}</h3>
-                            {p.slug && <span className="text-xs text-slate-400 font-mono truncate max-w-[120px]">/{p.slug}</span>}
-                          </div>
-                          {p.summary && (
-                            <p className="text-xs font-medium text-slate-600 italic">“{p.summary}”</p>
-                          )}
-                        </div>
-
-                        <div className="pt-1">{statusBadge}</div>
-
-                        {p.description && (
-                          <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
-                            {p.description}
-                          </p>
-                        )}
-
-                        {/* Ubicación */}
-                        <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5 text-xs text-slate-500">
-                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span className="truncate">
-                            {p.location?.address || (p.location?.city ? `${p.location.city}, ${p.location.province}` : "Ubicación pendiente")}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Acciones de Tarjeta */}
-                    <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <label className="relative inline-flex items-center cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={!!p.is_visible}
-                            disabled={togglingVisibility === p.public_id}
-                            onChange={(e) => toggleProjectVisibility(p, e.target.checked)}
-                            className="sr-only peer"
-                          />
-                          <div className="w-8 h-4 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600"></div>
-                        </label>
-                        <span className="text-xs font-medium text-slate-600">
-                          {p.is_visible ? "Visible" : "Oculto"}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {/* Botón Vista Previa Landing */}
-                        <button
-                          type="button"
-                          onClick={() => setPreviewProject(p)}
-                          className="inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition shadow-xs"
-                          title="Previsualizar en la Landing"
-                        >
-                          <Eye className="w-3.5 h-3.5 text-blue-600" />
-                          Vista Previa
-                        </button>
-
-                        {/* Botón Editar */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelected(p.public_id);
-                            setViewMode("editor");
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-md hover:bg-slate-800 transition shadow-xs"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                          Editar
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* ======================================================== */}
       {/* VISTA 2: FORMULARIO DE EDICIÓN COMPLETO                   */}
       {/* ======================================================== */}
-      {(fixedProjectId || viewMode === "editor") && (
+      {(
         <div className="space-y-6">
-          {!section && (
-            <nav aria-label="Secciones de Web" className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div className="flex gap-2">
-                <Button type="button" variant={tab === "projects" ? "default" : "outline"} aria-pressed={tab === "projects"} onClick={() => setTab("projects")}>
-                  Proyectos
-                </Button>
-                <Button type="button" variant={tab === "hero" ? "default" : "outline"} aria-pressed={tab === "hero"} onClick={() => setTab("hero")}>
-                  <Star aria-hidden="true" className="mr-2 h-4 w-4" />
-                  Hero
-                </Button>
-              </div>
-
-              {project && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setPreviewProject(project)}
-                  className="inline-flex items-center gap-1.5"
-                >
-                  <Eye className="w-4 h-4 text-blue-600" />
-                  Previsualizar en Landing
-                </Button>
-              )}
-            </nav>
-          )}
-
-          {/* Selector si está en modo formulario directo */}
-          {!fixedProjectId && (
-            <label className="block max-w-xl text-sm font-medium">
-              Cambiar de proyecto
-              <select
-                className={inputClass}
-                value={selected}
-                disabled={saving || loading || uploading || !!pendingUpload}
-                onChange={(event) => {
-                  if (dirty && !window.confirm("Hay cambios sin guardar. ¿Querés descartarlos?")) return;
-                  setSelected(event.target.value);
-                  setProject(null);
-                  setLoading(true);
-                  setDirty(false);
-                  setError("");
-                  setErrors({});
-                  setNotice("");
-                }}
-              >
-                <option value="" disabled>Seleccioná un proyecto</option>
-                {projects.map((item) => (
-                  <option key={item.public_id} value={item.public_id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
 
           {loading && <p role="status">Cargando presentación web…</p>}
           {!loading && projects.length === 0 && !error && <p>No hay proyectos disponibles para tu cuenta.</p>}
@@ -891,207 +508,6 @@ export default function ProjectWebEditor({
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* MODAL DE VISTA PREVIA LANDING (SIMULADOR FIEL)           */}
-      {/* ======================================================== */}
-      {previewProject && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
-            {/* Barra de Navegador Simulado */}
-            <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between border-b border-slate-800 shrink-0">
-              <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-rose-500 inline-block" />
-                <span className="w-3 h-3 rounded-full bg-amber-500 inline-block" />
-                <span className="w-3 h-3 rounded-full bg-emerald-500 inline-block" />
-                <span className="ml-3 font-mono text-xs text-slate-300 bg-slate-800 px-3 py-1 rounded-md border border-slate-700">
-                  https://www.bellomojujuy.com.ar/proyectos/{previewProject.slug || "proyecto"}
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-xs text-emerald-400 font-medium flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Sincronizado con API
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPreviewProject(null)}
-                  className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-800 transition"
-                  aria-label="Cerrar vista previa"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Contenido renderizado con los estilos de la Landing de Bellomo */}
-            <div className="overflow-y-auto p-6 space-y-6 bg-[#f4f6f9] text-[#00375c]">
-              {/* Encabezado del Desarrollo */}
-              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      {composeStatusLabel(previewProject.commercial_status, previewProject.status_detail) ?? previewProject.status_label ?? "Sin estado comercial"}
-                    </span>
-                    <span className="text-xs uppercase font-bold tracking-wider text-slate-400">
-                      {previewProject.category === "HUASI" ? "Edificios Huasi" : previewProject.category === "COMMERCIAL" ? "Comercial" : "Loteos Residenciales"}
-                    </span>
-                  </div>
-                  <h2 className="text-3xl font-extrabold text-[#00375c]">{previewProject.name}</h2>
-                  {previewProject.slogan && (
-                    <p className="text-base text-slate-600 italic mt-1">{previewProject.slogan}</p>
-                  )}
-                  {previewProject.summary && <p className="text-sm text-slate-700 mt-2">{previewProject.summary}</p>}
-                  {(lotSizeLabel(previewProject.lot_size) ?? previewProject.key_fact) && (
-                    <p className="text-sm font-semibold text-[#00375c] mt-2">{lotSizeLabel(previewProject.lot_size) ?? previewProject.key_fact}</p>
-                  )}
-                </div>
-                {previewProject.logo?.url && (
-                  <div className="shrink-0 flex items-center justify-center p-2 bg-slate-50 rounded-xl border border-slate-200 w-32 h-20">
-                    <img
-                      src={previewProject.logo.url}
-                      alt={previewProject.logo.alt || `Logo ${previewProject.name}`}
-                      className="max-h-14 w-auto object-contain"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* Portada y Galería */}
-              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-                <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
-                  {previewProject.cover?.url ? (
-                    <img
-                      src={previewProject.cover.url}
-                      alt={previewProject.cover.alt || previewProject.name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400">
-                      <ImageIcon className="w-10 h-10 mb-2 text-slate-300" />
-                      <span className="text-sm font-medium">Sin imagen de portada</span>
-                    </div>
-                  )}
-                  <div className="absolute bottom-3 left-3 bg-slate-900/80 backdrop-blur-xs text-white px-3 py-1 rounded-md text-xs font-medium">
-                    Vista de Portada Oficial
-                  </div>
-                </div>
-
-                {/* Galería de miniaturas */}
-                {previewProject.gallery && previewProject.gallery.length > 0 && (
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    {previewProject.gallery.slice(0, 6).map((img, idx) => (
-                      <div key={idx} className="w-20 h-14 rounded-lg overflow-hidden border border-slate-200 shrink-0">
-                        <img src={img.url} alt={img.alt || `Foto ${idx + 1}`} className="w-full h-full object-cover" />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Memoria Descriptiva & Servicios */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="md:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-                  <h3 className="text-lg font-bold text-[#00375c] border-b border-slate-100 pb-2">
-                    Memoria Descriptiva
-                  </h3>
-                  <p className="text-sm leading-relaxed text-slate-700 whitespace-pre-line">
-                    {previewProject.description || "Sin descripción cargada aún."}
-                  </p>
-
-                  {previewProject.services && previewProject.services.length > 0 && (
-                    <div className="pt-4 border-t border-slate-100">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Servicios</h4>
-                      <ul className="flex flex-wrap gap-2">
-                        {previewProject.services.map((service) => (
-                          <li key={service} className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-slate-100 text-slate-800 border border-slate-200">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" aria-hidden="true" />
-                            {landingServices[service]}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {previewProject.features && previewProject.features.length > 0 && (
-                    <div className="pt-4 border-t border-slate-100">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                        Características
-                      </h4>
-                      <div className="flex flex-wrap gap-2">
-                        {previewProject.features.map((feat, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-slate-100 text-slate-800 border border-slate-200"
-                          >
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            {feat}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Columna lateral: Ubicación y Contacto */}
-                <div className="space-y-4">
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-                    <h4 className="text-sm font-bold text-[#00375c]">Ubicación y Entorno</h4>
-                    <div className="text-xs text-slate-600 space-y-1">
-                      <p>
-                        <span className="font-semibold text-slate-900">Ciudad:</span>{" "}
-                        {previewProject.location?.city || "Pendiente"}
-                      </p>
-                      <p>
-                        <span className="font-semibold text-slate-900">Provincia:</span>{" "}
-                        {previewProject.location?.province || "Pendiente"}
-                      </p>
-                      <p>
-                        <span className="font-semibold text-slate-900">Dirección:</span>{" "}
-                        {previewProject.location?.address || "Consultar ubicación"}
-                      </p>
-                    </div>
-                    {previewProject.maps_url && (
-                      <a
-                        href={previewProject.maps_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-3 inline-flex items-center justify-center gap-1.5 w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition"
-                      >
-                        <MapPin className="w-3.5 h-3.5" />
-                        Ver en Google Maps
-                      </a>
-                    )}
-                  </div>
-
-                  {/* CTA Comercial Simulado */}
-                  <div className="bg-emerald-50 border border-emerald-200 p-5 rounded-2xl space-y-2">
-                    <h4 className="text-sm font-bold text-emerald-900">¿Interesado en este desarrollo?</h4>
-                    <p className="text-xs text-emerald-700">
-                      Canal directo conectado con asesores e inteligencia artificial de EverProp.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => alert(`Consulta simulada para ${previewProject.name}`)}
-                      className="w-full mt-2 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition shadow-xs flex items-center justify-center gap-2"
-                    >
-                      <Phone className="w-4 h-4" />
-                      Consultar por WhatsApp
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Footer del Modal */}
-            <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
-              <span>Esta es una previsualización en vivo generada a partir del contrato JSON de la API.</span>
-              <Button type="button" variant="outline" onClick={() => setPreviewProject(null)}>
-                Cerrar
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
