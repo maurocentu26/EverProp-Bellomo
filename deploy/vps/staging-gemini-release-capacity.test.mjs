@@ -276,6 +276,15 @@ test("a private release derives images only after the capacity check and before 
   assert.match(workflow, /- name: Compilar imagen Panel en GitHub Actions\n[^\n]+env\.QA_RELEASE_BASE == ''/);
 });
 
+test("a derived release verifies image ancestry with complete commit history", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const prepare = workflow.slice(workflow.indexOf("if [[ -n \"$QA_RELEASE_BASE\" ]]; then\n            # Check ancestry"));
+  const source = prepare.indexOf("staging-gemini-reuse-source.sh");
+  assert.ok(source > 0);
+  assert.match(prepare.slice(0, source), /git fetch --no-tags --unshallow origin "\$GITHUB_SHA"/);
+  assert.doesNotMatch(prepare.slice(0, source), /--deepen=\d+/);
+});
+
 test("a derived release remeasures space for the compact database and its exact widget before switching", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
   const build = workflow.indexOf('built=$(ssh');

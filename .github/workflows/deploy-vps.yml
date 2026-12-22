@@ -343,7 +343,10 @@ jobs:
             bash deploy/vps/staging-gemini-widget-source.sh pack "$source_revision" /tmp/artifacts/qa-source.pack
           fi
           if [[ -n "$QA_RELEASE_BASE" ]]; then
-            git fetch --no-tags --deepen=64 origin "$GITHUB_SHA"
+            # Check ancestry against the original image even as the candidate's history grows.
+            if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
+              git fetch --no-tags --unshallow origin "$GITHUB_SHA"
+            fi
             bash deploy/vps/staging-gemini-reuse-source.sh "$QA_RELEASE_BASE" "$GITHUB_SHA" /tmp/artifacts/qa-patch.tar
             if [[ -n "$QA_REUSE_DATA_FROM" ]]; then
               pinned_database=$(bash deploy/vps/staging-gemini-reuse-compatibility.sh "$QA_REUSE_DATA_FROM" "$GITHUB_SHA") || \
