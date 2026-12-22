@@ -85,13 +85,21 @@ final class VisitRequestAdminTest extends TestCase
         [$tenant, $requestId, $conversationId] = $this->request();
         $leadId = $this->lead($tenant, $conversationId, null);
         $advisor = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        $manager = $this->user($tenant, RoleCode::SALES_MANAGER);
         $when = now()->addDays(2)->setTime(13, 0)->toIso8601String();
+        DB::table('visits')->insert(['tenant_id' => $tenant->id, 'public_id' => $earlier = (string) Str::uuid(), 'lead_id' => $leadId,
+            'property_id' => DB::table('properties')->where('tenant_id', $tenant->id)->value('id'), 'assigned_user_id' => $manager->id,
+            'created_by_user_id' => $manager->id, 'scheduled_at' => now()->addDay(), 'status' => 'SCHEDULED']);
 
         $visitId = $this->actingAs($advisor)->withHeaders($this->tenantHeaders($tenant))
             ->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])->assertOk()->json('data.visit_id');
-        $this->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])->assertOk();
+        $this->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])
+            ->assertOk()->assertJsonPath('data.visit_id', $visitId);
 
-        $this->getJson('/api/v1/admin/visits')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $visitId);
+        // The visit a manager had already booked for that lead moves to its new owner too.
+        $agenda = $this->getJson('/api/v1/admin/visits')->assertOk()->json('data.*.id');
+        $this->assertEqualsCanonicalizing([$earlier, $visitId], $agenda);
+        $this->assertDatabaseHas('conversations', ['id' => $conversationId, 'assigned_user_id' => $advisor->id]);
         $this->assertDatabaseHas('leads', ['id' => $leadId, 'assigned_user_id' => $advisor->id]);
         $this->assertSame(1, DB::table('lead_assignments')->where('lead_id', $leadId)->where('to_user_id', $advisor->id)->count());
     }
@@ -105,6 +113,9 @@ final class VisitRequestAdminTest extends TestCase
         $when = now()->addDays(2)->setTime(13, 0)->toIso8601String();
         $headers = $this->tenantHeaders($tenant);
 
+        $this->actingAs($other)->withHeaders($headers)
+            ->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])->assertStatus(409);
+        $this->assertDatabaseHas('visit_requests', ['public_id' => $requestId, 'status' => 'REQUESTED']);
         $visitId = $this->actingAs($this->user($tenant, RoleCode::SALES_MANAGER))->withHeaders($headers)
             ->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])->assertOk()->json('data.visit_id');
 

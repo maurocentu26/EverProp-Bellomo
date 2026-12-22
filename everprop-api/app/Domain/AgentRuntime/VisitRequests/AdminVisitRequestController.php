@@ -2,6 +2,7 @@
 
 namespace App\Domain\AgentRuntime\VisitRequests;
 
+use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\CRM\Services\LeadAssignments;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\TenantContext;
@@ -72,8 +73,15 @@ final class AdminVisitRequestController extends Controller
                 ->whereNull('deleted_at')->lockForUpdate()->first(['id', 'assigned_user_id']);
             $leadId = $lead?->id;
             // EVP-331: the agenda only shows an advisor the visits of their own leads, so the visit follows the lead's owner.
-            if ($lead !== null && $lead->assigned_user_id === null && $user->role() === RoleCode::SALES_ADVISOR) {
-                app(LeadAssignments::class)->change($tenantId, (int) $lead->id, null, (int) $user->id, (int) $user->id);
+            // Same rule as taking the lead from a conversation: an unassigned one becomes theirs, another advisor's is never taken.
+            if ($lead !== null && $user->role() === RoleCode::SALES_ADVISOR) {
+                abort_if($lead->assigned_user_id !== null && (int) $lead->assigned_user_id !== (int) $user->id, 409,
+                    'El lead de este cliente lo sigue otro asesor. Avisale a tu gerente.');
+                if ($lead->assigned_user_id === null) {
+                    app(LeadAssignments::class)->change($tenantId, (int) $lead->id, null, (int) $user->id, (int) $user->id);
+                    app(ConversationControl::class)->assignLead($tenantId, (int) $vr->conversation_id,
+                        ['lead_id' => (int) $lead->id, 'assigned_user_id' => (int) $user->id, 'created' => false], notify: false);
+                }
             }
             $publicId = (string) Str::uuid();
             $id = (int) DB::table('visits')->insertGetId([
