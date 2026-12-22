@@ -24,6 +24,8 @@ configure_staging_qa_chromium() {
         mkdir -p "$db"
         certutil -N --empty-password -d "sql:$db"
         certutil -A -d "sql:$db" -n "EverProp QA" -t "C,," -i /qa/ca.pem
+        # Chromium uses NSS. Playwright APIRequestContext uses the trust store in Node.
+        export NODE_EXTRA_CA_CERTS=/qa/ca.pem
         if [ -r /qa/fixture-ca.pem ]; then
             certutil -A -d "sql:$db" -n "EverProp QA fixture" -t "C,," -i /qa/fixture-ca.pem
         fi

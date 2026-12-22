@@ -41,7 +41,10 @@ try {
       const ready = await page.goto(`${api}/readyz`);
       await verifyResponse(ready, `${api}/readyz`, 200);
       assert.equal((await ready.json()).status, "ready");
-      console.log(`staging-qa-browser viewport=${viewport.width} panel=200 csrf=204 api=200 tls=verified`);
+      const readyFromNode = await context.request.get(`${api}/readyz`, { maxRedirects: 0, timeout: 12000 });
+      assert.equal(readyFromNode.status(), 200);
+      assert.equal((await readyFromNode.json()).status, "ready");
+      console.log(`staging-qa-browser viewport=${viewport.width} panel=200 csrf=204 api=200 tls=verified node_tls=verified`);
     } finally {
       await context.close();
     }
