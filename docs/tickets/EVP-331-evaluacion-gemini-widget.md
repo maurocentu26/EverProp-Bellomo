@@ -591,3 +591,11 @@ La corrección quedó activa en el QA privado como `fe6f64a` el 22/12 a las 12:1
 A las 12:20 de Córdoba, el preflight del caso WIDGET-05 midió 10 849 636 352 bytes en `/tmp`, frente a 10 849 911 258 exigidos con la reserva de 10 GiB incluida. Faltaron 274 906 bytes. El workflow cortó antes de transferir el lote, abrir el navegador o llamar a Gemini. WIDGET-05 permanece por ejecutar para este SHA. El control de cuota y la evidencia de `3511834` conservan sus revisiones propias. [Preflight de WIDGET-05](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51094032127)
 
 El informe de cuota se recuperó por separado. Se verificaron el SHA, la generación antes y después, las dos capturas y el saldo cero. El índice de `fe6f64a` conserva dos recorridos en revisión, 392 por ejecutar y 74 fuera del perfil. Para ampliar la corrida de manera sostenida, el QA necesita capacidad dedicada o aislada del disco compartido.
+
+### Checkout temporal del runner en memoria disponible
+
+El segundo intento de WIDGET-05 sobre `fe6f64a` volvió a frenarse antes de transferir el lote. A las 12:24 de Córdoba, `/tmp` tenía 10 849 443 840 bytes frente a 10 849 911 258 exigidos. Faltaron 467 418 bytes. [Segundo intento](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51094032127/attempts/2)
+
+Cuando el disco total no alcanza, `qa-widget` considera un `tmpfs` independiente para el checkout, su pack indexado y los metadatos de Git. Verifica montaje, espacio, inodos, memoria del host y límites aplicables del cgroup antes de transferir. El runner vuelve a comprobar la memoria bajo el bloqueo de QA antes de arrancar Chromium. El cálculo de disco conserva los artefactos transferidos, los 98 MiB operativos y los 10 GiB de reserva. `TMPDIR`, capturas, informes, verificación de cuota y ledger conservan su almacenamiento persistente. La selección de almacenamiento aplica al runner del widget.
+
+En el laboratorio, Git verificó en `tmpfs` el SHA `fe6f64a` con árbol limpio y WIDGET-05 elegible. El checkout ocupó 1 081 344 bytes asignados. Su presupuesto conservador fue de 9 267 228 bytes con el pack y metadatos incluidos. Pasaron las 68 pruebas de capacidad, selección y evidencia. Los revisores cotejaron también el umbral de cgroup y la comprobación del dispositivo real del montaje.

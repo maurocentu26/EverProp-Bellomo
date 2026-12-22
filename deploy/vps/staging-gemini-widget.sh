@@ -5,11 +5,12 @@ umask 077
 die() { printf 'ERROR [staging QA widget]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 
-[[ ${DEPLOY_ENV:-} == staging && $# -eq 3 && $1 =~ ^[0-9a-f]{40}$ && -f $3 && ! -L $3 ]] ||
+[[ ${DEPLOY_ENV:-} == staging && ( $# == 3 || $# == 4 ) && $1 =~ ^[0-9a-f]{40}$ && -f $3 && ! -L $3 ]] ||
     die 'se requiere staging, una revisión completa, un caso y el código de esa revisión'
 revision=$1
 case_id=$2
 pack=$3
+checkout_bytes=${4:-}
 kit=$(cd "$(dirname "$0")" && pwd)
 source "$kit/staging-gemini-widget-selection.sh"
 qa_widget_selection "$case_id" "$revision" || die 'caso o lote no admitido'
@@ -50,12 +51,22 @@ mkdir -p -m 0700 -- "$work"
 [[ ! -L $work && -O $work && $(stat -c %a -- "$work") == 700 ]] || die 'el directorio de corridas debe ser privado'
 attempt=$(mktemp -d "$work/attempt.XXXXXXXX")
 browser_id=""
+checkout_tmp=""
 cleanup() {
     if [[ -n $browser_id ]]; then docker_local stop --time 5 "$browser_id" >/dev/null 2>&1 || true; fi
     # Preserve the private screenshot and report, discard the transient runtime files.
     rm -rf -- "$attempt/source" "$attempt/host"
+    if [[ -n $checkout_tmp ]]; then rm -rf -- "$checkout_tmp"; fi
 }
 trap cleanup EXIT
+
+checkout="$attempt/source"
+if [[ -n $checkout_bytes ]]; then
+    bash "$kit/staging-gemini-release-capacity.sh" --widget-checkout-memory "$checkout_bytes" "$state" ||
+        die 'no se pudo volver a acreditar la memoria para el checkout'
+    checkout_tmp=$(mktemp -d /dev/shm/everprop-staging-widget.XXXXXXXX)
+    checkout="$checkout_tmp/source"
+fi
 
 source "$kit/staging-gemini-chromium.sh"
 configure_staging_qa_chromium "$kit" "$web_network" "$ca" true
@@ -187,7 +198,6 @@ if [[ $budget -gt 1 ]]; then
         die 'se requiere FAIL-011 aprobado en esta misma generación del runtime'
 fi
 
-checkout="$attempt/source"
 bash "$kit/staging-gemini-widget-source.sh" checkout "$revision" "$pack" "$checkout"
 
 runner="$checkout/everprop-api/tests/e2e/gemini-widget.mjs"

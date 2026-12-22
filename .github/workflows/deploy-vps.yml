@@ -398,6 +398,7 @@ jobs:
             SCP_OPTS+=(-o ConnectionAttempts=2)
           fi
           DEST="${VPS_USER}@${VPS_HOST}"
+          widget_checkout_arg=""
 
           if [[ "$ACTION" == qa-resume-outbound ]]; then
             [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ && "$QA_RELEASE_CONTAINERD_ROOT" =~ ^(/[a-zA-Z0-9_./-]+)?$ ]] || exit 1
@@ -436,14 +437,17 @@ jobs:
               [[ "$checkout_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
               # A second pack, checkout and Git metadata, plus Playwright, DB growth and screenshots.
               # Node and playwright-core are read from the verified image. The client copy measured 13.7 MB.
-              widget_scratch_bytes=$((pack_bytes + checkout_bytes + (8 + 98) * 1024 * 1024))
+              widget_checkout_bytes=$((pack_bytes + checkout_bytes + 8 * 1024 * 1024))
+              widget_scratch_bytes=$((widget_checkout_bytes + 98 * 1024 * 1024))
               browser_digest=$(sha256sum deploy/vps/staging-gemini-browser.Dockerfile | cut -d ' ' -f1)
               [[ "$browser_digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
               browser_check=" '$browser_digest'"
             fi
+            widget_memory_check=""
             if [ "$ACTION" = "qa-widget" ]; then
               artifact_bytes=$widget_artifact_bytes
               image_bytes=$widget_scratch_bytes
+              widget_memory_check=" /opt/everprop-staging/gemini-qa-data $widget_checkout_bytes"
             else
               # QA images go straight to Docker. Only the kit and schema are stored as files on the host.
               artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-schema.sql | awk '{n+=$1} END {printf "%.0f", n}')
@@ -467,8 +471,16 @@ jobs:
               fi
             fi
             [[ "$artifact_bytes" =~ ^[1-9][0-9]{0,14}$ && "$image_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
-            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}'$browser_check" \
-              < deploy/vps/staging-gemini-release-capacity.sh
+            capacity_report=$(ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}'$browser_check$widget_memory_check" \
+              < deploy/vps/staging-gemini-release-capacity.sh)
+            printf '%s\n' "$capacity_report"
+            if [ "$ACTION" = "qa-widget" ]; then
+              case "${capacity_report##*$'\n'}" in
+                "QA widget checkout: disk") ;;
+                "QA widget checkout: tmpfs") widget_checkout_arg=" $widget_checkout_bytes" ;;
+                *) echo '::error::El preflight no acreditó el destino del checkout.'; exit 1 ;;
+              esac
+            fi
           fi
 
           if [[ -n "$QA_RELEASE_BASE" ]]; then
@@ -541,7 +553,7 @@ jobs:
             qa-widget)
               scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-source.pack "$DEST:$WORK/qa-source.pack"
               RUN_SCRIPT=deploy/vps/staging-gemini-widget.sh
-              ARGS="$QA_WIDGET_REVISION $QA_WIDGET_CASE $WORK/qa-source.pack"
+              ARGS="$QA_WIDGET_REVISION $QA_WIDGET_CASE $WORK/qa-source.pack$widget_checkout_arg"
               ;;
             qa-widget-report)
               scp "${SCP_OPTS[@]}" /tmp/artifacts/review-recipient.pem "$DEST:$WORK/review-recipient.pem"

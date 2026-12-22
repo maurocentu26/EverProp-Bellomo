@@ -10,7 +10,7 @@ const script = fileURLToPath(new URL("./staging-gemini-release-capacity.sh", imp
 const reuseSource = fileURLToPath(new URL("./staging-gemini-reuse-source.sh", import.meta.url));
 const reuseImages = fileURLToPath(new URL("./staging-gemini-reuse-images.sh", import.meta.url));
 
-function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker = false, containerd = false, browser = "", browserUnavailable = false, customState = false } = {}) {
+function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker = false, containerd = false, browser = "", browserUnavailable = false, customState = false, checkoutMemory = "", memoryAvailable = "1048576", tmpfs = "tmpfs", tightBytes = "599", tmpfsInodes = "1000", memoryLimit = "max", cgroupPresent = true, tmpfsDevice = "20" } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-release-capacity-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const staging = path.join(dir, "staging");
@@ -40,19 +40,51 @@ printf '%s|%s\\n' "$QA_TEST_DOCKER" "$QA_TEST_DRIVER"
 `, { mode: 0o700 });
   fs.writeFileSync(path.join(dir, "df"), `#!/usr/bin/env bash
 set -euo pipefail
+if [[ "$*" == "--output=iavail -- /dev/shm" ]]; then
+    printf 'IAvail\\n%s\\n' "$QA_TEST_TMPFS_INODES"
+    exit
+fi
 [[ "$1 $2 $3" == "--output=avail -B1 --" ]]
 mount=$(basename "$4")
 printf 'df %s\\n' "$mount" >> "$QA_TEST_CALLS"
-if [[ "$mount" == "$QA_TEST_TIGHT" ]]; then
-    printf 'Avail\\n599\\n'
+if [[ "$mount" == shm ]]; then
+    printf 'Avail\\n1000\\n'
+elif [[ "$mount" == "$QA_TEST_TIGHT" ]]; then
+    printf 'Avail\\n%s\\n' "$QA_TEST_TIGHT_BYTES"
 else
     printf 'Avail\\n600\\n'
 fi
 `, { mode: 0o700 });
-  const result = spawnSync("bash", [script, "100", "200", reserve, staging, containerd ? containerdPath : "", ...(browser ? [browser] : []), ...(customState ? [state] : [])], {
+  fs.writeFileSync(path.join(dir, "stat"), `#!/usr/bin/env bash
+case "$*" in
+  "-f -c %T -- /dev/shm") printf '%s\\n' "$QA_TEST_TMPFS";;
+  "-Lc %d -- /dev/shm") printf '%s\\n' "$QA_TEST_TMPFS_DEVICE";;
+  "-c %u -- /dev/shm") printf '0\\n';;
+  *) printf '10\\n';;
+esac
+`, { mode: 0o700 });
+  fs.writeFileSync(path.join(dir, "awk"), `#!/usr/bin/env bash
+case "$*" in
+  *" /proc/meminfo") printf '%s\\n' "$QA_TEST_MEMORY";;
+  *" /proc/self/cgroup") printf '/\\n';;
+  *) command -p awk "$@";;
+esac
+`, { mode: 0o700 });
+  const cgroup = path.join(dir, "cgroup");
+  if (cgroupPresent) {
+    fs.mkdirSync(cgroup);
+    fs.writeFileSync(path.join(cgroup, "cgroup.procs"), "1\n");
+    fs.writeFileSync(path.join(cgroup, "memory.max"), memoryLimit + "\n");
+    fs.writeFileSync(path.join(cgroup, "memory.current"), "0\n");
+  }
+  const helper = path.join(dir, "capacity.sh");
+  fs.writeFileSync(helper, fs.readFileSync(script, "utf8").replaceAll("/sys/fs/cgroup", cgroup));
+  const result = spawnSync("bash", [helper, "100", "200", reserve, staging, containerd ? containerdPath : "", ...(browser ? [browser] : []), ...(customState ? [state] : []), ...(checkoutMemory ? [checkoutMemory] : [])], {
     env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, DEPLOY_ENV: "staging",
       QA_TEST_CALLS: calls, QA_TEST_DOCKER: docker, QA_TEST_DRIVER: driver, QA_TEST_TIGHT: tight, QA_TEST_NO_DOCKER: String(noDocker),
-      QA_TEST_BROWSER: browser, QA_TEST_BROWSER_UNAVAILABLE: String(browserUnavailable) },
+      QA_TEST_BROWSER: browser, QA_TEST_BROWSER_UNAVAILABLE: String(browserUnavailable),
+      QA_TEST_TMPFS: tmpfs, QA_TEST_MEMORY: memoryAvailable, QA_TEST_TIGHT_BYTES: tightBytes,
+      QA_TEST_TMPFS_INODES: tmpfsInodes, QA_TEST_TMPFS_DEVICE: tmpfsDevice },
     encoding: "utf8",
   });
   return { ...result, calls: fs.readFileSync(calls, "utf8") };
@@ -129,6 +161,33 @@ test("the activation measures the explicit state path even on a separate mount",
   assert.doesNotMatch(result.calls, /^df gemini-qa-data$/m);
 });
 
+test("only a verified separate tmpfs can take the checkout budget when disk is tight", (t) => {
+  const staged = { browser: "a".repeat(64), customState: true, checkoutMemory: "60", tight: "volumes" };
+  const accepted = check(t, staged);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /disponible=599 requerido=540 bytes/);
+  assert.match(accepted.stdout, /^QA widget checkout: tmpfs$/m);
+
+  const ampleDisk = check(t, { ...staged, tight: "" });
+  assert.equal(ampleDisk.status, 0, ampleDisk.stderr);
+  assert.match(ampleDisk.stdout, /^QA widget checkout: disk$/m);
+  assert.doesNotMatch(ampleDisk.calls, /^df shm$/m);
+
+  for (const constrained of [
+    { memoryAvailable: "524288" }, { tmpfs: "ext2/ext3" }, { tmpfsInodes: "0" }, { memoryLimit: "536870912" },
+    { cgroupPresent: false }, { tmpfsDevice: "10" },
+  ]) {
+    const rejected = check(t, { ...staged, ...constrained });
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /volumes.*disponible=599, requerido=600 bytes/);
+  }
+  assert.equal(check(t, { ...staged, memoryLimit: "536871000" }).status, 0);
+
+  const belowMinimum = check(t, { ...staged, tightBytes: "539" });
+  assert.equal(belowMinimum.status, 1);
+  assert.match(belowMinimum.stderr, /volumes.*disponible=539, requerido=540 bytes/);
+});
+
 test("a widget run meters its checkout, transfers and cached browser before any remote write", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
   const upload = workflow.slice(workflow.indexOf("- name: Subir artefactos"));
@@ -141,10 +200,15 @@ test("a widget run meters its checkout, transfers and cached browser before any 
   assert.match(gate, /widget_artifact_bytes=\$\(\(widget_kit_bytes \+ pack_bytes\)\)/);
   assert.match(gate, /git ls-tree -rl "\$source_revision"/);
   assert.match(gate, /browser_check="\s*'\$browser_digest'"/);
-  assert.match(gate, /widget_scratch_bytes=.*\(8 \+ 98\) \* 1024 \* 1024/);
+  assert.match(gate, /widget_checkout_bytes=.*pack_bytes \+ checkout_bytes \+ 8 \* 1024 \* 1024/);
+  assert.match(gate, /widget_scratch_bytes=.*widget_checkout_bytes \+ 98 \* 1024 \* 1024/);
   const browserSetup = fs.readFileSync(new URL("./staging-gemini-chromium.sh", import.meta.url), "utf8");
   const widget = fs.readFileSync(new URL("./staging-gemini-widget.sh", import.meta.url), "utf8");
   assert.match(widget, /configure_staging_qa_chromium "\$kit" "\$web_network" "\$ca" true/);
+  assert.match(widget, /--widget-checkout-memory "\$checkout_bytes" "\$state"/);
+  assert.ok(widget.indexOf("--widget-checkout-memory") < widget.indexOf('configure_staging_qa_chromium "$kit"'));
+  assert.match(widget, /TMPDIR="\$attempt"/);
+  assert.match(upload, /"QA widget checkout: tmpfs"\) widget_checkout_arg=" \$widget_checkout_bytes"/);
   assert.match(widget, /exec \{browser_root_fd\}<"\/proc\/\$browser_pid\/root"/);
   assert.match(widget, /exec \{browser_node_fd\}<"\$browser_root\/usr\/local\/bin\/node"/);
   assert.match(widget, /exec \{browser_client_fd\}<"\$browser_root\/qa\/node_modules\/playwright-core"/);
