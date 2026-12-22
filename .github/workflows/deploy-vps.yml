@@ -353,15 +353,20 @@ jobs:
           df -Ph / /tmp /opt/everprop-staging
           df -Pi / /tmp /opt/everprop-staging
 
-          if docker_root=$(timeout 10s sudo -n docker info --format '{{.DockerRootDir}}'); then
+          if [[ -r /var/run/docker.sock && -w /var/run/docker.sock ]] &&
+            docker_root=$(timeout 10s docker info --format '{{.DockerRootDir}}'); then
             df -Ph -- "$docker_root"
             df -Pi -- "$docker_root"
-            timeout 20s sudo -n docker system df || echo 'El desglose de Docker superó el límite o no está disponible.'
+            timeout 20s docker system df || echo 'El desglose de Docker superó el límite o no está disponible.'
+          else
+            echo 'La cuenta SSH de staging no tiene acceso al inventario de Docker.'
           fi
 
           for dir in /opt/everprop-staging/releases /opt/everprop-staging/backups /tmp/everprop-deploy-staging /tmp/everprop-staging-qa-release; do
-            if [[ -d "$dir" ]]; then
-              timeout 10s sudo -n nice -n 19 du -shx -- "$dir" || echo "No se pudo medir $dir dentro del límite."
+            if [[ -r "$dir" && -x "$dir" && -d "$dir" ]]; then
+              timeout 10s nice -n 19 du -shx -- "$dir" || echo "No se pudo medir completamente $dir."
+            else
+              echo "Directorio ausente o fuera del alcance de esta cuenta: $dir."
             fi
           done
           REMOTE
