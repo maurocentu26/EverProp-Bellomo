@@ -11,11 +11,17 @@ git merge-base --is-ancestor "$base" "$revision" || die 'la base debe ser un anc
 
 runtime=everprop-api/app/Domain/AgentRuntime
 files=("$runtime/Coordinator/AgentCoordinator.php" "$runtime/Coordinator/OutputGuard.php" "$runtime/Tools/ToolGateway.php")
-# A change to the frontend, dependencies, helpers or evaluation fixtures requires a full release.
+# QA tests are excluded from the API build. The workflow ships the exact worker and probe separately.
+api_ignore=$(git show "$base:everprop-api/.dockerignore") || die 'falta la exclusión de tests de la imagen base'
+grep -Fqx 'tests' <<< "$api_ignore" && ! grep -qE '^[[:space:]]*!' <<< "$(grep -Fvx '!.env.example' <<< "$api_ignore")" ||
+    die 'la imagen base no acredita la exclusión de tests'
+if git cat-file -e "$base:everprop-api/Dockerfile.dockerignore" 2>/dev/null; then
+    die 'la imagen base tiene reglas de exclusión específicas del Dockerfile'
+fi
+# Changed application paths still require a full release unless included in the three-file patch.
 git diff --quiet --no-ext-diff "$base" "$revision" -- everprop-api everprop-public deploy/vps/panel.Dockerfile \
     ":(exclude)${files[0]}" ":(exclude)${files[1]}" ":(exclude)${files[2]}" \
-    ':(exclude)everprop-api/tests/Feature/AgentRuntime/AgentTurnTest.php' \
-    ':(exclude)everprop-api/tests/Unit/AgentRuntime/OutputGuardTest.php' ||
+    ':(exclude)everprop-api/tests' ||
     die 'el árbol contiene cambios que requieren un release completo'
 
 panel_recipe() {

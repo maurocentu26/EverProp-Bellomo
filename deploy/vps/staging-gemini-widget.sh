@@ -54,13 +54,18 @@ browser_id=$(docker_local run -d "${qa_browser_options[@]}" \
     "$qa_browser_image" sh -ec "$qa_browser_entry" chromium \
     node /qa/node_modules/playwright/cli.js run-server --host 0.0.0.0 --port 3000)
 [[ $browser_id =~ ^[0-9a-f]{64}$ ]] || die 'no se pudo iniciar Chromium privado'
-identity=$(docker_local inspect --format '{{.State.Running}}|{{len .HostConfig.PortBindings}}|{{len .NetworkSettings.Networks}}|{{(index .NetworkSettings.Networks "everprop-staging-e2e-web").IPAddress}}' "$browser_id")
-IFS='|' read -r running ports networks ip <<< "$identity"
-[[ $running == true && $ports == 0 && $networks == 1 && $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] ||
+browser_identity='{{.State.Running}}|{{len .HostConfig.PortBindings}}|{{len .NetworkSettings.Networks}}|{{(index .NetworkSettings.Networks "everprop-staging-e2e-web").IPAddress}}|{{.State.Pid}}|{{.HostConfig.ReadonlyRootfs}}|{{.Config.Image}}'
+identity=$(docker_local inspect --format "$browser_identity" "$browser_id")
+IFS='|' read -r running ports networks ip browser_pid readonly_root browser_image <<< "$identity"
+[[ $running == true && $ports == 0 && $networks == 1 && $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ &&
+    $browser_pid =~ ^[1-9][0-9]*$ && $readonly_root == true && $browser_image == "$qa_browser_image" ]] ||
     die 'Chromium no corresponde a la red privada'
 
 mkdir "$attempt/host"
-docker_local cp "$browser_id:/usr/local/bin/node" "$attempt/host/node"
+# Keep the verified executable open without copying its 119 MiB to disk or depending on PID reuse.
+exec {browser_node_fd}<"/proc/$browser_pid/root/usr/local/bin/node" || die 'no se pudo abrir Node de la imagen verificada'
+[[ $(docker_local inspect --format "$browser_identity" "$browser_id") == "$identity" ]] || die 'el navegador cambió al abrir Node'
+ln -s "/proc/$$/fd/$browser_node_fd" "$attempt/host/node"
 docker_local cp "$browser_id:/qa/node_modules" "$attempt/host/node_modules"
 node="$attempt/host/node"
 export PATH="$attempt/host:$PATH"

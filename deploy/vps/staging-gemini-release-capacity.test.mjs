@@ -121,9 +121,12 @@ test("a widget run meters its checkout, transfers and cached browser before any 
   assert.match(gate, /widget_artifact_bytes=\$\(\(widget_kit_bytes \+ pack_bytes\)\)/);
   assert.match(gate, /git ls-tree -rl "\$source_revision"/);
   assert.match(gate, /browser_check="\s*'\$browser_digest'"/);
+  assert.match(gate, /widget_scratch_bytes=.*\(8 \+ 112\) \* 1024 \* 1024/);
   const browserSetup = fs.readFileSync(new URL("./staging-gemini-chromium.sh", import.meta.url), "utf8");
   const widget = fs.readFileSync(new URL("./staging-gemini-widget.sh", import.meta.url), "utf8");
   assert.match(widget, /configure_staging_qa_chromium "\$kit" "\$web_network" "\$ca" true/);
+  assert.match(widget, /exec \{browser_node_fd\}<"\/proc\/\$browser_pid\/root\/usr\/local\/bin\/node"/);
+  assert.doesNotMatch(widget, /docker_local cp .*\/usr\/local\/bin\/node/);
   assert.ok(browserSetup.indexOf('[[ $cached_only != true ]]') < browserSetup.indexOf("docker --host"));
 });
 
@@ -322,6 +325,7 @@ test("the patch contains only the three approved PHP files and rejects changed p
   const workflow = ".github/workflows/deploy-vps.yml";
   const recipe = "      - name: Compilar imagen Panel en GitHub Actions\n        uses: docker/build-push-action@v6\n        with:\n          build-args: PANEL_QA_BUILD=true\n";
   write(workflow, recipe);
+  write("everprop-api/.dockerignore", "tests\n!.env.example\n");
   for (const file of files) write(file, "<?php\n// Base\n");
   const base = commit();
   for (const file of files) write(file, "<?php\n// Candidata\n");
@@ -336,6 +340,14 @@ test("the patch contains only the three approved PHP files and rejects changed p
   const contents = run("tar", ["-tf", archive]);
   assert.deepEqual(contents.stdout.trim().split("\n").filter((entry) => !entry.endsWith("/")), files);
   assert.equal(prepare(head, { DEPLOY_ENV: "production" }).status, 1);
+
+  write("everprop-api/tests/e2e/gemini-widget-case-worker.php", "<?php\n// Se empaqueta por separado.\n");
+  assert.equal(prepare(commit()).status, 0);
+  assert.deepEqual(run("tar", ["-tf", archive]).stdout, contents.stdout);
+
+  write("everprop-api/Dockerfile.dockerignore", "!tests\n");
+  assert.match(prepare(commit()).stderr, /requieren un release completo/);
+  fs.unlinkSync(path.join(dir, "everprop-api/Dockerfile.dockerignore"));
 
   write(workflow, recipe.replace("PANEL_QA_BUILD=true", "PANEL_QA_BUILD=false"));
   assert.match(prepare(commit()).stderr, /configuración de compilación del panel/);
