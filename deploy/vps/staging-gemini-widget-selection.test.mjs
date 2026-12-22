@@ -45,3 +45,32 @@ test("a case cannot charge again after a legacy or batch attempt, while a proven
   assert.equal(reserved("WIDGET-03"), false);
   assert.equal(reserved("WIDGET-02"), true);
 });
+
+test("the failed batch lists every viewport and still rejects the release evidence", (t) => {
+  const attempt = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-report-"));
+  t.after(() => fs.rmSync(attempt, { recursive: true, force: true }));
+  const dir = path.join(attempt, "everprop-widget-eval-Test0001");
+  fs.mkdirSync(dir);
+  const use = { calls: 1, committedMicros: 100, reserved: 0, unknown: 0 };
+  const cases = [
+    { id: "WIDGET-01", viewport: "desktop", result: "FAIL", failures: ["EXPECTED_TURN_TEXT"], usage: use },
+    { id: "WIDGET-01", viewport: "mobile390", result: "PENDING_REVIEW", usage: use },
+    { id: "WIDGET-02", viewport: "desktop", result: "PENDING_REVIEW", usage: use },
+    { id: "WIDGET-02", viewport: "mobile390", result: "FAIL", failures: ["GUARDED_NOTICE"], usage: use },
+  ];
+  fs.writeFileSync(path.join(dir, "private-report.json"), JSON.stringify({
+    commit: revision, environment: "staging", cases, costMicros: 400,
+  }));
+  const script = fs.readFileSync(new URL("./staging-gemini-widget.sh", import.meta.url), "utf8");
+  const scriptBodies = [...script.matchAll(/<<'JS'\n([\s\S]+?)\nJS\n/g)];
+  const verifier = scriptBodies.find(([, body]) => body.includes("const report = JSON.parse"))?.[1];
+  assert.ok(verifier);
+  const result = spawnSync(process.execPath, ["--input-type=module", "-", attempt, revision, "true", "WIDGET-01", "WIDGET-02"], {
+    input: verifier, encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  for (const { id, viewport, result: outcome } of cases) {
+    assert.ok(result.stdout.includes(`case=${id} viewport=${viewport} result=${outcome}`), result.stdout);
+  }
+  assert.match(result.stderr, /WIDGET-01\/desktop.*WIDGET-02\/mobile390/);
+});

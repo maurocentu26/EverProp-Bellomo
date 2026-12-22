@@ -208,6 +208,7 @@ if (batch === "true") {
     entry.usage === undefined && entry.runs === undefined && entry.screenshot === undefined));
   if (unstarted.length) writeFileSync(join(attempt, "unstarted-cases"), unstarted.join("\n") + "\n", { mode: 0o600, flag: "wx" });
 }
+const failures = [];
 for (const entry of report.cases) {
   const caseId = entry.id;
   if (entry.result !== "PENDING_REVIEW") {
@@ -215,8 +216,9 @@ for (const entry of report.cases) {
     for (const reason of [entry.reason, ...(entry.failures ?? [])]) {
       if (/^[A-Z_]{3,75}$/.test(reason ?? "")) console.log(`staging-qa-widget failure=${reason}`);
     }
+    failures.push(`${caseId}/${entry.viewport}`);
+    continue;
   }
-  assert.equal(entry.result, "PENDING_REVIEW");
   const usage = entry.usage;
   assert.ok(usage);
   assert.equal(usage.reserved, 0);
@@ -229,6 +231,7 @@ for (const entry of report.cases) {
   }
   console.log(`staging-qa-widget case=${caseId} viewport=${entry.viewport} result=${entry.result} calls=${usage.calls} cost_micro_usd=${usage.committedMicros}`);
 }
+assert.equal(failures.length, 0, `El lote no aprobó ${failures.join(", ")}`);
 assert.equal(report.costMicros, report.cases.reduce((sum, entry) => sum + entry.usage.committedMicros, 0));
 assert.ok(report.costMicros <= Number(process.env.E2E_GEMINI_MAX_COST_MICROS));
 JS
