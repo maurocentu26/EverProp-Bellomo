@@ -204,6 +204,69 @@ switch_to() {
   return 1
 }
 
+staging_group_matches() {
+  local api_image=$1 panel_image=$2 service identity image
+  for service in "$API_CONTAINER" "${IMAGE_PREFIX}-worker" "$PANEL_CONTAINER"; do
+    image=$api_image
+    if [[ $service == "$PANEL_CONTAINER" ]]; then image=$panel_image; fi
+    identity=$(docker inspect --type container --format '{{.State.Running}}|{{.Image}}' "$service") || return 1
+    [[ $identity == "true|$image" ]] || return 1
+  done
+}
+
+switch_staging_group() {
+  local sha=$1 api="${IMAGE_PREFIX}-api" panel="${IMAGE_PREFIX}-panel" t
+  local previous_api previous_panel next_api next_panel previous_api_rev previous_panel_rev previous_api_rollback previous_panel_rollback
+  local metadata_started=false recovered=true
+  previous_api=$(docker image ls --no-trunc --format '{{.ID}}' "$api:current") || return 1
+  previous_panel=$(docker image ls --no-trunc --format '{{.ID}}' "$panel:current") || return 1
+  # Initial setup still uses the individual service path when a previous group does not exist.
+  if [[ -z $previous_api || -z $previous_panel ]]; then
+    for t in api panel; do switch_to "$t" "$sha" || return 1; done
+    return 0
+  fi
+  next_api=$(docker image inspect --format '{{.Id}}' "$api:$sha") || return 1
+  next_panel=$(docker image inspect --format '{{.Id}}' "$panel:$sha") || return 1
+  staging_group_matches "$previous_api" "$previous_panel" || { say 'la revisión anterior de staging no coincide con los contenedores activos'; return 1; }
+  previous_api_rev=$(image_rev "$api:current") || return 1
+  previous_panel_rev=$(image_rev "$panel:current") || return 1
+  previous_api_rollback=$(docker image ls --no-trunc --format '{{.ID}}' "$api:rollback") || return 1
+  previous_panel_rollback=$(docker image ls --no-trunc --format '{{.ID}}' "$panel:rollback") || return 1
+  if [[ -f $BASE/REVISION.api ]]; then previous_api_rev=$(<"$BASE/REVISION.api") || return 1; fi
+  if [[ -f $BASE/REVISION.panel ]]; then previous_panel_rev=$(<"$BASE/REVISION.panel") || return 1; fi
+
+  say "activando API, worker y panel de staging ($sha)"
+  if docker tag "$previous_api" "$api:rollback" && docker tag "$previous_panel" "$panel:rollback" &&
+     docker tag "$next_api" "$api:current" && docker tag "$next_panel" "$panel:current" &&
+     dc up -d --no-build --no-deps api worker panel && staging_group_matches "$next_api" "$next_panel" &&
+     verify api && verify panel; then
+    metadata_started=true
+    if printf '%s\n' "$sha" > "$BASE/REVISION.api" && printf '%s\n' "$sha" > "$BASE/REVISION.panel" &&
+       log_deploy deploy all "$sha ok"; then return 0; fi
+  fi
+
+  say 'falló el despliegue de staging: restaurando API, worker y panel'
+  docker tag "$previous_api" "$api:current" && up api && verify api || recovered=false
+  docker tag "$previous_panel" "$panel:current" && up panel && verify panel || recovered=false
+  staging_group_matches "$previous_api" "$previous_panel" || recovered=false
+  if [[ $metadata_started == true ]]; then
+    printf '%s\n' "$previous_api_rev" > "$BASE/REVISION.api" || recovered=false
+    printf '%s\n' "$previous_panel_rev" > "$BASE/REVISION.panel" || recovered=false
+  fi
+  if [[ $recovered == true ]]; then
+    if [[ -n $previous_api_rollback ]]; then docker tag "$previous_api_rollback" "$api:rollback" || recovered=false; fi
+    if [[ -n $previous_panel_rollback ]]; then docker tag "$previous_panel_rollback" "$panel:rollback" || recovered=false; fi
+  fi
+  if [[ $recovered == true ]]; then
+    say 'API, worker y panel anteriores verificados'
+    log_deploy deploy all "$sha FALLO-rollback"
+  else
+    say 'ATENCIÓN: no se pudo verificar la recuperación conjunta de staging'
+    log_deploy deploy all "$sha FALLO-recuperacion-incompleta"
+  fi
+  return 1
+}
+
 prune_releases() {
   ls -1dt "$RELEASES"/*/ 2>/dev/null | tail -n +"$((KEEP_RELEASES + 1))" | xargs -r rm -rf
 }
@@ -236,7 +299,11 @@ cmd_deploy() {
   [[ " $ts " == *" api "* ]] && { gate_forwards "$rel" || die "aplicar esos forwards antes (con backup y autorización) y volver a correr"; }
   for t in $ts; do build "$t" "$sha"; done
   if [[ " $ts " == *" api "* ]]; then run_backup; fi
-  for t in $ts; do switch_to "$t" "$sha" || die "deploy de $t falló; quedó la versión anterior"; done
+  if [[ $DEPLOY_ENV == staging && $3 == all ]]; then
+    switch_staging_group "$sha" || die 'falló el despliegue conjunto de staging'
+  else
+    for t in $ts; do switch_to "$t" "$sha" || die "deploy de $t falló; quedó la versión anterior"; done
+  fi
   prune_releases
   say "listo: $ts en $sha"
 }
