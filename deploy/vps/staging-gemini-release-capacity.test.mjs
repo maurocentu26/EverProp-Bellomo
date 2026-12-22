@@ -486,6 +486,56 @@ test("a derived release remeasures space for the compact database and its exact 
 
 const reuseCompatibility = fileURLToPath(new URL("./staging-gemini-reuse-compatibility.sh", import.meta.url));
 
+test("derived staging release removes only its regenerated transport after terminal success", (t) => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const start = workflow.indexOf("qa_completion='grep -qx EXIT=0 run.log'");
+  const end = workflow.indexOf('if [ "$ACTION" = "qa-widget-report" ]; then', start);
+  assert.ok(start >= 0 && end > start);
+  const completion = workflow.slice(start, end);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-transport-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const transport = ["kit.tar", "qa-schema.sql", "qa-patch.tar", "deploy/vps/source", "everprop-api/tests/e2e/source"];
+
+  for (const [name, action, environment, base, log, success, removed] of [
+    ["finished", "qa-release", "staging", "base", "activation\nEXIT=0\n", true, true],
+    ["failed", "qa-release", "staging", "base", "EXIT=1\n", false, false],
+    ["nonfinal marker", "qa-release", "staging", "base", "EXIT=0\nunfinished\n", false, false],
+    ["full release", "qa-release", "staging", "", "EXIT=0\n", true, false],
+    ["ordinary deployment", "deploy", "production", "", "EXIT=0\n", true, false],
+    ["connection lost", "qa-release", "staging", "base", "EXIT=0\n", false, false],
+  ]) {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory);
+    for (const filename of transport) {
+      const fullPath = path.join(directory, filename);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, "generated from git\n");
+    }
+    fs.writeFileSync(path.join(directory, "run.log"), log);
+    fs.writeFileSync(path.join(directory, "run.pid"), "2000000000\n");
+    fs.writeFileSync(path.join(directory, "unrelated"), "keep\n");
+    const result = spawnSync("bash", ["-euc", `
+      SSH_OPTS=()
+      DEST=staging
+      ssh() {
+        [[ "$1" == staging ]] || return 1
+        if [[ "$QA_TEST_TIMEOUT" == yes ]]; then return 255; fi
+        bash -c "$2"
+      }
+      ${completion}
+    `], {
+      encoding: "utf8",
+      env: { ...process.env, WORK: directory, ACTION: action, DEPLOY_ENV: environment, QA_RELEASE_BASE: base,
+        QA_TEST_TIMEOUT: name === "connection lost" ? "yes" : "no" },
+    });
+    assert.equal(result.status === 0, success, `${name}: ${result.stderr}`);
+    for (const filename of transport) assert.equal(fs.existsSync(path.join(directory, filename)), !removed, name);
+    assert.equal(fs.readFileSync(path.join(directory, "run.log"), "utf8"), log, name);
+    assert.equal(fs.readFileSync(path.join(directory, "run.pid"), "utf8"), "2000000000\n", name);
+    assert.equal(fs.readFileSync(path.join(directory, "unrelated"), "utf8"), "keep\n", name);
+  }
+});
+
 test("ordinary database reuse permits tests and the visit gateway in the release sources", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-reuse-paths-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));

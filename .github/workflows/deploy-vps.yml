@@ -625,7 +625,15 @@ jobs:
           fi
           # Desacoplado con setsid para tolerar cortes breves de SSH.
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash $RUN_SCRIPT $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
-          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tail -n +1 -f --pid=\$(cat run.pid) run.log && grep -qx EXIT=0 run.log"
+          qa_completion='grep -qx EXIT=0 run.log'
+          if [[ "$DEPLOY_ENV" == staging && "$ACTION" == qa-release && -n "$QA_RELEASE_BASE" ]]; then
+            # Activation copies its runtime and database inputs to private state. Keep the log and PID for review.
+            qa_completion='[ "$(tail -n 1 -- run.log)" = EXIT=0 ] && {
+              rm -rf --one-file-system -- kit.tar qa-schema.sql qa-patch.tar deploy everprop-api ||
+                echo "::warning::La activación terminó, pero quedaron archivos de transporte de QA."
+            }'
+          fi
+          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tail -n +1 -f --pid=\$(cat run.pid) run.log && $qa_completion"
           if [ "$ACTION" = "qa-widget-report" ]; then
             scp "${SCP_OPTS[@]}" "$DEST:$WORK/review.tar.gz.cms" /tmp/artifacts/review.tar.gz.cms
             ssh "${SSH_OPTS[@]}" "$DEST" "rm -f '$WORK/review.tar.gz.cms'"
