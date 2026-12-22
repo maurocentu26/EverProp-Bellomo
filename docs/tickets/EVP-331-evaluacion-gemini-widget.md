@@ -4,7 +4,7 @@ Rama `ticket/EVP-331-e2e-gemini-widget` · base inicial `64e3ee8`, adelantada a 
 
 ## 1. Qué pedía el ticket
 
-Evaluar el chat web desde un sitio sintético en escritorio y a 390 px. El inventario incluye 227 casos web y seis conversaciones largas. La aceptación requiere validar lo que ve el visitante, las herramientas y el estado persistido, conciliar el costo y obtener una calificación humana en local y staging. CI verifica el resumen y su vigencia en Git.
+Evaluar el chat web desde un sitio sintético en escritorio y a 390 px. El inventario incluye 227 casos web y siete conversaciones largas. La aceptación requiere validar lo que ve el visitante, las herramientas y el estado persistido, conciliar el costo y obtener una calificación humana en local y staging. CI verifica el resumen y su vigencia en Git.
 
 ## 2. Qué se implementó
 
@@ -549,3 +549,15 @@ El laboratorio aislado repitió `d9f50c9` con la frase y fecha corregidas, MySQL
 En la misma generación de `d9f50c9`, el control de cuota obtuvo cero llamadas en ambos tamaños. WIDGET-07 completó el recorrido con Gemini 3.1 Flash-Lite en escritorio y a 390 px. La solicitud seguía en cero antes del «sí». Tras aceptarla, quedó una sola solicitud hasta la confirmación del asesor, que produjo una cita de Horizonte Sintético el 23/12 a las 10:00 de Jujuy y un evento de confirmación. La cita conservó el proyecto sin unidad y se verificó al recargar Agenda. Se recuperaron y revisaron las cuatro capturas del caso. El informe concilió dos llamadas por USD 0,001139. La corrida se conserva en `PENDING_REVIEW`. [Cuota](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51084397706) · [Visita y agenda](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51084733561) · [Informe cifrado](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51085187936)
 
 El índice privado de `d9f50c9` vincula ambos informes y sus capturas a la misma generación. Registra cuatro recorridos en revisión, 390 por ejecutar y 74 fuera del perfil actual. La experiencia del panel compartido y la cobertura integral con calificación humana siguen pendientes.
+
+### Controles de aplicación verificados en local
+
+Con los fuentes de `d9f50c9`, PHP 8.4.26, MySQL 8.4 aislado y el proveedor simulado, pasaron 43 pruebas con 666 aserciones. Cubren el texto de las tarjetas de proyecto, los rangos del catálogo, la confirmación de una visita sin unidad y el rechazo de datos de contacto que el visitante no aportó. El informe local está en `output/EVP-331/controles-deterministas-local-d9f50c9.txt`.
+
+### Seis conversaciones largas con Gemini en staging privado
+
+El 22/12 a las 11:45 de Córdoba, el preflight de `d9f50c9` midió 10 861 391 872 bytes libres en `/tmp`, frente a 10 849 911 262 exigidos. El margen de la prueba fue de 11 480 610 bytes sobre el mínimo que incluye la reserva de 10 GiB. La corrida mantuvo el SHA de API, worker y panel y la misma generación de WIDGET-07. Se verificaron los doce PNG, las dos resoluciones y 47 llamadas conciliadas por USD 0,023671. Once recorridos quedaron en `PENDING_REVIEW`. [Corrida](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51086169727) · [Informe cifrado](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51087513432)
+
+WIDGET-05 en escritorio derivó en la primera pregunta, que solo consultaba por un lote del catálogo. La búsqueda del lote respondió correctamente. El control de salida registró `UNSUPPORTED_AVAILABILITY` y el visitante recibió únicamente el aviso de derivación. Quedaron cero leads, solicitudes y visitas. El borrador descartado queda fuera del informe, por lo que sigue indeterminado si el texto afirmaba disponibilidad o si el detector interpretó una salvedad como afirmación. En móvil, los tres turnos continuaron y el asesor quedó como fuente de precio y disponibilidad. Se conserva el fallo de continuidad y la regla comercial. Las tres pruebas locales de reserva comercial pasaron con 46 aserciones y documentan tanto la respuesta permitida como el bloqueo de afirmaciones de precio o disponibilidad.
+
+El índice de staging de `d9f50c9` contiene 16 recorridos registrados, 15 en revisión y uno fallido. Quedan 378 por ejecutar y 74 fuera del perfil actual. El costo conciliado de los informes de esa revisión suma USD 0,024810. La verificación del panel compartido sigue pendiente de una sesión funcional de asesor. El cierre de EVP-331 requiere además la evaluación integral con Gemini real en local y la calificación humana de ambos entornos.
