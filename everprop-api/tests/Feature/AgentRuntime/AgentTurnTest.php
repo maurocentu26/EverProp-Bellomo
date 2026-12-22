@@ -659,6 +659,47 @@ final class AgentTurnTest extends TestCase
             ->where('event_type', 'CONVERSATION_HANDOFF_REQUESTED')->count());
     }
 
+    #[DataProvider('catalogueVisitClarificationCases')]
+    public function test_catalogue_lookup_asks_for_the_missing_visit_slot_after_rejecting_a_fact(string $message, bool $askForSlot, bool $lookupSucceeds): void
+    {
+        $f = $this->fixture();
+        DB::table('properties')->where('public_id', $f['priced'])->update(['code' => '12']);
+        $this->llm([
+            ScriptedLlm::tool('consultar_propiedad', ['property_id' => $f['priced']]),
+            ScriptedLlm::text('Ese lote mide 473 m².'),
+        ]);
+
+        $this->visitorSays($f, $message);
+
+        $question = '¿Qué día y a qué hora te queda bien la visita?';
+        $reply = last($this->visible($f));
+        if ($askForSlot) {
+            $this->assertSame($question, $reply);
+            $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+            $this->assertSame(['UNSUPPORTED_FACT'], $this->trace($f)['rejected_guard']);
+        } else {
+            $this->assertNotSame($question, $reply);
+            $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        }
+        $this->assertStringNotContainsString('473', $reply);
+        $this->assertSame('consultar_propiedad', $this->trace($f)['tools'][0]['name']);
+        $this->assertSame($lookupSucceeds, $this->trace($f)['tools'][0]['ok']);
+        foreach (['visit_requests', 'visits', 'leads'] as $table) {
+            $this->assertSame(0, DB::table($table)->where('tenant_id', $f['tenant']->id)->count());
+        }
+    }
+
+    /** @return array<string, array{string, bool, bool}> */
+    public static function catalogueVisitClarificationCases(): array
+    {
+        return [
+            'first visit request without a slot' => ['quiero ir a ver el 12', true, true],
+            'explicit slot' => ['quiero ir a ver el 12 mañana a las 10', false, true],
+            'different unit from lookup' => ['quiero ir a ver el 12A', false, false],
+            'generic catalogue question' => ['cuánto mide el 12', false, true],
+        ];
+    }
+
     /** @return array{int, string} */
     private function visitProject(int $tenantId, string $name, bool $visible = true): array
     {

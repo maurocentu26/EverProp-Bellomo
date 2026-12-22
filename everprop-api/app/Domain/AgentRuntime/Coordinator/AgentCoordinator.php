@@ -137,6 +137,7 @@ final class AgentCoordinator
                 $askVisitHour = $trace['tools'] === [] && $this->visitHourPending($context);
                 $fallback = match (true) {
                     $askVisitHour => '¿A qué hora te queda bien la visita?',
+                    ($trace['visit_slot_missing'] ?? false) && $violations === ['UNSUPPORTED_FACT'] => '¿Qué día y a qué hora te queda bien la visita?',
                     in_array('UNSUPPORTED_FACT', $violations, true)
                         && array_diff($violations, ['UNSUPPORTED_FACT', 'UNVERIFIED_PROJECT_CATEGORY', 'UNSUPPORTED_TERM']) === [] => $this->projectComparisonQuestion($context, $trace['facts'] ?? [])
                         ?? (in_array('UNSUPPORTED_TERM', $violations, true) ? null : $this->projectSurfaceReply($context, $trace)),
@@ -527,6 +528,14 @@ final class AgentCoordinator
                 $trace['adjusted'][] = 'STALE_CATALOG_LOOKUP';
 
                 return '¿Querés que busque otras opciones?';
+            }
+
+            // The exact opening request identifies the verified unit and supplies no schedule.
+            $unitCode = preg_quote(trim((string) $unitLookup['code']), '/');
+            if ($previous === '' && $unitCode !== '' && preg_match(
+                '/^\s*(?:quiero|quisiera|me gustar[ií]a)\s+(?:ir\s+a\s+ver|visitar)\s+(?:el|la)\s+'.$unitCode.'\s*[.!?]?\s*$/iu', $query
+            ) === 1) {
+                $trace['visit_slot_missing'] = true;
             }
         }
 
