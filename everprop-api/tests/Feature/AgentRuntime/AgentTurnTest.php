@@ -2418,6 +2418,96 @@ final class AgentTurnTest extends TestCase
         $this->assertStringNotContainsString('Promoción Norte', $llm->calls[2]['system']);
     }
 
+    public function test_expense_frequency_follows_the_current_project_without_losing_explicit_comparisons(): void
+    {
+        $f = $this->fixture();
+        $knowledge = app(KnowledgeService::class);
+        $tenant = (int) $f['tenant']->id;
+        $author = (int) $this->user($f['tenant'], RoleCode::SALES_MANAGER)->id;
+        foreach ([
+            'Expensas Arenales Sintético' => 'En Arenales Sintético las expensas se pagan en forma mensual.',
+            'Expensas Huasi Sintético' => 'En Huasi Sintético las expensas se pagan en forma trimestral.',
+            'Reglamento de expensas' => 'Las expensas cubren los gastos comunes de mantenimiento.',
+        ] as $title => $body) {
+            $id = $knowledge->create($tenant, $author, ['title' => $title, 'body' => $body, 'audience' => 'PUBLIC']);
+            $this->assertTrue($knowledge->approve($tenant, $id, $author));
+        }
+
+        $both = 'En Huasi Sintético las expensas se pagan de forma trimestral y en Arenales Sintético de forma mensual.';
+        $llm = $this->llm([
+            ScriptedLlm::text('¿Qué querés saber de Arenales Sintético?'),
+            ScriptedLlm::text('¿Qué querés saber de Huasi Sintético?'),
+            ScriptedLlm::text($both),
+            ScriptedLlm::text($both),
+            ScriptedLlm::text('Las expensas cubren los gastos comunes de mantenimiento.'),
+            ScriptedLlm::text('En Arenales Sintético las expensas se pagan en forma mensual.'),
+        ]);
+        $this->visitorSays($f, 'quiero saber de Arenales Sintético');
+        $this->visitorSays($f, 'mejor contame de Huasi Sintético');
+        $this->visitorSays($f, '¿cada cuánto se pagan las expensas?');
+
+        $this->assertStringContainsString('Expensas Huasi Sintético', $llm->calls[2]['system']);
+        $this->assertStringContainsString('Reglamento de expensas', $llm->calls[2]['system']);
+        $this->assertStringNotContainsString('Expensas Arenales Sintético', $llm->calls[2]['system']);
+        $answer = (string) last($this->visible($f));
+        $this->assertStringContainsString('Huasi Sintético', $answer);
+        $this->assertStringContainsString('trimestral', $answer);
+        $this->assertStringNotContainsString('Arenales', $answer);
+        $this->assertStringNotContainsString('mensual', $answer);
+        $this->assertContains('PROJECT_EXPENSE_SCHEDULE', $this->trace($f)['adjusted']);
+
+        $this->visitorSays($f, '¿Cada cuánto se pagan las expensas en Huasi Sintético y Arenales Sintético?');
+        $this->assertStringContainsString('Expensas Arenales Sintético', $llm->calls[3]['system']);
+        $this->assertStringContainsString('Expensas Huasi Sintético', $llm->calls[3]['system']);
+        $this->assertSame($both, last($this->visible($f)));
+        $this->visitorSays($f, 'En general, ¿qué son las expensas de un loteo?');
+        $this->assertSame('Las expensas cubren los gastos comunes de mantenimiento.', last($this->visible($f)));
+        $this->visitorSays($f, '¿Y en Arenales Sintético cada cuánto se pagan las expensas?');
+        $this->assertStringNotContainsString('Expensas Huasi Sintético', $llm->calls[5]['system']);
+        $this->assertSame('En Arenales Sintético las expensas se pagan en forma mensual.', last($this->visible($f)));
+        $this->assertArrayNotHasKey('adjusted', $this->trace($f));
+        $this->assertCount(6, $llm->calls);
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $tenant)->count());
+    }
+
+    public function test_expense_scope_uses_project_assignments_and_preserves_qualifications(): void
+    {
+        $f = $this->fixture();
+        $tenant = (int) $f['tenant']->id;
+        $author = (int) $this->user($f['tenant'], RoleCode::SALES_MANAGER)->id;
+        [$huasi] = $this->visitProject($tenant, 'Huasi Sintético');
+        [$arenales] = $this->visitProject($tenant, 'Arenales Sintético');
+        $knowledge = app(KnowledgeService::class);
+        $approve = function (string $title, string $body, ?int $project) use ($knowledge, $tenant, $author): string {
+            $id = $knowledge->create($tenant, $author, ['title' => $title, 'body' => $body, 'project_id' => $project]);
+            $this->assertTrue($knowledge->approve($tenant, $id, $author));
+
+            return $id;
+        };
+        $right = $approve('Frecuencia de pago', 'Las expensas se pagan de forma trimestral.', $huasi);
+        $wrong = $approve('Otro calendario', 'Las expensas se abonan en forma mensual.', $arenales);
+        $general = $approve('Reglamento', 'Las expensas cubren los gastos comunes.', null);
+        $question = '¿Cada cuánto se pagan las expensas?';
+        $previous = 'Quiero saber de Huasi Sintético';
+
+        $scoped = $knowledge->widgetSources($tenant, $question, $previous, 1);
+        $this->assertSame($right.'#0', $scoped['fact']['source_id'] ?? null);
+        $this->assertSame([$right.'#0'], array_column($scoped['sources'], 'source_id'));
+        $generalOnly = $knowledge->widgetSources($tenant, 'En general, ¿qué son las expensas?', $previous, 10);
+        $this->assertSame([$general.'#0'], array_column($generalOnly['sources'], 'source_id'));
+        $comparison = $knowledge->widgetSources($tenant, '¿Cómo se comparan las expensas con Arenales Sintético?', $previous, 10);
+        $this->assertContains($right.'#0', array_column($comparison['sources'], 'source_id'));
+        $this->assertContains($wrong.'#0', array_column($comparison['sources'], 'source_id'));
+        $this->assertNull($comparison['fact']);
+        $this->assertNull($knowledge->widgetSources($tenant, $question.' Y quiero que me llames.', $previous, 10)['fact']);
+        $this->assertNull($knowledge->widgetSources($tenant, $question.str_repeat(' ', 300).'Y quiero que me llames.', $previous, 10)['fact']);
+        $this->assertNull($knowledge->widgetSources($tenant, '¿Cada cuánto se pagan las expensas en El Pinar?', $previous, 10)['fact']);
+
+        $approve('Excepción de frecuencia', 'Las expensas se pagan de forma trimestral. La periodicidad cambia durante el primer año.', $huasi);
+        $this->assertNull($knowledge->widgetSources($tenant, $question, $previous, 10)['fact']);
+    }
+
     /** EVP-114 review: a project named in the follow-up is never displaced by the previous message's project. */
     public function test_a_new_project_in_the_follow_up_outranks_the_previous_topic(): void
     {

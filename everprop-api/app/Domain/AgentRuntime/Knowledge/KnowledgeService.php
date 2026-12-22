@@ -14,10 +14,17 @@ use Normalizer;
  * (ADR D06: lexical over MySQL, no vector store; ranking in PHP, see search()). Only APPROVED, non-revoked, non-expired
  * documents of the run's tenant and audience are retrievable. Promotions are documents with valid_until.
  * Live inventory (prices, availability) never comes from here: it comes from the tools.
+ *
+ * @phpstan-type Source array{source_id: string, title: string, excerpt: string, valid_until: ?string, financing: bool, project_id: ?int}
+ * @phpstan-type Fact array{source_id: string, project: string, period: string}
  */
 final class KnowledgeService
 {
     private const CHUNK_CHARS = 900;
+
+    private const EXPENSE_PERIOD = 'semanal|quincenal|mensual|bimestral|trimestral|cuatrimestral|semestral|anual';
+
+    private const EXPENSE_PAYMENT = 'expensas se (?:pagan|abonan|cobran) (?:en forma |de forma )?';
 
     /** Distinct query terms per search, newest message first: bounds the CPU a visitor can spend. */
     private const MAX_TERMS = 12;
@@ -93,19 +100,37 @@ final class KnowledgeService
      */
     public function search(int $tenantId, string $query, array $audiences = ['PUBLIC'], int $limit = 4, string $previous = ''): array
     {
+        return $this->retrieve($tenantId, $query, $audiences, $limit, $previous, false)['sources'];
+    }
+
+    /** @return array{sources: list<Source>, fact: ?Fact} */
+    public function widgetSources(int $tenantId, string $query, string $previous, int $limit): array
+    {
+        return $this->retrieve($tenantId, $query, ['PUBLIC'], $limit, $previous, self::mentionsExpenses($query));
+    }
+
+    /**
+     * @param  list<string>  $audiences
+     * @return array{sources: list<Source>, fact: ?Fact}
+     */
+    private function retrieve(int $tenantId, string $query, array $audiences, int $limit, string $previous, bool $scopeExpenses): array
+    {
+        $scopeExpenses = $scopeExpenses && mb_strlen($query) <= 300;
+        $previousTopic = mb_strlen($previous) <= 300 ? $previous : '';
         $query = mb_substr($query, 0, 300);
+        $previous = mb_substr($previous, 0, max(0, 300 - mb_strlen($query)));
         $new = $this->terms($query);
-        $old = array_values(array_diff($this->terms(mb_substr($previous, 0, max(0, 300 - mb_strlen($query)))), $new));
+        $old = array_values(array_diff($this->terms($previous), $new));
         // Words naming exactly one project of the tenant ("Huasi Sintético" and "Torre Sintética" share "sintetico").
-        $names = array_count_values(array_merge([], ...DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->pluck('name')
-            ->map(fn ($n): array => array_keys($this->words((string) $n)))->all()));
+        $projects = DB::table('projects')->where('tenant_id', $tenantId)->whereNull('deleted_at')->pluck('name', 'id')->all();
+        $names = array_count_values(array_merge([], ...array_values(array_map(fn ($n): array => array_keys($this->words((string) $n)), $projects))));
         $topics = array_map('strval', array_keys(array_filter($names, fn (int $n): bool => $n === 1)));
         if (array_intersect($new, $topics) !== []) {
             $old = [];
         }
         $terms = array_slice([...$new, ...$old], 0, self::MAX_TERMS);
         if ($terms === []) {
-            return [];
+            return ['sources' => [], 'fact' => null];
         }
         $boost = array_map(fn (string $t): float => match (true) {
             ! in_array($t, $new, true) => 0.5,
@@ -137,12 +162,18 @@ final class KnowledgeService
             ->whereIn('public_id', array_unique(array_column($rows, 'public_id')))
             ->where('status', 'APPROVED')->whereNull('revoked_at')->whereIn('audience', $audiences)
             ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>', now()))
-            ->get(['public_id', 'version', 'body', 'title']) as $document) {
-            $documents[$document->public_id.'#'.$document->version] = KnowledgeSafety::hasInstructions($document->title)
-                ? '' : KnowledgeSafety::evidence($document->body);
+            ->get(['public_id', 'version', 'body', 'title', 'project_id']) as $document) {
+            $documents[$document->public_id.'#'.$document->version] = [
+                'body' => KnowledgeSafety::hasInstructions($document->title) ? '' : KnowledgeSafety::evidence($document->body),
+                'project_id' => $document->project_id,
+            ];
         }
         $rows = array_values(array_filter($rows, function ($r) use ($documents): bool {
-            $safe = $documents[$r->public_id.'#'.$r->version] ?? '';
+            $document = $documents[$r->public_id.'#'.$r->version] ?? null;
+            if ($document === null || $document['project_id'] !== $r->project_id) {
+                return false;
+            }
+            $safe = $document['body'];
             $r->body = KnowledgeSafety::evidence($r->body);
 
             return $r->body !== '' && (str_contains($safe, $r->body)
@@ -175,14 +206,151 @@ final class KnowledgeService
         array_multisort(array_column($rows, 'score'), SORT_DESC, array_column($rows, 'fresh'), SORT_DESC, array_column($rows, 'inHeading'), SORT_DESC,
             array_column($rows, 'public_id'), array_column($rows, 'ordinal'), $rows);
 
-        return array_map(fn ($r) => [
+        $sources = array_map(fn ($r) => [
             'source_id' => $r->public_id.'#'.$r->ordinal,
             'title' => (string) $r->heading,
             'excerpt' => (string) $r->body,
             'valid_until' => $r->valid_until === null ? null : CarbonImmutable::parse($r->valid_until, 'UTC')->toDateString(),
             'financing' => $r->project_id === null ? (bool) $r->financing_general : (bool) $r->assistant_financing_allowed,
             'project_id' => $r->project_id === null ? null : (int) $r->project_id,
-        ], array_slice($rows, 0, $limit));
+        ], $scopeExpenses ? $rows : array_slice($rows, 0, $limit));
+        if (! $scopeExpenses) {
+            return ['sources' => $sources, 'fact' => null];
+        }
+
+        $complete = [];
+        foreach ($rows as $row) {
+            if (trim($row->body) === trim($documents[$row->public_id.'#'.$row->version]['body'])) {
+                $complete[$row->public_id.'#'.$row->ordinal] = true;
+            }
+        }
+        $scope = self::scopeExpenseSources($query, $previousTopic, $sources, $projects, $complete);
+        $sources = array_slice($scope['sources'], 0, $limit);
+        if ($scope['fact'] !== null && ! in_array($scope['fact']['source_id'], array_column($sources, 'source_id'), true)) {
+            $source = array_column($scope['sources'], null, 'source_id')[$scope['fact']['source_id']];
+            $sources = array_slice([$source, ...$sources], 0, $limit);
+        }
+
+        return ['sources' => $sources, 'fact' => $sources === [] ? null : $scope['fact']];
+    }
+
+    private static function mentionsExpenses(string $query): bool
+    {
+        return str_contains(' '.self::plainExpenseText($query).' ', ' expensas ');
+    }
+
+    /**
+     * @param  list<Source>  $sources  approved candidates in relevance order, before the limit
+     * @param  array<int, string>  $projects
+     * @param  array<string, true>  $complete  source ids whose excerpt is the whole approved document
+     * @return array{sources: list<Source>, fact: ?Fact}
+     */
+    private static function scopeExpenseSources(string $query, string $previous, array $sources, array $projects, array $complete): array
+    {
+        $query = self::plainExpenseText($query);
+        $original = ['sources' => $sources, 'fact' => null];
+        if (preg_match('/\b(?:compar\w*|diferencias?|ambos|cada uno|los dos)\b/', $query)) {
+            return $original;
+        }
+
+        $projectNames = array_map(self::plainExpenseText(...), $projects);
+        $labels = $projects === [] ? [] : array_combine($projectNames, array_values($projects));
+        $owners = [];
+        foreach ($sources as $index => $source) {
+            $name = $source['project_id'] === null ? self::legacyExpenseProject($source) : ($projects[$source['project_id']] ?? null);
+            if ($name !== null) {
+                $owners[$index] = self::plainExpenseText($name);
+                $labels[$owners[$index]] ??= $name;
+            }
+        }
+        $mentioned = self::namedExpenseProjects($query, $labels);
+        if ($mentioned === [] && preg_match('/\b(?:en general|por lo general)\b/', $query)) {
+            return ['sources' => array_values(array_diff_key($sources, $owners)), 'fact' => null];
+        }
+
+        $focus = $mentioned === [] ? self::namedExpenseProjects(self::plainExpenseText($previous), $labels) : $mentioned;
+        if (count($focus) !== 1 || count(array_keys($projectNames, $focus[0], true)) > 1) {
+            return $original;
+        }
+        $project = $focus[0];
+        $question = $mentioned === [] ? $query : self::plainExpenseText((string) preg_replace(
+            '/\b(?:en|del?)(?: el proyecto)? '.preg_quote($project, '/').'\b/', '', $query,
+        ));
+        if (! preg_match('/^(?:y )?(?:(?:cada cuanto|con que frecuencia) se (?:pagan|abonan|cobran) las expensas|cual es la periodicidad de las expensas)$/', $question)) {
+            return $original;
+        }
+
+        $scoped = [];
+        $periods = [];
+        foreach ($sources as $index => $source) {
+            $owner = $owners[$index] ?? null;
+            if ($owner !== null && $owner !== $project) {
+                continue;
+            }
+            $scoped[] = $source;
+            if ($owner !== null && self::mentionsExpenses($source['excerpt'])) {
+                $id = $source['source_id'];
+                $periods[$id] = isset($complete[$id]) ? self::expensePeriod($source['excerpt'], $project) : null;
+            }
+        }
+        $period = count(array_unique($periods)) === 1 ? reset($periods) : null;
+
+        return ['sources' => $scoped, 'fact' => is_string($period) ? [
+            'source_id' => (string) array_key_first($periods),
+            'project' => $labels[$project],
+            'period' => $period,
+        ] : null];
+    }
+
+    /** @param Fact $fact */
+    public static function supportsExpenseSchedule(string $text, array $fact): bool
+    {
+        $text = (string) preg_replace('/\[fuente:\s*F\d+\]/i', '', $text);
+        $project = preg_quote(self::plainExpenseText($fact['project']), '/');
+        $period = preg_quote($fact['period'], '/');
+
+        return preg_match('/^en '.$project.' las '.self::EXPENSE_PAYMENT.$period.'(?:mente|es)?$/', self::plainExpenseText($text)) === 1;
+    }
+
+    /** @param Source $source */
+    private static function legacyExpenseProject(array $source): ?string
+    {
+        // A legacy heading is a label, not a catalogue ID or a financing permission.
+        if (! preg_match('/^Expensas (?:de )?([\p{L}\p{N}][\p{L}\p{N} \x27-]{1,80})(?: — .+)?$/iu', $source['title'], $match)) {
+            return null;
+        }
+        $name = trim($match[1]);
+
+        return self::expensePeriod($source['excerpt'], self::plainExpenseText($name), requireName: true) === null ? null : $name;
+    }
+
+    private static function expensePeriod(string $excerpt, string $project, bool $requireName = false): ?string
+    {
+        $prefix = 'en '.preg_quote($project, '/').' ';
+        $prefix = $requireName ? $prefix : '(?:'.$prefix.')?';
+
+        // Only an unqualified statement supports a server reply. Conditions and mixed frequencies stay in the source.
+        return preg_match('/^'.$prefix.'las '.self::EXPENSE_PAYMENT.'('.self::EXPENSE_PERIOD.')(?:mente|es)?$/', self::plainExpenseText($excerpt), $match)
+            ? $match[1] : null;
+    }
+
+    /**
+     * @param  array<array-key, string>  $labels
+     * @return list<string>
+     */
+    private static function namedExpenseProjects(string $text, array $labels): array
+    {
+        return array_values(array_filter(array_map('strval', array_keys($labels)), fn (string $name): bool => self::matchesExpenseProject($text, $name)));
+    }
+
+    private static function matchesExpenseProject(string $text, string $name): bool
+    {
+        return $name !== '' && str_contains(' '.$text.' ', ' '.$name.' ');
+    }
+
+    private static function plainExpenseText(string $text): string
+    {
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($text))));
     }
 
     /** @return list<string> folded query terms (>= 4 chars, deduplicated, in order of appearance) */

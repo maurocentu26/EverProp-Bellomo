@@ -289,8 +289,14 @@ final class AgentCoordinator
         $history = $this->history($context);
         // The client's newest message, and the one before for follow-ups ("¿y en cuotas?"); search weighs them apart.
         [$query, $previous] = $this->clientMessages($context) + ['', ''];
+        $expense = null;
         try {
-            $sources = $this->knowledge->search($context->tenantId, $query, ['PUBLIC'], (int) config('agent.knowledge_top_k'), $previous);
+            $limit = (int) config('agent.knowledge_top_k');
+            if (! $copilot && $channelType === 'WEB_CHAT') {
+                ['sources' => $sources, 'fact' => $expense] = $this->knowledge->widgetSources($context->tenantId, $query, $previous, $limit);
+            } else {
+                $sources = $this->knowledge->search($context->tenantId, $query, ['PUBLIC'], $limit, $previous);
+            }
         } catch (QueryException $error) {
             if ($copilot || $channelType !== 'WEB_CHAT') {
                 throw $error;
@@ -334,7 +340,11 @@ final class AgentCoordinator
                 .'Si ya están, no repitas la pregunta: invocá registrar_contacto con contact_name y contact_phone como campos separados, no solamente en notes o summary. El servidor pide el sí; nunca lo supongas.';
         }
         $pageRead = false;
-        if ($copilot) {
+        if ($expense !== null) {
+            $definitions = [];
+            $system .= "\nLa consulta es sobre la periodicidad de las expensas de un solo proyecto. "
+                .'Respondé solo con el dato aprobado de ese proyecto, sin incorporar calendarios de otros proyectos.';
+        } elseif ($copilot) {
             $definitions = array_values(array_filter($definitions, fn (array $d): bool => in_array($d['name'], self::COPILOT_TOOLS, true)));
         } else {
             $choices = $channelType === 'WEB_CHAT' ? app(WidgetProjectCards::class)->options($context->tenantId) : [];
@@ -372,8 +382,18 @@ final class AgentCoordinator
         }
         $messages = $this->fit($system, $definitions, $history, $maxIn);
 
-        $response = $this->call($context, $system, $messages, $definitions, $maxOut, true, $trace, $usage);
+        $response = $this->call($context, $system, $messages, $definitions, $maxOut, $expense === null, $trace, $usage);
         $toolUses = $response->toolUses();
+        if ($expense !== null) {
+            $text = $this->finalText($response);
+            if ($toolUses === [] && KnowledgeService::supportsExpenseSchedule($text, $expense)) {
+                return $text;
+            }
+            $trace['adjusted'][] = 'PROJECT_EXPENSE_SCHEDULE';
+            $source = array_search($expense['source_id'], $trace['sources'], true);
+
+            return 'En '.$expense['project'].' las expensas se pagan de forma '.$expense['period'].'. [fuente: F'.((int) $source + 1).']';
+        }
         if ($toolUses === []) {
             return $this->finalText($response);
         }
