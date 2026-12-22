@@ -550,6 +550,7 @@ final class AgentTurnTest extends TestCase
         }
     }
 
+    /** @return array<string, array{bool}> */
     public static function visitOpeningStyles(): array
     {
         return ['visit tool' => [false], 'catalogue lookup' => [true]];
@@ -1009,10 +1010,12 @@ final class AgentTurnTest extends TestCase
             $this->assertTrue($commitFailed);
             $this->assertFalse($result['ok']);
             $this->assertSame('DEPENDENCY_UNAVAILABLE', $result['error']['code']);
-            $this->assertFalse($connection->getPdo()?->inTransaction() ?? false);
+            $pdo = $connection->getRawPdo();
+            $this->assertFalse($pdo instanceof \PDO && $pdo->inTransaction());
         } finally {
             // Leave the test database usable even if the regression leaves the PDO transaction open.
-            if ($connection->getPdo()?->inTransaction()) {
+            $pdo = $connection->getRawPdo();
+            if ($pdo instanceof \PDO && $pdo->inTransaction()) {
                 $connection->disconnect();
             }
         }

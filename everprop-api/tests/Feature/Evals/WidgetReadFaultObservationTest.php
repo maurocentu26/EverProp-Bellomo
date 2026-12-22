@@ -18,9 +18,10 @@ final class WidgetReadFaultObservationTest extends TestCase
 
         $this->app->instance('env', 'local');
         config(['services.gemini.railway_environment' => null]);
-        $provider = $this->mock(LlmClient::class);
-        $provider->shouldReceive('provider')->twice()->andReturn('gemini');
-        $provider->shouldReceive('model')->twice()->andReturn('gemini-3.1-flash-lite');
+        $provider = $this->createMock(LlmClient::class);
+        $provider->expects(self::exactly(2))->method('provider')->willReturn('gemini');
+        $provider->expects(self::exactly(2))->method('model')->willReturn('gemini-3.1-flash-lite');
+        $this->app->instance(LlmClient::class, $provider);
 
         $tenant = (new Tenant)->forceFill(['id' => 1, 'slug' => 'e2e-gemini-read-fault']);
         $connection = $this->createStub(Connection::class);
@@ -34,7 +35,7 @@ final class WidgetReadFaultObservationTest extends TestCase
 
         $this->assertSame('REPLIED', WidgetEvalDatabaseFaults::observeReadFailure($tenant, 12, 3, 'FAIL-015', fn () => 'REPLIED'));
 
-        $tenant->settings_json = ['gemini_widget_eval' => ['read_fault' => ['conversation' => 12, 'sequence' => 3, 'failures' => 1]]];
+        $tenant->forceFill(['settings_json' => ['gemini_widget_eval' => ['read_fault' => ['conversation' => 12, 'sequence' => 3, 'failures' => 1]]]]);
         $this->assertSame('SKIPPED_DUPLICATE', WidgetEvalDatabaseFaults::observeReadFailure($tenant, 12, 3, 'FAIL-015', fn () => 'SKIPPED_DUPLICATE'));
     }
 }

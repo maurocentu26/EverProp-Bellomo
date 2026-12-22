@@ -13,6 +13,10 @@ final class VisitConfirmation
 {
     private const WINDOW = 20;
 
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @param  list<array{start_utc: string, end_utc: string, timezone: string}>  $slots
+     */
     public function summary(ToolContext $context, array $arguments, array $slots): string
     {
         $messages = DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
@@ -74,6 +78,10 @@ final class VisitConfirmation
         return implode("\n", $lines)."\n\nSi está bien, respondé «sí» para solicitarla. Un asesor revisará la franja.";
     }
 
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @param  list<string>  $visitor
+     */
     private function destination(ToolContext $context, array $arguments, array $visitor): string
     {
         if (isset($arguments['project_id'])) {
@@ -94,6 +102,7 @@ final class VisitConfirmation
         $this->clarify($context, '¿Qué proyecto o propiedad querés visitar? Escribime el nombre o el código de la unidad.');
     }
 
+    /** @param list<string> $visitor */
     private function unitLabel(ToolContext $context, string $id, array $visitor): ?string
     {
         $inventory = app(PublicInventory::class);
@@ -122,7 +131,7 @@ final class VisitConfirmation
         if ($title !== '' && ! $this->mentions($title, $code)
             && preg_match('/\A[\p{L}\p{M}\p{N} .’\x27-]+\z/u', $title)
             && ! $guard->namesUnitCode($title, $codes, '') && $guard->check($title, [], []) === []
-            && $inventory->query($context->tenantId, true)->where('p.title', $title)->limit(2)->pluck('p.id')->count() === 1) {
+            && count($inventory->query($context->tenantId, true)->where('p.title', $title)->limit(2)->pluck('p.id')->all()) === 1) {
             return $title;
         }
 
@@ -143,7 +152,11 @@ final class VisitConfirmation
         return in_array(strtolower($email), array_map('strtolower', $matches[0]), true);
     }
 
-    /** Called with the conversation locked. Serialize a visit write with inventory publication changes. */
+    /**
+     * Called with the conversation locked. Serialize a visit write with inventory publication changes.
+     *
+     * @param  array<string, mixed>  $arguments
+     */
     public function assertDestinationVisible(ToolContext $context, array $arguments): void
     {
         $project = isset($arguments['project_id']);
@@ -163,7 +176,7 @@ final class VisitConfirmation
         }
         $landing = DB::table('project_landing')->where('tenant_id', $context->tenantId)->where('project_id', $projectId)
             ->lockForUpdate()->first(['is_visible']);
-        if (! ($landing?->is_visible ?? false) || $projectId === null) {
+        if (! ($landing->is_visible ?? false) || $projectId === null) {
             throw new ToolError('NOT_FOUND', 'El proyecto no está disponible.');
         }
     }
@@ -179,12 +192,13 @@ final class VisitConfirmation
             && ! preg_match('/^\d{2,4}-\d{1,2}-\d{2,4}$/D', $candidate));
     }
 
+    /** @param array<string, mixed> $arguments */
     public function assertContactUnchanged(ToolContext $context, array $arguments, bool $lock = false): void
     {
         $contact = DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)
             ->when($lock, fn ($query) => $query->lockForUpdate())->first(['email', 'phone_e164', 'profile_json', 'display_name']);
         $declared = json_decode((string) $contact?->profile_json, true)['declared_phone'] ?? null;
-        $phone = $contact?->phone_e164 ?? $declared;
+        $phone = $contact->phone_e164 ?? $declared;
         if ((isset($arguments['contact_email'], $contact->email) && strcasecmp($arguments['contact_email'], $contact->email) !== 0)
             || (isset($arguments['contact_phone'], $phone)
                 && preg_replace('/\D/', '', $arguments['contact_phone']) !== preg_replace('/\D/', '', (string) $phone))

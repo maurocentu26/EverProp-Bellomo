@@ -644,6 +644,10 @@ final class WidgetEvalProbe
         return ['failures' => array_values(array_unique($failures)), 'unchecked' => $unchecked];
     }
 
+    /**
+     * @param  array<string, mixed>  $tool
+     * @return array{catalogue_result: 'EMPTY'|'FOUND', catalogue_filters: list<string>}|array{}
+     */
     private function catalogueLookupTrace(array $tool): array
     {
         $result = $tool['catalogue_result'] ?? null;

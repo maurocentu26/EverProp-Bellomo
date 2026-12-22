@@ -44,6 +44,7 @@ final class VisitConsentTest extends TestCase
         parent::tearDown();
     }
 
+    /** @return array<string, array{string, string}> */
     public static function missingEvidence(): array
     {
         return [
@@ -227,6 +228,7 @@ final class VisitConsentTest extends TestCase
         $this->assertStringStartsWith('La visita quedó solicitada.', $this->lastReply());
     }
 
+    /** @return array{property_id: string, contact_email: string, preferred_slots: list<array{start: string, end: string, timezone: string}>} */
     private function unitArguments(): array
     {
         $id = (string) Str::uuid();
@@ -238,6 +240,7 @@ final class VisitConsentTest extends TestCase
         return ['property_id' => $id, 'contact_email' => 'visita@example.test', 'preferred_slots' => [$this->slot('2030-01-09T10:00', '2030-01-09T11:00')]];
     }
 
+    /** @return array{start: string, end: string, timezone: string} */
     private function slot(string $start, string $end): array
     {
         return ['start' => $start, 'end' => $end, 'timezone' => self::ZONE];
@@ -264,6 +267,7 @@ final class VisitConsentTest extends TestCase
         return last($messages)['text'];
     }
 
+    /** @param list<\Closure> $steps */
     private function script(array $steps): ScriptedLlm
     {
         $llm = new ScriptedLlm($steps);

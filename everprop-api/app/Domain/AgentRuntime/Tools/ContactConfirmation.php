@@ -272,7 +272,11 @@ final class ContactConfirmation
         });
     }
 
-    /** Recheck under the conversation lock in ToolExecutions::once, before any visit effect. */
+    /**
+     * Recheck under the conversation lock in ToolExecutions::once, before any visit effect.
+     *
+     * @param  array<string, mixed>  $arguments
+     */
     public function assertVisitConfirmed(ToolContext $context, array $arguments): void
     {
         $session = $this->session($context)->lockForUpdate()->first(['state_json']);
