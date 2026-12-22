@@ -225,19 +225,22 @@ test("a derived release remeasures space for the compact database and its exact 
   assert.ok(data.indexOf("SELECT @@innodb_redo_log_capacity") < data.indexOf('mv -- "$selection"'));
 });
 
-test("reusing the private database allows only the visit gateway and tests to change in the release sources", (t) => {
+const reuseCompatibility = fileURLToPath(new URL("./staging-gemini-reuse-compatibility.sh", import.meta.url));
+
+test("ordinary database reuse permits tests and the visit gateway in the release sources", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-reuse-paths-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
-  const gate = workflow.match(/git diff --quiet --no-ext-diff "\$QA_REUSE_DATA_FROM" "\$GITHUB_SHA" -- ([\s\S]+?)\|\|/)?.[1];
-  assert.ok(gate);
+  assert.match(workflow, /staging-gemini-reuse-compatibility\.sh "\$QA_REUSE_DATA_FROM" "\$GITHUB_SHA"/);
   const git = (...args) => {
-    const result = spawnSync("git", args, { cwd: directory, encoding: "utf8" });
+    const result = spawnSync("git", ["-c", "user.name=QA", "-c", "user.email=qa@example.invalid", ...args], {
+      cwd: directory, encoding: "utf8",
+    });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
   git("init", "--quiet");
-  const empty = git("write-tree");
+  const empty = git("commit-tree", git("write-tree"), "-m", "Source");
   for (const [filename, status] of [
     ["everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php", 0],
     ["everprop-api/tests/e2e/gemini-widget.mjs", 0],
@@ -252,16 +255,64 @@ test("reusing the private database allows only the visit gateway and tests to ch
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "changed\n");
     git("add", "--", filename);
-    const candidate = git("write-tree");
-    const result = spawnSync("bash", ["-c", `git diff --quiet --no-ext-diff "$1" "$2" -- ${gate}`, "guard", empty, candidate], {
+    const candidate = git("commit-tree", git("write-tree"), "-p", empty, "-m", "Candidate");
+    const result = spawnSync("bash", [reuseCompatibility, empty, candidate], {
       cwd: directory, encoding: "utf8",
     });
     assert.equal(result.status, status, `${filename}: ${result.stderr}`);
+    assert.equal(result.stdout, "");
     git("rm", "--quiet", "--cached", "--", filename);
   }
 });
 
-function checkActivation(t, { reuse, success = false }) {
+test("CRM-029 reuse binds the reviewed release sources to one runtime and database", (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-reviewed-reuse-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const repository = fileURLToPath(new URL("../../", import.meta.url));
+  const source = "81217d0b27853eae6d5cd025116f8c3448c926f4";
+  const fix = "f948affc6e7338ae426f08a4b814a35e4ca51f78";
+  const expectedDatabase = "cf8a2f5f617d7c66652da653dc064c904ea7f065";
+  for (const revision of [source, fix]) {
+    const result = spawnSync("git", ["cat-file", "-e", revision + "^{commit}"], { cwd: repository });
+    if (result.status !== 0) {
+      t.skip("The two reviewed release commits are required in the checkout.");
+      return;
+    }
+  }
+  const checkout = spawnSync("git", ["clone", "--shared", "--no-checkout", "--quiet", repository, directory], { encoding: "utf8" });
+  assert.equal(checkout.status, 0, checkout.stderr);
+  const git = (...args) => {
+    const result = spawnSync("git", ["-c", "user.name=QA", "-c", "user.email=qa@example.invalid", ...args], {
+      cwd: directory, encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const check = (origin, revision) => spawnSync("bash", [reuseCompatibility, origin, revision], {
+    cwd: directory, encoding: "utf8",
+  });
+  assert.equal(check(source, fix).status, 0);
+  assert.equal(check(source, fix).stdout.trim(), expectedDatabase);
+  assert.equal(check(git("rev-parse", source + "^"), fix).status, 1);
+  for (const [file, expected] of [
+    ["everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php", 1],
+    ["everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php", 1],
+    ["everprop-api/composer.lock", 1],
+    ["everprop-public/package-lock.json", 1],
+    ["deploy/vps/staging-gemini-data-grant.sql", 1],
+    ["everprop-api/tests/e2e/gemini-widget.mjs", 0],
+  ]) {
+    git("read-tree", fix);
+    const changed = git("rev-parse", fix + ":docs/tickets/EVP-331-evaluacion-gemini-widget.md");
+    git("update-index", "--cacheinfo", "100644," + changed + "," + file);
+    const candidate = git("commit-tree", git("write-tree"), "-p", fix, "-m", "Other change");
+    const result = check(source, candidate);
+    assert.equal(result.status, expected, file);
+    assert.equal(result.stdout.trim(), expected === 0 ? expectedDatabase : "", file);
+  }
+});
+
+function checkActivation(t, { reuse, success = false, pin = "" }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-recover-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const previous = "c".repeat(40);
@@ -357,12 +408,21 @@ esac
 `, { mode: 0o700 });
   const schemaHash = spawnSync("sha256sum", [schema], { encoding: "utf8" }).stdout.split(" ")[0];
   const result = spawnSync("bash", [path.join(dir, "staging-gemini-activate.sh"), schema,
-    schemaHash, release, image, image, ...(reuse ? [previous] : [])], {
+    schemaHash, release, image, image, ...(reuse ? [previous] : []),
+    ...(pin ? [pin === "correct" ? previous : "a".repeat(40)] : [])], {
     env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, DEPLOY_ENV: "staging",
       E2E_GEMINI_DATA_DIR: state, QA_TEST_DIR: dir, QA_TEST_PREVIOUS: previous, QA_TEST_IMAGE: image,
       QA_TEST_FINGERPRINT: fingerprint, QA_TEST_REUSE: String(reuse), QA_TEST_SUCCESS: String(success),
       QA_TEST_RELEASE: release }, encoding: "utf8",
   });
+  if (pin === "wrong") {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /no coincide la base física de QA esperada/);
+    assert.equal(fs.readFileSync(path.join(runtime, "runtime.env"), "utf8"), "ORIGINAL_RUNTIME_CONFIGURATION\n");
+    assert.equal(fs.existsSync(path.join(dir, "restored")), false);
+    assert.equal(fs.readdirSync(runtime).some((name) => name.startsWith(".pre-activation.")), false);
+    return;
+  }
   assert.equal(result.status, success ? 0 : 42, result.stderr);
   if (success) {
     assert.match(result.stdout, new RegExp("reused database_revision=" + previous + " runtime_revision=" + release));
@@ -379,6 +439,8 @@ esac
 test("a failed derived runtime reopens the previous private volume and configuration", (t) => checkActivation(t, { reuse: false }));
 test("a failed runtime with reused data restores the app without restarting MySQL", (t) => checkActivation(t, { reuse: true }));
 test("a compatible runtime keeps the physical database revision and fingerprint", (t) => checkActivation(t, { reuse: true, success: true }));
+test("a CRM-029 activation accepts the pinned database", (t) => checkActivation(t, { reuse: true, success: true, pin: "correct" }));
+test("a CRM-029 activation rejects a different database before touching the runtime", (t) => checkActivation(t, { reuse: true, pin: "wrong" }));
 
 test("the patch contains only the three approved PHP files and rejects changed panel inputs", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-reuse-source-"));

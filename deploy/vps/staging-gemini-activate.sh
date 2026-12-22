@@ -4,9 +4,11 @@ umask 077
 
 die() { printf 'ERROR [staging QA activation]: %s\n' "$*" >&2; exit 1; }
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
-[[ ${DEPLOY_ENV:-} == staging && ( $# == 5 || $# == 6 ) && $3 =~ ^[a-f0-9]{40}$ ]] || die 'se requiere staging y una release derivada'
+[[ ${DEPLOY_ENV:-} == staging && ( $# == 5 || $# == 6 || $# == 7 ) && $3 =~ ^[a-f0-9]{40}$ ]] || die 'se requiere staging y una release derivada'
 reuse_from=${6:-}
 [[ -z $reuse_from || $reuse_from =~ ^[a-f0-9]{40}$ ]] || die 'revisión de origen inválida'
+pinned_database=${7:-}
+[[ $# != 7 || ( -n $reuse_from && $pinned_database =~ ^[a-f0-9]{40}$ ) ]] || die 'revisión física esperada inválida'
 kit=$(cd "$(dirname "$0")" && pwd)
 state=${E2E_GEMINI_DATA_DIR:-/opt/everprop-staging/gemini-qa-data}
 [[ $state == /* && -d $state && ! -L $state && -O $state && $(stat -c %a -- "$state") == 700 ]] || die 'directorio de QA inválido'
@@ -18,6 +20,7 @@ active="$state/database-active"
 [[ -f $active && ! -L $active && -O $active && $(stat -c %a -- "$active") == 600 ]] || die 'falta la referencia privada anterior'
 database_revision=$(cat "$active")
 [[ $database_revision =~ ^[a-f0-9]{40}$ ]] || die 'revisión física de MySQL inválida'
+[[ -z $pinned_database || $database_revision == "$pinned_database" ]] || die 'no coincide la base física de QA esperada'
 runtime_dir="$state/runtime"
 data_dir="$state/database-$database_revision"
 data_project=everprop-staging-e2e-data

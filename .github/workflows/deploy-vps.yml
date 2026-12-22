@@ -346,11 +346,12 @@ jobs:
             git fetch --no-tags --deepen=64 origin "$GITHUB_SHA"
             bash deploy/vps/staging-gemini-reuse-source.sh "$QA_RELEASE_BASE" "$GITHUB_SHA" /tmp/artifacts/qa-patch.tar
             if [[ -n "$QA_REUSE_DATA_FROM" ]]; then
-              git merge-base --is-ancestor "$QA_REUSE_DATA_FROM" "$GITHUB_SHA"
-              git diff --quiet --no-ext-diff "$QA_REUSE_DATA_FROM" "$GITHUB_SHA" -- everprop-api everprop-public \
-                'deploy/vps/staging-gemini-data*' deploy/vps/staging-gemini-schema.sh ':(exclude)everprop-api/tests' \
-                ':(exclude,top,literal)everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php' || \
-                { echo '::error::Reutilizar datos admite pruebas y ToolGateway con el mismo esquema.'; exit 1; }
+              pinned_database=$(bash deploy/vps/staging-gemini-reuse-compatibility.sh "$QA_REUSE_DATA_FROM" "$GITHUB_SHA") || \
+                { echo '::error::Los fuentes de la candidata no permiten reutilizar la base de QA.'; exit 1; }
+              if [[ -n "$pinned_database" ]]; then
+                [[ "$pinned_database" =~ ^[a-f0-9]{40}$ ]] || exit 1
+                printf 'QA_REUSE_PINNED_DATABASE=%s\n' "$pinned_database" >> "$GITHUB_ENV"
+              fi
             fi
           elif [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
             if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then
@@ -503,6 +504,10 @@ jobs:
                   if [[ -n "$QA_REUSE_DATA_FROM" ]]; then
                     remaining_bytes=$((widget_scratch_bytes + 32 * 1024 * 1024))
                     ARGS="$ARGS $QA_REUSE_DATA_FROM"
+                    if [[ -n "${QA_REUSE_PINNED_DATABASE:-}" ]]; then
+                      [[ "$QA_REUSE_PINNED_DATABASE" =~ ^[a-f0-9]{40}$ ]] || exit 1
+                      ARGS="$ARGS $QA_REUSE_PINNED_DATABASE"
+                    fi
                   fi
                   ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $widget_artifact_bytes $remaining_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}' '$browser_digest'" \
                     < deploy/vps/staging-gemini-release-capacity.sh
