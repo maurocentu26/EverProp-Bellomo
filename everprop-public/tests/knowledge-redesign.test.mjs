@@ -7,7 +7,7 @@ const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 const compile = path => ts.transpileModule(read(path), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const nodes = tree => !tree || typeof tree !== 'object' ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)];
 const text = tree => tree == null ? '' : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : Array.isArray(tree) ? tree.map(text).join('') : text(tree.props?.children);
-function page({mock=true,role='READ_ONLY',advisor=false,fail=false}={}) {
+function page({mock=true,role='READ_ONLY',advisor=false,fail=false,projects=[]}={}) {
  const sample={exports:{}};vm.runInNewContext(compile('../src/data/knowledge-sample.ts'),sample);
  const state=[],effects=[],calls=[];let cursor=0;
  const jsx=(type,props)=>typeof type==='function'?type(props):({type,props});
@@ -17,7 +17,7 @@ function page({mock=true,role='READ_ONLY',advisor=false,fail=false}={}) {
   if(name==='@/lib/data-mode')return {isMockDataMode:mock};
   if(name==='@/hooks/use-current-session')return {useCurrentSession:()=>({user:{apiRole:role},isAdvisor:advisor})};
   if(name==='@/data/knowledge-sample')return sample.exports;
-  if(name==='@/lib/assistant-api')return {async listKnowledge(){calls.push('list');if(fail)throw Error();return {data:sample.exports.knowledgeSample};},async approveKnowledge(id){calls.push(['approve',id]);},async revokeKnowledge(id){calls.push(['revoke',id]);},async createKnowledge(data){calls.push(['create',data]);}};
+  if(name==='@/lib/assistant-api')return {async listKnowledge(){calls.push('list');if(fail)throw Error();return {data:sample.exports.knowledgeSample};},async listKnowledgeProjects(){return {data:projects};},async assignKnowledgeProject(id,scope){calls.push(['scope',id,scope]);},async approveKnowledge(id){calls.push(['approve',id]);},async revokeKnowledge(id){calls.push(['revoke',id]);},async createKnowledge(data){calls.push(['create',data]);}};
   if(name==='sonner')return {toast:{success(){},error(){}}};
   return new Proxy({}, {get:(_,key)=>key});
  }};
@@ -44,6 +44,24 @@ test('EVP-77 publish/archive require panel confirmation; cancelling does not mut
  assert.equal(p.calls.length,1);button(tree,'Cancelar').props.onClick();assert.equal(p.calls.length,1);
  button(p.render(),'Publicar').props.onClick();button(p.render(),'Confirmar').props.onClick();for(let i=0;i<12;i++)await Promise.resolve();assert.equal(p.calls[1][0],'approve');
  button(p.render(),'Archivar').props.onClick();assert.match(text(p.render()),/¿Archivar este documento\?/);button(p.render(),'Confirmar').props.onClick();for(let i=0;i<12;i++)await Promise.resolve();assert.equal(p.calls.at(-2)[0],'revoke');
+});
+test('EVP-261 each document offers every scope and saves the chosen one',async()=>{
+ const projects=[{id:'p1',name:'Valle Verde',financing_allowed:true},{id:'p2',name:'El Rocío',financing_allowed:false}];
+ const p=page({mock:false,role:'TENANT_ADMIN',projects});p.render();await p.load();const doc=p.state[0].find(d=>d.status==='DRAFT');
+ const select=()=>nodes(p.render()).find(n=>n.type==='select'&&n.props.id===`project-${doc.id}`);
+ const options=()=>nodes(select()).filter(n=>n.type==='option').map(n=>[n.props.value,text(n)]);
+ const scopes=[['','General (sin financiación)'],['general-financing','Condiciones generales de financiación'],['p1','Valle Verde'],['p2','El Rocío']];
+ assert.deepEqual(options(),scopes);
+ for(const [value,scope] of [['p2',{project_id:'p2',financing_general:false}],['general-financing',{project_id:null,financing_general:true}],['',{project_id:null,financing_general:false}]]){
+  select().props.onChange({target:{value}});for(let i=0;i<12;i++)await Promise.resolve();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.filter(c=>c[0]==='scope').at(-1))),['scope',doc.id,scope]);
+ }
+ const saved=()=>p.calls.filter(c=>c[0]==='scope').length,before=saved();p.state[0].find(d=>d.id===doc.id).status='APPROVED';
+ select().props.onChange({target:{value:'p1'}});assert.match(text(p.render()),/¿Cambiar el proyecto de este documento\?.*Vuelve a borrador/);
+ button(p.render(),'Cancelar').props.onClick();assert.equal(saved(),before);
+ select().props.onChange({target:{value:'p1'}});button(p.render(),'Confirmar').props.onClick();for(let i=0;i<12;i++)await Promise.resolve();assert.equal(saved(),before+1);
+ p.state[0].find(d=>d.id===doc.id).project={id:'gone',name:'Proyecto borrado'};
+ assert.equal(select().props.value,'gone');assert.deepEqual(options(),[['gone','Proyecto borrado'],...scopes]);
 });
 test('EVP-77 document body is a text child, never interpreted as HTML',async()=>{
  const p=page();p.render();await p.load();const payload='<img src=x onerror=alert(1)>';p.state[0][0].body=payload;const tree=p.render();
