@@ -72,10 +72,8 @@ final class CommercialStatisticsTable
             ->when($projectIds !== null, fn (Builder $query) => $query->whereIn('li.project_id', $projectIds));
 
         $newLeads = (clone $assignedLeads)->where('l.created_at', '>=', $from)->where('l.created_at', '<', $to)
-            ->select(['l.assigned_user_id', 'l.created_at', 'l.source_channel']);
-        if ($projectIds !== null || ! $interestsAvailable) {
-            $newLeads->selectSub($visibleLinks, 'linked_project');
-        }
+            ->select(['l.assigned_user_id', 'l.created_at', 'l.source_channel'])
+            ->selectSub($visibleLinks, 'linked_project');
         if ($interestsAvailable) {
             $newLeads->selectSub($visibleInterests, 'interest_project');
         }
