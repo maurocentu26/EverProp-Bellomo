@@ -428,6 +428,8 @@ final class AgentTurnTest extends TestCase
             'unit title in project field' => ['title', true],
             'parent by name' => ['parentName', true],
             'parent by id' => ['parentId', true],
+            'visitor named a numeric unit code' => ['numericUnit', true],
+            'visitor named the project and a calendar date' => ['projectDate', false],
             'unrelated project with the unit title' => ['homonym', false],
             'visitor named only the homonymous parent' => ['projectOnly', false],
             'another unit with the same title' => ['duplicateTitle', false],
@@ -442,9 +444,11 @@ final class AgentTurnTest extends TestCase
         $tenant = (int) $f['tenant']->id;
         $title = 'Casa del Mirador';
         [$parentId, $parent] = $this->visitProject($tenant, $variant === 'projectOnly' ? $title : 'Barrio Los Álamos');
+        $unitCode = in_array($variant, ['numericUnit', 'projectDate'], true) ? '12' : 'L-101';
         $properties = DB::table('properties')->where('tenant_id', $tenant);
         (clone $properties)->where('public_id', $f['priced'])->update([
-            'project_id' => $parentId, 'title' => $title, 'status' => $variant === 'withdrawn' ? 'SOLD' : 'AVAILABLE',
+            'project_id' => $parentId, 'title' => $title, 'code' => $unitCode,
+            'status' => $variant === 'withdrawn' ? 'SOLD' : 'AVAILABLE',
         ]);
         if ($variant === 'homonym') {
             $this->visitProject($tenant, $title);
@@ -453,14 +457,18 @@ final class AgentTurnTest extends TestCase
             (clone $properties)->where('public_id', $f['no_price'])->update(['title' => $title]);
         }
         $target = match ($variant) {
-            'parentName' => ['project' => 'Barrio Los Álamos', 'unit_code' => 'L-101'],
+            'parentName', 'numericUnit', 'projectDate' => ['project' => 'Barrio Los Álamos', 'unit_code' => $unitCode],
             'parentId', 'projectOnly' => ['project_id' => strtoupper($parent), 'property_id' => strtoupper($f['priced'])],
             default => ['project' => $title, 'unit_code' => 'L-101'],
         };
         $llm = $this->llm([ScriptedLlm::tool('solicitar_visita', $target + [
             'preferred_slots' => [$this->visitSlot()], 'contact_email' => 'visitor@example.test',
         ])]);
-        $destination = $variant === 'projectOnly' ? $title : 'el lote L-101, '.$title;
+        $destination = match ($variant) {
+            'projectOnly' => $title,
+            'projectDate' => 'Barrio Los Álamos el 12/01',
+            default => 'el lote '.$unitCode.', '.$title,
+        };
         $this->visitorSays($f, 'Quiero visitar '.$destination.' mañana a las 10. Mi correo es visitor@example.test.');
 
         $summary = last($this->visible($f));

@@ -339,10 +339,16 @@ final class ToolGateway
         $unit = $this->propertyReference($context, $arguments);
         $property = $this->inventory->find($context->tenantId, $unit['property_id'], true);
         $code = trim((string) ($property->code ?? ''));
+        if ($property === null || $code === '') {
+            return null;
+        }
         $visitor = $this->visitorMessage($context);
-        // A project's name alone cannot authorize a visit to a unit with the same title.
-        if ($property === null || $code === '' || $visitor === null
-            || ! preg_match('/(?<![\p{L}\p{N}-])'.preg_quote($code, '/').'(?![\p{L}\p{N}-])/iu', $visitor)) {
+        $codePattern = preg_quote($code, '/');
+        // A bare number can belong to a date, time, or contact rather than the requested unit.
+        if (ctype_digit($code)) {
+            $codePattern = '(?:lote|unidad|terreno|departamento|depto|c[oó]digo)\s+'.$codePattern;
+        }
+        if ($visitor === null || ! preg_match('/(?<![\p{L}\p{N}\/-])'.$codePattern.'(?![\p{L}\p{N}\/:\-])/iu', $visitor)) {
             return null;
         }
 
