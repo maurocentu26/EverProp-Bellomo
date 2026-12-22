@@ -265,14 +265,16 @@ test("ordinary database reuse permits tests and the visit gateway in the release
   }
 });
 
-test("CRM-029 reuse binds the reviewed release sources to one runtime and database", (t) => {
+test("reviewed application changes bind each release to its runtime and database", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-qa-reviewed-reuse-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const repository = fileURLToPath(new URL("../../", import.meta.url));
   const source = "cff948c0f7dd8d887f4599f464254f2600e16182";
   const fix = "091d55cf6d904f8be265beb9ab08aff47edaccaa";
+  const qualificationSource = "fcfff8041b2c06e83e23030e7d9d52d9cb7d2221";
+  const qualificationFix = "4eae50bb96f66aba6942624526a33b1578445b9f";
   const expectedDatabase = "cf8a2f5f617d7c66652da653dc064c904ea7f065";
-  for (const revision of [source, fix]) {
+  for (const revision of [source, fix, qualificationSource, qualificationFix]) {
     const result = spawnSync("git", ["cat-file", "-e", revision + "^{commit}"], { cwd: repository });
     if (result.status !== 0) {
       t.skip("The two reviewed release commits are required in the checkout.");
@@ -294,6 +296,9 @@ test("CRM-029 reuse binds the reviewed release sources to one runtime and databa
   assert.equal(check(source, fix).status, 0);
   assert.equal(check(source, fix).stdout.trim(), expectedDatabase);
   assert.equal(check(git("rev-parse", source + "^"), fix).status, 1);
+  assert.equal(check(qualificationSource, qualificationFix).status, 0);
+  assert.equal(check(qualificationSource, qualificationFix).stdout.trim(), expectedDatabase);
+  assert.equal(check(source, qualificationFix).status, 1);
   for (const [file, expected] of [
     ["everprop-api/app/Domain/AgentRuntime/Coordinator/AgentCoordinator.php", 1],
     ["everprop-api/app/Domain/AgentRuntime/Tools/ToolGateway.php", 1],
@@ -302,13 +307,15 @@ test("CRM-029 reuse binds the reviewed release sources to one runtime and databa
     ["deploy/vps/staging-gemini-data-grant.sql", 1],
     ["everprop-api/tests/e2e/gemini-widget.mjs", 0],
   ]) {
-    git("read-tree", fix);
-    const changed = git("rev-parse", fix + ":docs/tickets/EVP-331-evaluacion-gemini-widget.md");
-    git("update-index", "--cacheinfo", "100644," + changed + "," + file);
-    const candidate = git("commit-tree", git("write-tree"), "-p", fix, "-m", "Other change");
-    const result = check(source, candidate);
-    assert.equal(result.status, expected, file);
-    assert.equal(result.stdout.trim(), expected === 0 ? expectedDatabase : "", file);
+    for (const [runtime, reviewedFix] of [[source, fix], [qualificationSource, qualificationFix]]) {
+      git("read-tree", reviewedFix);
+      const changed = git("rev-parse", reviewedFix + ":docs/tickets/EVP-331-evaluacion-gemini-widget.md");
+      git("update-index", "--cacheinfo", "100644," + changed + "," + file);
+      const candidate = git("commit-tree", git("write-tree"), "-p", reviewedFix, "-m", "Other change");
+      const result = check(runtime, candidate);
+      assert.equal(result.status, expected, file);
+      assert.equal(result.stdout.trim(), expected === 0 ? expectedDatabase : "", file);
+    }
   }
 });
 

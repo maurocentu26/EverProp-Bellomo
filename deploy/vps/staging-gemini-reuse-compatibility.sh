@@ -12,10 +12,12 @@ if git diff --quiet --no-ext-diff "$previous" "$release" -- "${protected[@]}" \
     exit 0
 fi
 
-# Reuse only for the reviewed CRM-029 source tree and its known active QA pair.
-reviewed_runtime=cff948c0f7dd8d887f4599f464254f2600e16182
-reviewed_fix=091d55cf6d904f8be265beb9ab08aff47edaccaa
-[[ $previous == "$reviewed_runtime" ]] || exit 1
+# Reviewed application-only updates may reuse this exact private QA database.
+case "$previous" in
+    cff948c0f7dd8d887f4599f464254f2600e16182) reviewed_fix=091d55cf6d904f8be265beb9ab08aff47edaccaa ;;
+    fcfff8041b2c06e83e23030e7d9d52d9cb7d2221) reviewed_fix=4eae50bb96f66aba6942624526a33b1578445b9f ;;
+    *) exit 1 ;;
+esac
 git merge-base --is-ancestor "$reviewed_fix" "$release"
 git diff --quiet --no-ext-diff "$reviewed_fix" "$release" -- "${protected[@]}"
 printf '%s\n' cf8a2f5f617d7c66652da653dc064c904ea7f065
