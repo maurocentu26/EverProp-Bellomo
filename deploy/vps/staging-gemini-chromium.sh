@@ -2,11 +2,12 @@
 
 # Shared browser configuration for the HTTPS check and widget run.
 configure_staging_qa_chromium() {
-    local browser_kit=$1 network=$2 certificate=$3 digest
+    local browser_kit=$1 network=$2 certificate=$3 cached_only=${4:-false} digest
     digest=$(sha256sum "$browser_kit/staging-gemini-browser.Dockerfile")
     digest=${digest%% *}
     qa_browser_image="everprop-staging-e2e-browser:${digest:0:16}"
     if ! docker_local image inspect "$qa_browser_image" >/dev/null 2>&1; then
+        [[ $cached_only != true ]] || die 'no está cargada la imagen del navegador que aprobó el chequeo de capacidad'
         timeout 300s docker --host unix:///var/run/docker.sock build \
             --label "everprop.qa.browser.dockerfile=$digest" -t "$qa_browser_image" - \
             < "$browser_kit/staging-gemini-browser.Dockerfile"

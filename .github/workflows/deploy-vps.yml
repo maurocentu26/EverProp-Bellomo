@@ -376,24 +376,37 @@ jobs:
             printf '%s\n' 'QA' | bash deploy/vps/staging-gemini-review-cms.sh /tmp/artifacts/review-recipient.pem >/dev/null
           fi
 
-          if [ "$ACTION" = "qa-release" ]; then
+          if [ "$ACTION" = "qa-release" ] || [ "$ACTION" = "qa-widget" ]; then
             set -o pipefail
             [[ "$QA_RELEASE_RESERVE_BYTES" =~ ^[1-9][0-9]{0,14}$ ]] ||
               { echo '::error::Falta la reserva de espacio verificada para el QA de staging.'; exit 1; }
             [[ -z "$QA_RELEASE_CONTAINERD_ROOT" || "$QA_RELEASE_CONTAINERD_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ ]] ||
               { echo '::error::Ruta de almacenamiento de QA inválida.'; exit 1; }
-            # QA images go straight to Docker. Only the kit and schema are stored as files on the host.
-            artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-schema.sql | awk '{n+=$1} END {printf "%.0f", n}')
-            if [[ -n "$QA_RELEASE_BASE" ]]; then
-              artifact_bytes=$((artifact_bytes + $(stat -c %s /tmp/artifacts/qa-patch.tar)))
-              # A <=1 MiB context produces one API layer and panel metadata. Reserve 64 MiB for Docker's writes.
-              image_bytes=$((64 * 1024 * 1024))
+            browser_check=""
+            if [ "$ACTION" = "qa-widget" ]; then
+              artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-source.pack | awk '{n+=$1} END {printf "%.0f", n}')
+              # One allocation bound for Git objects and another for the checkout. The allowance covers the
+              # Node/Playwright copy (137 MiB in the paired image), screenshots, database growth and scratch.
+              checkout_bytes=$(git ls-tree -rl "$QA_WIDGET_REVISION" | awk '$2=="blob" && $4~/^[0-9]+$/ {n+=4096*(int(($4+4095)/4096)+1)} END {printf "%.0f", n}')
+              [[ "$checkout_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+              image_bytes=$((2 * checkout_bytes + 224 * 1024 * 1024))
+              browser_digest=$(sha256sum deploy/vps/staging-gemini-browser.Dockerfile | cut -d ' ' -f1)
+              [[ "$browser_digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
+              browser_check=" '$browser_digest'"
             else
-              image_bytes=$(python3 deploy/vps/staging-gemini-image-bytes.py \
-                "/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz")
+              # QA images go straight to Docker. Only the kit and schema are stored as files on the host.
+              artifact_bytes=$(stat -c %s /tmp/artifacts/kit.tar /tmp/artifacts/qa-schema.sql | awk '{n+=$1} END {printf "%.0f", n}')
+              if [[ -n "$QA_RELEASE_BASE" ]]; then
+                artifact_bytes=$((artifact_bytes + $(stat -c %s /tmp/artifacts/qa-patch.tar)))
+                # A <=1 MiB context produces one API layer and panel metadata. Reserve 64 MiB for Docker's writes.
+                image_bytes=$((64 * 1024 * 1024))
+              else
+                image_bytes=$(python3 deploy/vps/staging-gemini-image-bytes.py \
+                  "/tmp/artifacts/img-api-${SHA}.tar.gz" "/tmp/artifacts/img-panel-${SHA}.tar.gz")
+              fi
             fi
             [[ "$artifact_bytes" =~ ^[1-9][0-9]{0,14}$ && "$image_bytes" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
-            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}'" \
+            ssh "${SSH_OPTS[@]}" "$DEST" "sudo -n setsid --wait env DEPLOY_ENV=staging bash -s -- $artifact_bytes $image_bytes $QA_RELEASE_RESERVE_BYTES /opt/everprop-staging '${QA_RELEASE_CONTAINERD_ROOT}'$browser_check" \
               < deploy/vps/staging-gemini-release-capacity.sh
           fi
 

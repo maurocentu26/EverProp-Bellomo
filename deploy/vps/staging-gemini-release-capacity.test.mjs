@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const script = fileURLToPath(new URL("./staging-gemini-release-capacity.sh", import.meta.url));
 const reuseSource = fileURLToPath(new URL("./staging-gemini-reuse-source.sh", import.meta.url));
 
-function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker = false, containerd = false } = {}) {
+function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker = false, containerd = false, browser = "", browserUnavailable = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "everprop-release-capacity-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const staging = path.join(dir, "staging");
@@ -23,6 +23,13 @@ function check(t, { reserve = "300", driver = "overlay2", tight = "", noDocker =
   fs.writeFileSync(calls, "");
   fs.writeFileSync(path.join(dir, "docker"), `#!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1 $2 $3 $4" == '--host unix:///var/run/docker.sock image inspect' ]]; then
+  printf 'browser inspect\\n' >> "$QA_TEST_CALLS"
+  [[ "$QA_TEST_BROWSER_UNAVAILABLE" == false ]] || exit 1
+  [[ "\${*: -1}" == "everprop-staging-e2e-browser:\${QA_TEST_BROWSER:0:16}" ]]
+  printf '%s|node\\n' "$QA_TEST_BROWSER"
+  exit
+fi
 [[ "$*" == "--host unix:///var/run/docker.sock info --format {{.DockerRootDir}}|{{.Driver}}" ]]
 printf 'docker info\\n' >> "$QA_TEST_CALLS"
 [[ "$QA_TEST_NO_DOCKER" == false ]] || exit 1
@@ -39,9 +46,10 @@ else
     printf 'Avail\\n600\\n'
 fi
 `, { mode: 0o700 });
-  const result = spawnSync("bash", [script, "100", "200", reserve, staging, containerd ? containerdPath : ""], {
+  const result = spawnSync("bash", [script, "100", "200", reserve, staging, containerd ? containerdPath : "", ...(browser ? [browser] : [])], {
     env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, DEPLOY_ENV: "staging",
-      QA_TEST_CALLS: calls, QA_TEST_DOCKER: docker, QA_TEST_DRIVER: driver, QA_TEST_TIGHT: tight, QA_TEST_NO_DOCKER: String(noDocker) },
+      QA_TEST_CALLS: calls, QA_TEST_DOCKER: docker, QA_TEST_DRIVER: driver, QA_TEST_TIGHT: tight, QA_TEST_NO_DOCKER: String(noDocker),
+      QA_TEST_BROWSER: browser, QA_TEST_BROWSER_UNAVAILABLE: String(browserUnavailable) },
     encoding: "utf8",
   });
   return { ...result, calls: fs.readFileSync(calls, "utf8") };
@@ -87,9 +95,40 @@ test("qa-release checks capacity before the first remote write or transfer", () 
   assert.ok(checkAt < upload.indexOf('scp "${SCP_OPTS[@]}"'));
 });
 
+test("widget capacity uses the preloaded Chromium image and refuses missing or unverifiable storage", (t) => {
+  const browser = "a".repeat(64);
+  const cached = check(t, { browser });
+  assert.equal(cached.status, 0, cached.stderr);
+  assert.match(cached.calls, /^browser inspect$/m);
+  assert.match(cached.stdout, /disponible=600 requerido=600 bytes/);
+  const missing = check(t, { browser, browserUnavailable: true });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /navegador/);
+  assert.doesNotMatch(missing.calls, /^df /m);
+  const tight = check(t, { browser, driver: "overlayfs", containerd: true, tight: "containerd" });
+  assert.equal(tight.status, 1);
+  assert.match(tight.stderr, /containerd.*disponible=599/);
+});
+
+test("a widget run meters its checkout, transfers and cached browser before any remote write", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
+  const upload = workflow.slice(workflow.indexOf("- name: Subir artefactos"));
+  const checker = upload.indexOf("< deploy/vps/staging-gemini-release-capacity.sh");
+  assert.ok(checker > 0 && checker < upload.indexOf("rm -rf"));
+  const gate = upload.slice(0, checker);
+  assert.match(gate, /if \[ "\$ACTION" = "qa-release" \] \|\| \[ "\$ACTION" = "qa-widget" \]/);
+  assert.match(gate, /artifact_bytes=\$\(stat -c %s \/tmp\/artifacts\/kit\.tar \/tmp\/artifacts\/qa-source\.pack/);
+  assert.match(gate, /git ls-tree -rl "\$QA_WIDGET_REVISION"/);
+  assert.match(gate, /browser_check="\s*'\$browser_digest'"/);
+  const browserSetup = fs.readFileSync(new URL("./staging-gemini-chromium.sh", import.meta.url), "utf8");
+  const widget = fs.readFileSync(new URL("./staging-gemini-widget.sh", import.meta.url), "utf8");
+  assert.match(widget, /configure_staging_qa_chromium "\$kit" "\$web_network" "\$ca" true/);
+  assert.ok(browserSetup.indexOf('[[ $cached_only != true ]]') < browserSetup.indexOf("docker --host"));
+});
+
 test("qa-release meters and streams image loads without a second copy on the VPS", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/deploy-vps.yml", import.meta.url), "utf8");
-  const writtenFiles = workflow.split("\n").find((line) => line.includes("artifact_bytes=$(stat"));
+  const writtenFiles = workflow.split("\n").find((line) => line.includes("artifact_bytes=$(stat") && line.includes("qa-schema.sql"));
   assert.match(writtenFiles, /kit\.tar .*qa-schema\.sql/);
   assert.doesNotMatch(writtenFiles, /img-|-api-|-panel-/);
   assert.match(workflow, /image_bytes=\$\(python3[^\n]+\n\s+[^\n]+img-api-[^\n]+img-panel-/);

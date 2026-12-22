@@ -48,7 +48,7 @@ cleanup() {
 trap cleanup EXIT
 
 source "$kit/staging-gemini-chromium.sh"
-configure_staging_qa_chromium "$kit" "$web_network" "$ca"
+configure_staging_qa_chromium "$kit" "$web_network" "$ca" true
 browser_id=$(docker_local run -d "${qa_browser_options[@]}" \
     --mount "type=bind,source=$fixture_ca,target=/qa/fixture-ca.pem,readonly" \
     "$qa_browser_image" sh -ec "$qa_browser_entry" chromium \

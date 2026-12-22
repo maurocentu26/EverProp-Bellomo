@@ -4,12 +4,20 @@ set -euo pipefail
 die() { printf 'ERROR [QA release]: %s\n' "$*" >&2; exit 1; }
 bytes() { [[ ${1:-} =~ ^[1-9][0-9]{0,14}$ ]]; }
 
-[[ ${DEPLOY_ENV:-} == staging && $# == 5 ]] || die 'se requiere el entorno staging'
+[[ ${DEPLOY_ENV:-} == staging && ( $# == 5 || $# == 6 ) ]] || die 'se requiere el entorno staging'
 bytes "$1" && bytes "$2" && bytes "$3" ||
     die 'se requieren los bytes de los artefactos, las imágenes y la reserva medida de QA'
 required=$(( $1 + $2 + $3 ))
 [[ $4 == /* && -d $4 && -x $4 ]] || die 'no se pudo comprobar la ruta base de staging'
 qa_state="$4/gemini-qa-data"
+
+if [[ $# == 6 ]]; then
+    [[ $6 =~ ^[0-9a-f]{64}$ ]] || die 'el hash del navegador de QA no es válido'
+    browser=$(docker --host unix:///var/run/docker.sock image inspect \
+        --format '{{index .Config.Labels "everprop.qa.browser.dockerfile"}}|{{.Config.User}}' "everprop-staging-e2e-browser:${6:0:16}") ||
+        die 'se requiere la imagen del navegador de QA ya cargada'
+    [[ $browser == "$6|node" ]] || die 'la imagen del navegador de QA no corresponde al build verificado'
+fi
 
 docker_config=$(docker --host unix:///var/run/docker.sock info --format '{{.DockerRootDir}}|{{.Driver}}') ||
     die 'no se pudo identificar el almacenamiento de Docker con permisos de lectura'
