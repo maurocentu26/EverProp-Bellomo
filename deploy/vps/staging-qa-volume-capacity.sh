@@ -53,8 +53,15 @@ SELECT 'QA FAIL-017 validation', input_sequence, status, error_code,
     WHEN tool_reason = 'Indicá property_id o unit_code, uno solo.' THEN 'MULTIPLE_UNIT_FIELDS'
     WHEN tool_reason LIKE '$.preferred_slots%' THEN 'SLOT_SCHEMA'
     WHEN tool_reason LIKE '$.contact_email%' THEN 'EMAIL_SCHEMA'
+    WHEN tool_reason LIKE '$.contact_phone%' THEN 'PHONE_SCHEMA'
+    WHEN tool_reason LIKE '$.contact_name%' THEN 'CONTACT_NAME_SCHEMA'
+    WHEN tool_reason LIKE '$.property_id:%' THEN 'PROPERTY_ID_SCHEMA'
+    WHEN tool_reason LIKE '$.unit_code:%' THEN 'UNIT_CODE_SCHEMA'
+    WHEN tool_reason LIKE '$.project_id:%' THEN 'PROJECT_ID_SCHEMA'
+    WHEN tool_reason LIKE '$.project:%' THEN 'PROJECT_NAME_SCHEMA'
     WHEN tool_reason LIKE 'El código indicado no coincide%' THEN 'UNIT_MISMATCH'
-    ELSE 'OTHER_OR_UNRECORDED'
+    WHEN tool_reason IS NULL OR tool_reason = '' THEN 'REASON_NOT_RECORDED'
+    ELSE 'OTHER_VALIDATION'
   END
 FROM (
   SELECT r.input_sequence, r.status, r.error_code,
