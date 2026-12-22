@@ -611,3 +611,20 @@ La pregunta móvil de búsqueda, pago e intención no reapareció. La respuesta 
 La corrida siguiente con los otros seis casos eligió la ruta en memoria y se detuvo en el control de disco. A las 12:34, `/tmp` tenía 10 834 472 960 bytes. Faltaron 6 181 101 bytes frente al mismo mínimo de 10 840 654 061. No se transfirió el lote ni se hicieron llamadas a Gemini. La caída de espacio entre mediciones fue de 14 696 448 bytes. El cambio de espacio entre dos lecturas no identifica su causa. [Preflight del lote](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51097420464)
 
 `qa-storage` permite observar capacidad de montajes y tamaños agregados de los transportes de QA, el estado de pruebas, los informes, el almacén de imágenes y los volúmenes MySQL sintéticos. Corre por SSH en staging mediante entrada estándar y termina antes de preparar directorios o transferir artefactos. Las 69 pruebas locales incluyen el rechazo del inventario en producción.
+
+### Inventario del VPS después del lote
+
+El inventario de solo lectura del 22/12 a las 12:40 de Córdoba midió 10 834 255 872 bytes disponibles y 92 037 062 656 usados en el filesystem raíz de 102 888 095 744 bytes. `/tmp`, la ruta de staging, los volúmenes Docker y containerd reportaron ese mismo montaje. La memoria temporal figura en un montaje propio. Para el presupuesto más reciente del widget, todavía faltaban 6 398 189 bytes. [Inventario](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/51098585048)
+
+| Rubro medido | Bytes asignados | Alcance |
+| --- | ---: | --- |
+| Transporte del QA | 34 111 488 | 30 directorios de preparaciones y ejecuciones |
+| Estado privado del QA | 39 407 616 | Incluye 33 378 304 bytes de informes y capturas del runner |
+| MySQL de QA montado | 181 080 064 | Un volumen confirmado por la identidad y el montaje del contenedor |
+| Otros MySQL de QA | 3 711 344 640 | 17 volúmenes distintos del montado, con retención y recuperación por verificar |
+| Logs del host | 441 925 632 | Medición agregada del directorio de logs |
+| Imágenes | Medición incompleta | El recorrido llegó a su límite de tiempo |
+
+Los volúmenes históricos son el mayor rubro de QA entre los componentes que completaron la medición. El total de imágenes y la causa del cambio puntual de espacio quedan sin atribución. Los 17 volúmenes no se califican como espacio recuperable hasta verificar su función en la recuperación y la retención de evidencia. El inventario y las pruebas en `tmpfs` conservaron los datos de QA y la reserva de 10 GiB. Pasaron las 70 pruebas locales, incluida la distinción entre un montaje activo y volúmenes de QA sin atribución.
+
+Para esta revisión de Bellomito, WIDGET-05 y el control de cuota tienen dos recorridos en revisión cada uno. Quedan 390 recorridos por ejecutar y 74 fuera del perfil. Los otros seis escenarios largos conservan su condición por ejecutar en el SHA `fe6f64a`.
