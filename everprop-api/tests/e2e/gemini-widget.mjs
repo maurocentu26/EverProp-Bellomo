@@ -122,9 +122,9 @@ async function runCase(browser, target, profile, scenario, viewport) {
   const paidWithdrawal = profile !== "synthetic" && usesInventoryWithdrawalFixture(scenario);
   const providerFixture = visitControl || (profile === "synthetic" && usesProviderFixture(scenario));
   const transportOnly = profile === "synthetic" && !providerFixture;
-  const projectVisit = scenario.id === "WIDGET-07" && !transportOnly;
-  const visitDay = projectVisit ? new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: scenario.fixtures.timezone }) : null;
+  const visitDay = scenario.id === "WIDGET-07" ? new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: scenario.fixtures.timezone }) : null;
   const requestedDay = visitDay?.format(Date.now() + 86_400_000);
+  const projectVisit = visitDay !== null && !transportOnly;
   const expectedClock = scenario.fixtures.now;
   const slug = `e2e-gemini-${randomBytes(10).toString("hex")}`;
   const caseBudgetMicros = profile === "synthetic" ? null : quotaDenial || advisorFixture || visitControl ? 0 : target.remainingBudgetMicros;
@@ -191,7 +191,10 @@ async function runCase(browser, target, profile, scenario, viewport) {
       .catch(() => null);
     let session;
     let renderedReplies = 0;
-    for (const [index, turn] of scenario.turns.entries()) {
+    for (const [index, originalTurn] of scenario.turns.entries()) {
+      const turn = requestedDay && index === 0
+        ? { ...originalTurn, text: originalTurn.text.replace("{fecha}", requestedDay.split("-").reverse().join("/")) }
+        : originalTurn;
       if (turn.role === "system_event" && (providerFixture || quotaDenial || commitRecovery || paidReadFailure || paidWithdrawal || paidProviderFailure || visitWriteFailure)) {
         replies[index] = [];
         stored[index] = false;
@@ -335,8 +338,9 @@ async function runCase(browser, target, profile, scenario, viewport) {
         const prepared = useProbe(profile, "prepareVisitAdvisor", input);
         const agreed = new Date(prepared.scheduledAt);
         const agreedTime = new Intl.DateTimeFormat("es-AR", { timeStyle: "short", hourCycle: "h23", timeZone: scenario.fixtures.timezone }).format(agreed);
-        const requestedSlot = snapshot.facts["visit_requests.preferred_slots_json"]?.[0];
-        if (visitDay.format(agreed) !== requestedDay || agreedTime !== "10:00" ||
+        const requestedSlots = snapshot.facts["visit_requests.preferred_slots_json"];
+        const [requestedSlot] = requestedSlots ?? [];
+        if (visitDay.format(agreed) !== requestedDay || agreedTime !== "10:00" || requestedSlots?.length !== 1 ||
             Date.parse(requestedSlot?.start_utc) !== agreed.getTime() ||
             Date.parse(requestedSlot?.end_utc) !== agreed.getTime() + 3_600_000) {
           throw new Error("VISIT_SLOT_DIFFERS_FROM_REQUEST");

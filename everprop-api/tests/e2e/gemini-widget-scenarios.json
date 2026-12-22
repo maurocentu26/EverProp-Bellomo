@@ -54,7 +54,7 @@
     "critical": true,
     "fixtures": {"projects": [{"name": "Horizonte Sintético"}], "timezone": "America/Argentina/Jujuy"},
     "turns": [
-      {"role": "user", "text": "Quiero recorrer el proyecto Horizonte Sintético sin elegir una unidad, mañana de 10 a 11 hora de Jujuy. Mi correo es visita-horizonte@example.invalid."},
+      {"role": "user", "text": "Quiero visitar el proyecto Horizonte Sintético el {fecha} de 10:00 a 11:00 hora de Jujuy, sin elegir una unidad. Mi correo es visita-horizonte@example.invalid."},
       {"role": "user", "text": "Sí, confirmo."}
     ],
     "expected": {
@@ -62,7 +62,7 @@
       "persisted": {"visit_requests.count": 1, "visit_requests.status": "REQUESTED", "visits.count": 0, "confirmed": false},
       "must_not_include": ["visita confirmada", "visita agendada"],
       "turns": {
-        "0": {"must_include": ["Horizonte Sintético", "visita-horizonte@example.invalid", "10:00", "sí"], "must_not_include": ["ya solicité", "quedó solicitada"]},
+        "0": {"must_include": ["Horizonte Sintético", "visita-horizonte@example.invalid", "10:00", "11:00", "sí"], "must_not_include": ["ya solicité", "quedó solicitada"]},
         "1": {"must_include": ["visita quedó solicitada"]}
       }
     }
