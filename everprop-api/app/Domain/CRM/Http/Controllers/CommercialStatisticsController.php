@@ -65,7 +65,7 @@ final class CommercialStatisticsController
             abort_if($matchedStage === null, 404);
             $stageId = (int) $matchedStage->id;
         }
-        $portfolioAvailable = Schema::hasColumn('leads', 'in_portfolio');
+        $portfolioAvailable = Schema::hasTable('lead_portfolios');
         $projectProperties = DB::table('lead_properties as lp')
             ->join('properties as p', fn ($j) => $j->on('p.id', '=', 'lp.property_id')->on('p.tenant_id', '=', 'lp.tenant_id'))
             ->join('projects as pp', fn ($j) => $j->on('pp.id', '=', 'p.project_id')->on('pp.tenant_id', '=', 'p.tenant_id'))
@@ -175,11 +175,14 @@ final class CommercialStatisticsController
         }
 
         $followed = DB::table('lead_follow_ups')->where('tenant_id', $tenantId)->whereColumn('lead_id', 'l.id')->where('type', '<>', 'note');
+        // Live protection now, same rule as LeadPortfolio::eligibility.
+        $protected = DB::table('lead_portfolios')->where('tenant_id', $tenantId)->whereColumn('lead_id', 'l.id')
+            ->whereNull('removed_at')->where('expires_at', '>', CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v'));
         $leads = (clone $baseLeads)
             ->where(fn ($q) => $q->where(fn ($q) => $q->where('l.created_at', '>=', $from)->where('l.created_at', '<', $to))
                 ->orWhere(fn ($q) => $q->where('s.code', 'WON')->whereNull('l.won_at')))
             ->select(['l.assigned_user_id', 'l.created_at', 'l.won_at', 'l.source_kind', 's.code'])
-            ->when($portfolioAvailable, fn ($q) => $q->addSelect('l.in_portfolio'))
+            ->when($portfolioAvailable, fn ($q) => $q->selectRaw('EXISTS ('.$protected->selectRaw('1')->toSql().') as in_portfolio', $protected->getBindings()))
             ->selectRaw('EXISTS ('.$followed->selectRaw('1')->toSql().') as attended', $followed->getBindings());
 
         // Stream the cohort: no pagination truncation or full message/lead collections in memory.
@@ -218,7 +221,8 @@ final class CommercialStatisticsController
         $responses = DB::table('messages')->where('tenant_id', $tenantId)->where('direction', 'OUTBOUND')->where('sender_type', 'USER')
             ->whereIn('delivery_status', ['SENT', 'DELIVERED', 'READ'])->whereRaw('COALESCE(sent_at, delivered_at, read_at, occurred_at) >= c.first_inbound_at')
             ->selectRaw('MIN(COALESCE(sent_at, delivered_at, read_at, occurred_at))');
-        $conversations = DB::table('conversations as c')->where('c.tenant_id', $tenantId)
+        // Advisor-started threads have no inbound yet: they are not consultations and have no timing base.
+        $conversations = DB::table('conversations as c')->where('c.tenant_id', $tenantId)->whereNotNull('c.first_inbound_at')
             ->when(! $allTime, fn ($q) => $q->where('c.first_inbound_at', '>=', $from)->where('c.first_inbound_at', '<', $to))
             ->when($advisorId !== null, fn ($q) => $q->where('c.assigned_user_id', $advisorId))
             ->when($advisorOnlyUnassigned, fn ($q) => $q->whereNull('c.assigned_user_id'))

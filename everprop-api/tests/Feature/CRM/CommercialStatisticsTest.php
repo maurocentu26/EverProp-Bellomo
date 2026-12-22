@@ -141,6 +141,61 @@ final class CommercialStatisticsTest extends TestCase
         $this->getJson($path.'&advisor='.$advisor->public_id)->assertOk()->assertJsonPath('data.total.conversations', 3)->assertJsonPath('data.total.response_minutes', 40);
     }
 
+    public function test_all_time_ignores_conversations_without_an_inbound_message_in_any_tenant(): void
+    {
+        // EVP-334: an advisor-started WhatsApp has no first_inbound_at; resolved, it produced negative resolution times.
+        $this->travelTo('2026-12-20 12:00:00');
+        $tenant = Tenant::factory()->create();
+        $admin = User::factory()->for($tenant)->create(['role_code' => RoleCode::TENANT_ADMIN->value]);
+        $other = User::factory()->create(['role_code' => RoleCode::TENANT_ADMIN->value]);
+        foreach ([[$tenant, $admin], [$other->tenant, $other]] as [$owner, $user]) {
+            $lead = DB::table('leads')->where('tenant_id', $owner->id)->where('public_id', $this->lead($owner, $user, 'NEW', '2026-10-01 10:00:00'))->first();
+            $integration = DB::table('integration_connections')->insertGetId(['tenant_id' => $owner->id, 'public_id' => (string) Str::uuid(), 'provider' => 'META', 'name' => 'Synthetic', 'status' => 'ACTIVE']);
+            $channel = DB::table('channel_accounts')->insertGetId(['tenant_id' => $owner->id, 'public_id' => (string) Str::uuid(), 'integration_id' => $integration, 'channel_type' => 'WHATSAPP', 'provider_account_id' => 'stats-'.Str::random(8), 'display_name' => 'Synthetic']);
+            foreach (['2026-10-01 10:00:00', null] as $inbound) {
+                $conversation = DB::table('conversations')->insertGetId(['tenant_id' => $owner->id, 'public_id' => (string) Str::uuid(), 'contact_id' => $lead->contact_id,
+                    'channel_account_id' => $channel, 'assigned_user_id' => $user->id, 'first_inbound_at' => $inbound, 'status' => 'RESOLVED',
+                    'closed_at' => '2026-10-01 11:00:00', 'last_activity_at' => '2026-10-01 11:00:00']);
+                DB::table('messages')->insert(['tenant_id' => $owner->id, 'conversation_id' => $conversation, 'channel_account_id' => $channel, 'sequence' => 1,
+                    'direction' => 'OUTBOUND', 'sender_type' => 'USER', 'message_type' => 'TEXT', 'delivery_status' => 'SENT', 'occurred_at' => '2026-10-01 10:30:00']);
+            }
+        }
+        $this->actingAs($admin)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
+        foreach (['all_time=1', 'from=2026-10-01&to=2026-10-31'] as $query) {
+            $this->getJson('/api/v1/admin/commercial-statistics?'.$query)->assertOk()
+                ->assertJsonPath('data.total.conversations', 1)->assertJsonPath('data.total.answered', 1)->assertJsonPath('data.total.response_minutes', 30)
+                ->assertJsonPath('data.total.resolved', 1)->assertJsonPath('data.total.resolution_minutes', 60);
+        }
+    }
+
+    public function test_in_portfolio_counts_cohort_leads_with_live_protection_without_crossing_tenants(): void
+    {
+        // EVP-334: the KPI read a leads.in_portfolio column that never existed; protection lives in lead_portfolios.
+        $this->travelTo('2026-10-20 12:00:00');
+        $tenant = Tenant::factory()->create();
+        $admin = User::factory()->for($tenant)->create(['role_code' => RoleCode::TENANT_ADMIN->value]);
+        $advisor = User::factory()->for($tenant)->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $other = User::factory()->create(['role_code' => RoleCode::SALES_ADVISOR->value]);
+        $protect = function (Tenant $owner, User $user, string $created, string $expires, ?string $removed = null): void {
+            DB::table('lead_portfolios')->insert(['tenant_id' => $owner->id, 'owner_user_id' => $user->id,
+                'lead_id' => DB::table('leads')->where('tenant_id', $owner->id)->where('public_id', $this->lead($owner, $user, 'NEW', $created))->value('id'),
+                'added_at' => '2026-10-02 10:00:00', 'expires_at' => $expires, 'last_follow_up_at' => '2026-10-02 10:00:00', 'removed_at' => $removed, 'created_at' => '2026-10-02 10:00:00']);
+        };
+        $protect($tenant, $advisor, '2026-10-01 10:00:00', '2026-11-01 10:00:00');
+        $protect($tenant, $admin, '2026-10-01 10:00:00', '2026-11-01 10:00:00');
+        $protect($tenant, $advisor, '2026-10-01 10:00:00', '2026-10-10 10:00:00');
+        $protect($tenant, $advisor, '2026-10-01 10:00:00', '2026-11-01 10:00:00', '2026-10-05 10:00:00');
+        $protect($tenant, $advisor, '2026-09-01 10:00:00', '2026-11-01 10:00:00');
+        $this->lead($tenant, $advisor, 'NEW', '2026-10-01 10:00:00');
+        $protect($other->tenant, $other, '2026-10-01 10:00:00', '2026-11-01 10:00:00');
+
+        $this->actingAs($admin)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
+        $path = '/api/v1/admin/commercial-statistics?from=2026-10-01&to=2026-10-31';
+        $this->getJson($path)->assertOk()->assertJsonPath('data.total.leads', 5)->assertJsonPath('data.total.in_portfolio', 2);
+        $this->getJson($path.'&advisor='.$advisor->public_id)->assertOk()->assertJsonPath('data.total.leads', 4)->assertJsonPath('data.total.in_portfolio', 1);
+        $this->getJson('/api/v1/admin/commercial-statistics?all_time=1')->assertOk()->assertJsonPath('data.total.in_portfolio', 3);
+    }
+
     public function test_low_privilege_roles_are_denied_and_archived_advisors_keep_their_attribution(): void
     {
         $tenant = Tenant::factory()->create();
@@ -188,7 +243,7 @@ final class CommercialStatisticsTest extends TestCase
             'assigned_user_id' => $advisor->id, 'first_inbound_at' => '2026-10-01 10:00:00', 'last_activity_at' => '2026-10-01 10:00:00']);
         $this->actingAs($admin)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
         $path = '/api/v1/admin/commercial-statistics?from=2026-10-01&to=2026-10-01';
-        $this->getJson($path)->assertOk()->assertJsonPath('data.total.leads', 2)->assertJsonPath('data.total.in_portfolio', null)->assertJsonCount(2, 'data.project_options');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.total.leads', 2)->assertJsonPath('data.total.in_portfolio', 0)->assertJsonCount(2, 'data.project_options');
         $this->getJson($path.'&project_id='.$projects[0]['uuid'])->assertOk()->assertJsonPath('data.total.leads', 1)->assertJsonPath('data.total.conversations', 1)->assertJsonPath('data.series.0.leads', 1);
         $this->getJson($path.'&project_id='.$projects[0]['uuid'].'&advisor='.$otherAdvisor->public_id)->assertOk()->assertJsonPath('data.total.leads', 0);
         $this->getJson($path.'&project_id='.$projects[1]['uuid'])->assertOk()->assertJsonPath('data.total.leads', 0)->assertJsonPath('data.total.conversations', 0);
