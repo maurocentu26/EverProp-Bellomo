@@ -29,6 +29,14 @@ Reutiliza el catálogo público, la deduplicación de solicitudes, la bandeja y 
 - La verificación de la observación de EVP-327 pasó sobre `e89b278` y `eef5a20`: un teléfono de formato válido sin evidencia provoca una pregunta y deja cero solicitudes, registros de contacto y derivaciones. La prueba también cubrió un proyecto como destino.
 - Dos regresiones nuevas reprodujeron una derivación cuando el formato de teléfono o correo era inválido y otra cuando el modelo proponía una derivación antes de la visita web dentro del mismo lote. Tras la corrección, pasaron `AgentTurnTest`, `VisitRequestAdminTest` y `RegistrarContactoTest`: 126 pruebas aprobadas, 2046 aserciones y un benchmark optativo omitido. Pint pasó en los tres archivos PHP. La revisión independiente comprobó que los controles de contacto y aislamiento siguen aplicándose.
 
+### Recorrido del visitante a la agenda, 22/12
+
+En un entorno Docker local aislado, Chromium ejecutó el circuito completo en 1280 × 800 y 390 × 844 con la aplicación de `77e7828`, el frontend compilado desde un árbol idéntico y un modelo guionado. Bellomito propuso la visita a un proyecto sintético sin unidades y mantuvo cero solicitudes hasta el «sí». Después se registró una sola solicitud `REQUESTED` con el proyecto y la franja correctos. Un nuevo pedido confirmado con otro horario conservó la solicitud y franja originales. Con una sesión real de asesor local, «Todavía no» conservó cero citas. Confirmar desde la bandeja creó una sola visita de proyecto que seguía visible después de recargar. Las cuatro capturas quedaron en `output/EVP-331/visita-proyecto-local-77e7828/` del espacio de trabajo.
+
+La regresión de Laravel une esos pasos en una misma conversación. Verifica la guarda de consentimiento, el ID y la franja conservados tras el duplicado, la visibilidad para el asesor, un solo `visit_id` al confirmar dos veces y un solo evento de confirmación. Pasaron 21 pruebas con 328 aserciones en MySQL 8.4 y Pint pasó en el archivo modificado. [Prueba de consentimiento y confirmación](../../everprop-api/tests/Feature/AgentRuntime/VisitConsentTest.php)
+
+Se verificó el acceso al panel compartido con las credenciales suministradas para staging. Nginx permitió cargar el login con HTTP 200 y Laravel emitió la cookie CSRF con HTTP 204. La aplicación rechazó el inicio de sesión con HTTP 422. La prueba compartida de «Probar asistente» y la acción del asesor requieren una cuenta activa con el rol del entorno. El recorrido local usa cuentas y datos sintéticos. [Panel compartido](https://staging.everprop.app/login)
+
 ## 5. Pendientes y riesgos
 
 - El [estado de staging](https://github.com/maurocentu26/EverProp-Bellomo/actions/runs/50867553108) confirma `2026-12-21.001` aplicado y API y panel en `eef5a20`. Una fusión aislada de #289 a `develop` puede reemplazar esa candidata automáticamente. La integración debe preservar el diseño móvil aprobado y el consentimiento web de visitas antes del despliegue.
