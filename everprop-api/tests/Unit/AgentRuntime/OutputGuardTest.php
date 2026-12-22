@@ -249,6 +249,49 @@ final class OutputGuardTest extends TestCase
             ],
             'a price question: one sentence with two questions keeps the first' => ['Sobre los valores de esas unidades, te lo confirma un asesor. Contame, ¿qué tenés pensado hacer con el lote y cómo pensás pagarlo?',
                 [], ['¿cuánto sale un lote en Los Cardinales?'], 'Sobre los valores de esas unidades, te lo confirma un asesor. Contame, ¿qué tenés pensado hacer con el lote?'],
+            'financing terms and a payment question before the objective' => [
+                'Valle cuenta con una entrega mínima del 30% y saldo en 36 cuotas fijas en pesos. ¿Cómo pensás realizar el pago y qué objetivo tenés con esta búsqueda?',
+                [], ['¿Qué financiación tiene Valle Sintético?'],
+                'Valle cuenta con una entrega mínima del 30% y saldo en 36 cuotas fijas en pesos. ¿Qué objetivo tenés con esta búsqueda?',
+            ],
+            'a price question with payment before the visitor intent' => [
+                'Esa información la confirma un asesor. ¿Cómo pensás pagarlo y qué te gustaría hacer con esta unidad?',
+                [], ['¿Cuánto sale el lote?'], 'Esa información la confirma un asesor. ¿Qué te gustaría hacer con esta unidad?',
+            ],
+            'an imperative combines intent and payment' => [
+                'Un asesor te puede confirmar el valor. Si querés, contame qué es lo que buscás hacer y cómo pensás pagarlo así te contacto con alguien.',
+                [], ['¿Cuánto sale el lote?'], 'Un asesor te puede confirmar el valor. Si querés, contame qué es lo que buscás hacer.',
+            ],
+            'a catalog reply asks how to finance the operation indirectly' => [
+                'En el catálogo hay departamentos de dos dormitorios. ¿Cómo pensás realizar la operación?',
+                [], ['¿Tienen departamentos de dos dormitorios?'], 'En el catálogo hay departamentos de dos dormitorios.',
+            ],
+            'a combined operation question keeps the request about next steps' => [
+                'Un asesor puede confirmar las condiciones de pago. ¿Cómo pensás realizar la operación y qué te gustaría hacer a continuación?',
+                [], ['Me interesa el lote 12.'],
+                'Un asesor puede confirmar las condiciones de pago. ¿Qué te gustaría hacer a continuación?',
+            ],
+            'a conditional invitation asks for intent and a means of payment together' => [
+                'En Molinos Sintético hay lotes de 420 a 680 m². Si te interesa avanzar con alguno, contame qué tenés pensado hacer y cómo sería tu forma de pago para que un asesor te pueda ayudar mejor.',
+                [], ['¿Y en Molinos?'],
+                'En Molinos Sintético hay lotes de 420 a 680 m². Si te interesa avanzar con alguno, contame qué tenés pensado hacer.',
+            ],
+            'a direct imperative can remove a payment clause with a formatted number' => [
+                'Contame qué buscás hacer y si tenés un presupuesto de 250.000 pesos.',
+                [], ['¿Cuánto sale el lote?'], 'Contame qué buscás hacer.',
+            ],
+            'a financing inquiry suppresses even a standalone payment question in that turn' => [
+                'Valle cuenta con una entrega mínima del 30% y saldo en 36 cuotas fijas en pesos. ¿Cómo pensás pagarlo?',
+                [], ['¿Qué financiación tiene Valle Sintético?'], 'Valle cuenta con una entrega mínima del 30% y saldo en 36 cuotas fijas en pesos.',
+            ],
+            'asking whether the lot can be financed already asks about financing' => [
+                'Un asesor te puede orientar con las condiciones. ¿Cómo pensás pagarlo?',
+                [], ['¿Se puede financiar el lote?'], 'Un asesor te puede orientar con las condiciones.',
+            ],
+            'an earlier financing inquiry does not suppress a standalone question this turn' => [
+                'Perfecto. ¿Cómo pensás pagarlo?',
+                [], ['¿Qué financiación tiene Valle Sintético?', 'Quiero reservar un lote.'], 'Perfecto. ¿Cómo pensás pagarlo?',
+            ],
             'informative question: no payment question' => ['El proceso detallado te lo confirma un asesor. ¿Cómo pensás pagarlo?',
                 [], ['Hola, ¿qué documentación necesito para comprar?'], 'El proceso detallado te lo confirma un asesor.'],
             'informative "para reservar" is not interest' => ['Te lo detalla un asesor. ¿Cómo pensás pagarlo?',

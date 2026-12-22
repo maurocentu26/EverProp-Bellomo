@@ -2108,12 +2108,13 @@ final class AgentTurnTest extends TestCase
             return $f;
         };
 
-        // The allowed project's terms, cited, are sent as written.
+        // Keep the allowed terms and useful question, even with payment phrased before the objective.
         $f = $setup();
         $ok = 'Valle Sintético tiene entrega del 30% y saldo en 36 cuotas fijas [fuente: F1].';
-        $this->llm([ScriptedLlm::text($ok)]);
+        $this->llm([ScriptedLlm::text($ok.' ¿Cómo pensás realizar el pago y qué objetivo tenés con esta búsqueda?')]);
         $this->visitorSays($f, '¿Qué financiación tiene Valle Sintético? entrega cuotas');
-        $this->assertSame('Valle Sintético tiene entrega del 30% y saldo en 36 cuotas fijas.', last($this->visible($f)));
+        $this->assertSame('Valle Sintético tiene entrega del 30% y saldo en 36 cuotas fijas. ¿Qué objetivo tenés con esta búsqueda?', last($this->visible($f)));
+        $this->assertContains('PAYMENT_QUESTION', $this->trace($f)['adjusted'] ?? []);
         $this->assertSame([], $this->trace($f)['guard']);
 
         // A project without permission: its own approved terms back nothing.
@@ -2938,7 +2939,8 @@ final class AgentTurnTest extends TestCase
             'updated_at' => $older->format('Y-m-d H:i:s.v'),
         ]);
 
-        $reply = 'Trabajamos lotes en Huasi Sintético (San Salvador de Jujuy, Reyes), Colinas Sintético (Palpalá, Alto Padilla) y en Yala (Lozano). En Colinas Sintético hay lotes de 300 a 412 m². Si querés, contame si preferís alguna zona o un presupuesto aproximado para orientarte mejor.';
+        $catalogueReply = 'Trabajamos lotes en Huasi Sintético (San Salvador de Jujuy, Reyes), Colinas Sintético (Palpalá, Alto Padilla) y en Yala (Lozano). En Colinas Sintético hay lotes de 300 a 412 m².';
+        $reply = $catalogueReply.' Si querés, contame si preferís alguna zona o un presupuesto aproximado para orientarte mejor.';
         $llm = $this->llm([
             ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']),
             function (array $request) use ($reply) {
@@ -2957,7 +2959,8 @@ final class AgentTurnTest extends TestCase
 
         $this->visitorSays($f, 'Quería información sobre lotes!');
 
-        $this->assertSame(['Quería información sobre lotes!', $reply], $this->visible($f));
+        $this->assertSame(['Quería información sobre lotes!', $catalogueReply.' Si querés, contame si preferís alguna zona.'], $this->visible($f));
+        $this->assertContains('PAYMENT_QUESTION', $this->trace($f)['adjusted'] ?? []);
         $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
         $this->assertSame([], $this->trace($f)['guard']);
         $this->assertCount(2, $llm->calls);

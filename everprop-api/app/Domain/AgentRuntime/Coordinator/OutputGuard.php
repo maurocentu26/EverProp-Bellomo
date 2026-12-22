@@ -423,7 +423,7 @@ final class OutputGuard
     }
 
     /** EVP-258: asking how the visitor would pay ("¿cómo pensás pagarlo?", "¿contado o financiado?", a budget). */
-    private const PAYMENT_ASK = '(?:c[oó]mo\s++(?:lo\s++)?+(?:pagar[ií]as|abonar[ií]as|(?:pens[aá]s|pensar[ií]as|ten[eé]s\s++pensado|quer[eé]s)\s++(?:\p{L}++\s++){0,2}?(?:pag\p{L}*+|abon\p{L}*+))|forma\s++de\s++pago|(?:de\s++)?+contado\s++o\s++(?:en\s++cuotas|financiad\p{L}*+|con\s++financiaci[oó]n)|financiad\p{L}*+\s++o\s++(?:de\s++)?+contado|presupuesto)';
+    private const PAYMENT_ASK = '(?:c[oó]mo\s++(?:lo\s++)?+(?:pagar[ií]as|abonar[ií]as|(?:pens[aá]s|pensar[ií]as|ten[eé]s\s++pensado|quer[eé]s)\s++(?:\p{L}++\s++){0,2}?(?:pag\p{L}*+|abon\p{L}*+|realizar\s++la\s++operaci[oó]n))|forma\s++de\s++pago|(?:de\s++)?+contado\s++o\s++(?:en\s++cuotas|financiad\p{L}*+|con\s++financiaci[oó]n)|financiad\p{L}*+\s++o\s++(?:de\s++)?+contado|presupuesto)';
 
     /**
      * EVP-258: the visitor showed concrete interest: a visit, price or terms, being called, or wanting to reserve, buy
@@ -435,7 +435,7 @@ final class OutputGuard
      * EVP-258: the assistant asks at most one qualification question per message, the payment one last, once per
      * conversation and only after concrete interest. The model does not keep to it from the prompt alone, so the payment
      * question is cut out of the reply (never a handoff) when it was already asked, when the reply asks something else,
-     * or while the visitor is only exploring. "¿qué querés hacer y cómo pensás pagarlo?" keeps its first question.
+     * while the visitor is exploring or when the visitor asks about financing in this turn.
      * ponytail: a word list for "interest" and for the payment question; a phrasing outside them passes as before.
      *
      * @param  list<string>  $assistantHistory  earlier outbound messages of this conversation (assistant and advisors)
@@ -467,12 +467,15 @@ final class OutputGuard
             }
         }
         $interest = array_filter($visitorMessages, fn (string $m): bool => preg_match(self::INTEREST, $m) === 1) !== [];
+        $latestVisitorMessage = $visitorMessages[count($visitorMessages) - 1] ?? '';
+        $askedAboutFinancing = $this->isQuestion($latestVisitorMessage)
+            && preg_match('/\b(?:financi\p{L}*+|cuotas?)\b/iu', $latestVisitorMessage) === 1;
         $cuts = [];
         foreach ($paymentAt as $i) {
             $cuts[$i] = $this->withoutPaymentClause($parts[$i]);
             $others += $cuts[$i] !== '' && $this->isQuestion($cuts[$i]) ? 1 : 0;
         }
-        if (! $askedBefore && $interest && $others === 0) {
+        if (! $askedBefore && $interest && ! $askedAboutFinancing && $others === 0) {
             return $text;
         }
         foreach ($cuts as $i => $cut) {
@@ -500,18 +503,22 @@ final class OutputGuard
     {
         return str_contains($sentence, '?')
             || preg_match('/^(?:necesito|preciso|me\s++hace\s++falta)\s++que\s++(?:me\s++)?+(?:confirmes|indiques|digas|pases|des|compartas)\b/iu', $sentence) === 1
-            || preg_match('/^(?:\p{L}++,?\s++)?+(?:contame|cont[aá]nos|decime|me\s++cont[aá]s|me\s++dec[ií]s)\b/iu', $sentence) === 1;
+            || preg_match('/^(?:si\s++[^,?.!]*+,\s++)?+(?:\p{L}++,?\s++)?(?:contame|cont[aá]nos|decime|me\s++cont[aá]s|me\s++dec[ií]s)\b/iu', $sentence) === 1;
     }
 
     /**
-     * The sentence without its payment question: "¿qué querés hacer con el lote y cómo pensás pagarlo?" keeps its first
-     * question, "No pagues en links externos, ¿cómo pensás pagarlo?" keeps the warning; otherwise nothing is left.
+     * Remove the payment clause while preserving the other question or a statement before it.
      */
     private function withoutPaymentClause(string $sentence): string
     {
-        $joined = '/(?:\s*+,)?+\s++(?:y|o|e|u)\s++(?:\p{L}++\s++){0,3}?'.self::PAYMENT_ASK.'[^?]*+(?=\?)/iu';
+        $joined = '/(?:\s*+,)?+\s++(?:y|o|e|u)\s++(?:\p{L}++\s++){0,3}?'.self::PAYMENT_ASK.'[^?]*?(?=\?|[.!]$|$)/iu';
         $cut = preg_replace($joined, '', $sentence);
         if (is_string($cut) && $cut !== $sentence && ! $this->asksPayment($cut) && preg_match('/\p{L}{3}/u', $cut) === 1) {
+            return $cut;
+        }
+        $leading = '/¿\s*+'.self::PAYMENT_ASK.'[^?]*?\s+(?:y|o|e|u)\s+(?=(?:qu[eé]|cu[aá]l(?:es)?|c[oó]mo|cu[aá]ndo|d[oó]nde)\b)(\p{L})/iu';
+        $cut = preg_replace_callback($leading, static fn (array $match): string => '¿'.mb_strtoupper($match[1]), $sentence);
+        if (is_string($cut) && $cut !== $sentence && ! $this->asksPayment($cut)) {
             return $cut;
         }
         $open = mb_strrpos($sentence, '¿');
