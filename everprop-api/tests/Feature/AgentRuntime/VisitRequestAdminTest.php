@@ -80,6 +80,40 @@ final class VisitRequestAdminTest extends TestCase
             ->assertJsonPath('data.0.propertyTitle', 'Santa Emilia')->assertJsonPath('data.0.propertyId', null);
     }
 
+    public function test_confirming_a_visit_of_an_unassigned_lead_puts_it_in_the_advisor_agenda_once(): void
+    {
+        [$tenant, $requestId, $conversationId] = $this->request();
+        $leadId = $this->lead($tenant, $conversationId, null);
+        $advisor = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        $when = now()->addDays(2)->setTime(13, 0)->toIso8601String();
+
+        $visitId = $this->actingAs($advisor)->withHeaders($this->tenantHeaders($tenant))
+            ->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])->assertOk()->json('data.visit_id');
+        $this->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])->assertOk();
+
+        $this->getJson('/api/v1/admin/visits')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $visitId);
+        $this->assertDatabaseHas('leads', ['id' => $leadId, 'assigned_user_id' => $advisor->id]);
+        $this->assertSame(1, DB::table('lead_assignments')->where('lead_id', $leadId)->where('to_user_id', $advisor->id)->count());
+    }
+
+    public function test_a_visit_confirmed_by_a_manager_goes_to_the_advisor_who_owns_the_lead(): void
+    {
+        [$tenant, $requestId, $conversationId] = $this->request();
+        $owner = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        $other = $this->user($tenant, RoleCode::SALES_ADVISOR);
+        $leadId = $this->lead($tenant, $conversationId, (int) $owner->id);
+        $when = now()->addDays(2)->setTime(13, 0)->toIso8601String();
+        $headers = $this->tenantHeaders($tenant);
+
+        $visitId = $this->actingAs($this->user($tenant, RoleCode::SALES_MANAGER))->withHeaders($headers)
+            ->postJson("/api/v1/admin/visit-requests/$requestId/confirm", ['scheduled_at' => $when])->assertOk()->json('data.visit_id');
+
+        $this->actingAs($owner)->withHeaders($headers)->getJson('/api/v1/admin/visits')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $visitId);
+        $this->actingAs($other)->withHeaders($headers)->getJson('/api/v1/admin/visits')->assertOk()->assertJsonCount(0, 'data');
+        $this->assertDatabaseHas('leads', ['id' => $leadId, 'assigned_user_id' => $owner->id]);
+    }
+
     public function test_provisioning_command_creates_the_widget_once_and_updates_origins(): void
     {
         $tenant = Tenant::factory()->create();
@@ -92,6 +126,24 @@ final class VisitRequestAdminTest extends TestCase
         $channels = DB::table('channel_accounts')->where('tenant_id', $tenant->id)->where('channel_type', 'WEB_CHAT')->get();
         $this->assertCount(1, $channels);
         $this->assertSame(['https://panel.example', 'https://www.panel.example'], json_decode($channels[0]->metadata_json, true)['allowed_origins']);
+    }
+
+    /** The lead the assistant opens for the visitor before the visit is requested. */
+    private function lead(Tenant $tenant, int $conversationId, ?int $ownerId): int
+    {
+        $contactId = (int) DB::table('conversations')->where('id', $conversationId)->value('contact_id');
+        $stage = DB::table('pipeline_stages')->insertGetId(['tenant_id' => $tenant->id, 'code' => 'NEW', 'name' => 'New', 'category' => 'OPEN', 'position' => 1]);
+        $leadId = (int) DB::table('leads')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'contact_id' => $contactId,
+            'stage_id' => $stage, 'assigned_user_id' => $ownerId, 'source_channel' => 'WEB_CHAT', 'source_kind' => 'CONVERSATION',
+            'title' => 'Consulta', 'first_touch_at' => now(), 'last_touch_at' => now()]);
+        DB::table('chatbot_sessions')->insert([
+            'tenant_id' => $tenant->id, 'conversation_id' => $conversationId, 'lead_id' => $leadId, 'status' => 'ACTIVE',
+            'chatbot_agent_id' => DB::table('chatbot_agents')->insertGetId(['tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(),
+                'name' => 'Asistente', 'mode' => 'AI', 'status' => 'ACTIVE', 'prompt_version' => 'test']),
+            'started_at' => now(), 'last_activity_at' => now(),
+        ]);
+
+        return $leadId;
     }
 
     /** @return array{Tenant, string, int, int|null, string|null} */

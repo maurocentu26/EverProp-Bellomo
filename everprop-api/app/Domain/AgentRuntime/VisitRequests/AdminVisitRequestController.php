@@ -2,6 +2,7 @@
 
 namespace App\Domain\AgentRuntime\VisitRequests;
 
+use App\Domain\CRM\Services\LeadAssignments;
 use App\Domain\Identity\Enums\RoleCode;
 use App\Domain\Tenancy\TenantContext;
 use App\Http\Controllers\Controller;
@@ -67,10 +68,17 @@ final class AdminVisitRequestController extends Controller
             $contact = DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $vr->contact_id)->first(['display_name', 'phone_e164', 'email', 'profile_json']);
             $leadId = DB::table('chatbot_sessions')->where('tenant_id', $tenantId)->where('conversation_id', $vr->conversation_id)
                 ->whereNotNull('lead_id')->orderByDesc('id')->value('lead_id');
+            $lead = $leadId === null ? null : DB::table('leads')->where('tenant_id', $tenantId)->where('id', $leadId)
+                ->whereNull('deleted_at')->lockForUpdate()->first(['id', 'assigned_user_id']);
+            $leadId = $lead?->id;
+            // EVP-331: the agenda only shows an advisor the visits of their own leads, so the visit follows the lead's owner.
+            if ($lead !== null && $lead->assigned_user_id === null && $user->role() === RoleCode::SALES_ADVISOR) {
+                app(LeadAssignments::class)->change($tenantId, (int) $lead->id, null, (int) $user->id, (int) $user->id);
+            }
             $publicId = (string) Str::uuid();
             $id = (int) DB::table('visits')->insertGetId([
                 'tenant_id' => $tenantId, 'public_id' => $publicId, 'lead_id' => $leadId, 'property_id' => $vr->property_id, 'project_id' => $vr->project_id,
-                'assigned_user_id' => $user->id, 'created_by_user_id' => $user->id,
+                'assigned_user_id' => $lead->assigned_user_id ?? $user->id, 'created_by_user_id' => $user->id,
                 'guest_name' => $leadId ? null : mb_substr((string) ($contact->display_name ?: 'Visitante del chat'), 0, 160),
                 'guest_phone' => $leadId ? null : (mb_substr((string) ($contact->phone_e164 ?? (json_decode((string) $contact->profile_json, true)['declared_phone'] ?? '')), 0, 40) ?: null),
                 'guest_email' => $leadId ? null : $contact->email,
