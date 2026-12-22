@@ -2,6 +2,7 @@
 
 namespace App\Domain\Conversations\Http\Controllers;
 
+use App\Domain\AgentRuntime\Tools\WidgetProjectCards;
 use App\Domain\Conversations\Data\InboundMessage;
 use App\Domain\Conversations\Services\InboundMessageService;
 use App\Domain\CRM\Services\ContactIdentityResolver;
@@ -162,7 +163,7 @@ final class AdminAssistantTestSessionController extends Controller
         ], 201)->header('Cache-Control', 'private, no-store');
     }
 
-    public function show(Request $request, string $session): JsonResponse
+    public function show(Request $request, string $session, WidgetProjectCards $projectCards): JsonResponse
     {
         $user = $this->admin($request);
         $tenantId = $this->tenantId();
@@ -188,24 +189,27 @@ final class AdminAssistantTestSessionController extends Controller
             ->where(fn ($q) => $q->where('direction', 'INBOUND')
                 ->orWhere(fn ($out) => $out->where('direction', 'OUTBOUND')->whereIn('delivery_status', ['SENT', 'DELIVERED', 'READ'])))
             ->orderBy('sequence')
-            ->get(['id', 'sequence', 'direction', 'sender_type', 'text_body', 'occurred_at'])
-            ->map(function (object $m) use ($reviews, $handoffMessageIds): array {
-                $review = $reviews->get($m->sequence);
+            ->get(['id', 'sequence', 'direction', 'sender_type', 'text_body', 'occurred_at', 'metadata_json']);
+        $cardsBySequence = $projectCards->forMessages($tenantId, $messages);
+        $messages = $messages->map(function (object $m) use ($reviews, $handoffMessageIds, $cardsBySequence): array {
+            $review = $reviews->get($m->sequence);
+            $cards = $cardsBySequence[(int) $m->sequence] ?? [];
 
-                return [
-                    'sequence' => (int) $m->sequence,
-                    'from' => $m->direction === 'INBOUND' ? 'visitor' : ($m->sender_type === 'BOT' ? 'assistant' : 'advisor'),
-                    'handoff' => $handoffMessageIds->has((int) $m->id),
-                    'text' => $m->text_body !== null ? (string) $m->text_body : null,
-                    'at' => (string) $m->occurred_at,
-                    'review' => $review !== null ? [
-                        'rating' => $review->rating !== null ? (string) $review->rating : null,
-                        'note' => $review->note !== null ? (string) $review->note : null,
-                        'reviewed_by_name' => $review->reviewed_by_name !== null ? (string) $review->reviewed_by_name : null,
-                        'updated_at' => (string) $review->updated_at,
-                    ] : null,
-                ];
-            })->values()->all();
+            return [
+                'sequence' => (int) $m->sequence,
+                'from' => $m->direction === 'INBOUND' ? 'visitor' : ($m->sender_type === 'BOT' ? 'assistant' : 'advisor'),
+                'handoff' => $handoffMessageIds->has((int) $m->id),
+                'text' => $m->text_body !== null ? (string) $m->text_body : null,
+                'rich' => $cards === [] ? null : ['projects' => $cards],
+                'at' => (string) $m->occurred_at,
+                'review' => $review !== null ? [
+                    'rating' => $review->rating !== null ? (string) $review->rating : null,
+                    'note' => $review->note !== null ? (string) $review->note : null,
+                    'reviewed_by_name' => $review->reviewed_by_name !== null ? (string) $review->reviewed_by_name : null,
+                    'updated_at' => (string) $review->updated_at,
+                ] : null,
+            ];
+        })->values()->all();
 
         return response()->json([
             'data' => [

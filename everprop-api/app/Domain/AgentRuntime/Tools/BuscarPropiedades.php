@@ -20,8 +20,8 @@ final class BuscarPropiedades implements AgentTool
             .'location (búsqueda unificada por ciudad, barrio, dirección o nombre de proyecto/loteo), '
             .'project (nombre de proyecto, ej. "Huasi" o "Colinas"), '
             .'query (texto libre por proyecto, dirección de proyecto, título, ciudad o barrio), '
-            .'city (solo ciudad), category, operation, project_id, unit_code (código exacto) o limit. '
-            .'Sin unit_code, devuelve projects con la superficie mínima y máxima en m² del proyecto por categoría y operación dentro de la búsqueda y zones con las zonas. Respondé por proyecto sin mencionar unidades puntuales ni códigos. '
+            .'city (solo ciudad), category, operation, bedrooms (cantidad exacta de dormitorios indicada por el visitante), project_id, unit_code (código exacto) o limit. '
+            .'Sin unit_code, devuelve projects y zones. Los rangos en m² del proyecto corresponden a lotes. Para la superficie de una unidad identificada de otra categoría, usá consultar_propiedad. Respondé por proyecto sin mencionar códigos. '
             .'No devuelve precios ni disponibilidad: figurar en el catálogo no confirma que esté disponible.';
     }
 
@@ -32,6 +32,7 @@ final class BuscarPropiedades implements AgentTool
             'properties' => [
                 'operation' => ['type' => 'string', 'enum' => ['SALE', 'RENT']],
                 'category' => ['type' => 'string', 'enum' => ['LOT', 'GARAGE', 'LOCAL', 'TRADITIONAL', 'APARTMENT', 'HOUSE']],
+                'bedrooms' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 65535],
                 'city' => ['type' => 'string', 'maxLength' => 160, 'minLength' => 2],
                 'neighborhood' => ['type' => 'string', 'maxLength' => 160, 'minLength' => 2],
                 'project' => ['type' => 'string', 'maxLength' => 160, 'minLength' => 2],
@@ -51,9 +52,11 @@ final class BuscarPropiedades implements AgentTool
 
     public function execute(ToolContext $context, array $arguments, ToolExecutions $executions): array
     {
+        $bedroomSearch = isset($arguments['bedrooms']);
         $query = $this->inventory->query($context->tenantId, $context->channelType === 'WEB_CHAT')
             ->when(isset($arguments['operation']), fn ($q) => $q->where('p.operation', $arguments['operation']))
             ->when(isset($arguments['category']), fn ($q) => $q->where('p.category', $arguments['category']))
+            ->when($bedroomSearch, fn ($q) => $q->where('p.bedrooms', $arguments['bedrooms']))
             ->when(isset($arguments['city']), fn ($q) => $this->whereLikeAny($q, ['p.city'], $this->needles((string) $arguments['city'])))
             ->when(isset($arguments['neighborhood']), fn ($q) => $this->whereLikeAny($q, ['p.neighborhood', 'pr.address'], $this->needles((string) $arguments['neighborhood'])))
             ->when(isset($arguments['project']), fn ($q) => $this->whereLikeAny($q, ['pr.name'], $this->needles((string) $arguments['project'])))
@@ -68,9 +71,11 @@ final class BuscarPropiedades implements AgentTool
 
         $limit = $arguments['limit'] ?? 5;
         $rows = (clone $query)->orderByDesc('p.updated_at')->orderBy('p.id')->limit($limit + 1)->get($this->inventory->columns());
+        $items = $rows->take($limit)->map(fn ($property) => $this->inventory->summary($property)
+            + ($bedroomSearch ? ['bedrooms' => (int) $property->bedrooms] : []));
 
         $result = [
-            'items' => $rows->take($limit)->map(fn ($p) => $this->inventory->summary($p))->values()->all(),
+            'items' => $items->values()->all(),
             'more_results' => $rows->count() > $limit, // pagination only, never stock
         ];
 

@@ -126,6 +126,7 @@ final class ProjectLandingController extends InventoryController
         abort_if($rows->count() > 1000, 503, 'El catálogo supera el límite del contrato 1.1.');
         $data = $rows->map(static function ($row): array {
             $content = array_merge(ProjectLanding::NEW_FIELDS, json_decode($row->content, true, flags: JSON_THROW_ON_ERROR));
+            unset($content['chat_details']);
             $content['status_label'] = ProjectLanding::resolveStatusLabel($content);
 
             return array_merge($content, [

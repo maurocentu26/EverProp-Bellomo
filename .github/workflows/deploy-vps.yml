@@ -27,6 +27,14 @@ on:
           - deploy
           - rollback
           - status
+          - qa-data
+          - qa-runtime
+          - qa-ingress
+          - qa-fixtures
+          - qa-browser
+          - qa-widget
+          - qa-widget-report
+          - qa-release
       target:
         description: "Servicios a operar"
         required: true
@@ -36,6 +44,36 @@ on:
           - all
           - api
           - panel
+      staging_visit_forward:
+        description: "Aplicar el forward de visitas de EVP-326 en staging con backup"
+        required: false
+        type: boolean
+        default: false
+      staging_gemini_preflight:
+        description: "Comprobar la preparación de Gemini en staging sin llamar al proveedor"
+        required: false
+        type: boolean
+        default: false
+      qa_widget_revision:
+        description: "SHA completo de la aplicación privada para qa-widget"
+        required: false
+        type: string
+      qa_widget_case:
+        description: "Caso del widget privado o informe para recuperar"
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - FAIL-011
+          - FAIL-020
+          - WIDGET-01
+          - WIDGET-02
+      qa_widget_batch:
+        description: "Hasta seis casos separados por comas (opcional)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -56,14 +94,27 @@ jobs:
       sha: ${{ steps.meta.outputs.sha }}
       image_prefix: ${{ steps.meta.outputs.image_prefix }}
       panel_api_url: ${{ steps.meta.outputs.panel_api_url }}
+      staging_visit_forward: ${{ steps.meta.outputs.staging_visit_forward }}
+      staging_gemini_preflight: ${{ steps.meta.outputs.staging_gemini_preflight }}
+      widget_frame_ancestors: ${{ steps.meta.outputs.widget_frame_ancestors }}
+      qa_widget_case: ${{ steps.meta.outputs.qa_widget_case }}
     steps:
       - id: meta
+        env:
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_TARGET: ${{ inputs.target }}
+          STAGING_VISIT_FORWARD: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_visit_forward }}
+          STAGING_GEMINI_PREFLIGHT: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_gemini_preflight }}
+          QA_WIDGET_REVISION: ${{ inputs.qa_widget_revision }}
+          QA_WIDGET_CASE: ${{ inputs.qa_widget_case }}
+          QA_WIDGET_BATCH: ${{ inputs.qa_widget_batch }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            ENV="${{ inputs.environment }}"
-            ACTION="${{ inputs.action }}"
-            TARGET="${{ inputs.target }}"
-          elif [ "${{ github.ref_name }}" = "main" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            ENV="$INPUT_ENVIRONMENT"
+            ACTION="$INPUT_ACTION"
+            TARGET="$INPUT_TARGET"
+          elif [ "$GITHUB_REF" = "refs/heads/main" ]; then
             ENV="production"
             ACTION="deploy"
             TARGET="all"
@@ -73,6 +124,65 @@ jobs:
             TARGET="all"
           fi
 
+          case "$ENV/$ACTION/$TARGET" in
+            staging/*|production/*) ;;
+            *) echo '::error::Entorno inválido.'; exit 1 ;;
+          esac
+          case "$ACTION" in
+            plan|deploy|rollback|status|qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-release) ;;
+            *) echo '::error::Acción inválida.'; exit 1 ;;
+          esac
+          case "$TARGET" in
+            all|api|panel) ;;
+            *) echo '::error::Destino inválido.'; exit 1 ;;
+          esac
+
+          if [ "$STAGING_VISIT_FORWARD" = "true" ] && { [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] ||
+              [ "$ENV" != "staging" ] || [ "$ACTION" != "deploy" ] || [ "$TARGET" != "all" ]; }; then
+            echo '::error::El forward de visitas solo puede ejecutarse junto al deploy completo de la candidata en staging.'
+            exit 1
+          fi
+          if [ "$GITHUB_REF_NAME" = "ticket/EVP-331-candidata-staging" ] && { [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ]; }; then
+            echo '::error::La candidata de Bellomito se usa exclusivamente en staging.'
+            exit 1
+          fi
+          if [ "$STAGING_GEMINI_PREFLIGHT" = "true" ] && { [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] ||
+              [ "$ENV" != "staging" ] || [ "$ACTION" != "status" ] || [ "$TARGET" != "all" ]; }; then
+            echo '::error::La comprobación Gemini solo admite status completo de la candidata en staging.'
+            exit 1
+          fi
+
+          if [[ "$ACTION" == qa-* ]] && { [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] ||
+              [ "$GITHUB_REF" != "refs/heads/ticket/EVP-331-candidata-staging" ] || [ "$ENV" != "staging" ] || [ "$TARGET" != "all" ]; }; then
+            echo '::error::Las acciones de QA requieren la rama candidata, staging y destino all.'
+            exit 1
+          fi
+          if [[ "$ACTION" == qa-widget || "$ACTION" == qa-widget-report ]]; then
+            if [[ -n "$QA_WIDGET_BATCH" ]]; then
+              if [[ "${QA_WIDGET_CASE:-auto}" != auto || ! "$QA_WIDGET_BATCH" =~ ^[A-Z]+-[0-9]+(,[A-Z]+-[0-9]+){0,5}$ ]]; then
+                echo '::error::Ingresá IDs separados por comas y usá la opción auto al seleccionar un lote.'
+                exit 1
+              fi
+              if [[ "$QA_WIDGET_BATCH" =~ (^|,)(FAIL-011|FAIL-020)(,|$) ]]; then
+                echo '::error::Ejecutá FAIL-011 y FAIL-020 por separado para comprobar cero llamadas.'
+                exit 1
+              fi
+              QA_WIDGET_CASE="batch:$QA_WIDGET_BATCH"
+            elif [[ "${QA_WIDGET_CASE:-auto}" == auto ]]; then
+              if [[ "$ACTION" == qa-widget ]]; then QA_WIDGET_CASE=FAIL-011; else QA_WIDGET_CASE=WIDGET-01; fi
+            fi
+            if [[ ! "$QA_WIDGET_REVISION" =~ ^[a-f0-9]{40}$ ||
+                  ( "$QA_WIDGET_CASE" != batch:* && ! "$QA_WIDGET_CASE" =~ ^(FAIL-011|FAIL-020|WIDGET-01|WIDGET-02)$ ) ]]; then
+              echo '::error::La prueba privada requiere una revisión completa y un caso admitido.'
+              exit 1
+            fi
+          fi
+
+          WIDGET_FRAME_ANCESTORS="'self'"
+          if [ "$GITHUB_REF" = "refs/heads/ticket/EVP-331-candidata-staging" ]; then
+            WIDGET_FRAME_ANCESTORS="'self' https://bellomito-qa.invalid"
+          fi
+
           if [ "$ENV" = "production" ]; then
             IMAGE_PREFIX="everprop"
             PANEL_API_URL="https://api.everprop.app"
@@ -80,8 +190,11 @@ jobs:
             IMAGE_PREFIX="everprop-staging"
             PANEL_API_URL="https://api-staging.everprop.app"
           fi
+          if [ "$ACTION" = "qa-release" ]; then
+            IMAGE_PREFIX="everprop-staging-qa"
+          fi
 
-          SHA="$(printf '%s' "${{ github.sha }}" | cut -c1-7)"
+          SHA="${GITHUB_SHA:0:7}"
           {
             echo "environment=$ENV"
             echo "action=$ACTION"
@@ -89,6 +202,10 @@ jobs:
             echo "sha=$SHA"
             echo "image_prefix=$IMAGE_PREFIX"
             echo "panel_api_url=$PANEL_API_URL"
+            echo "staging_visit_forward=$STAGING_VISIT_FORWARD"
+            echo "staging_gemini_preflight=$STAGING_GEMINI_PREFLIGHT"
+            echo "widget_frame_ancestors=$WIDGET_FRAME_ANCESTORS"
+            echo "qa_widget_case=$QA_WIDGET_CASE"
           } >> "$GITHUB_OUTPUT"
 
   deploy:
@@ -105,6 +222,11 @@ jobs:
       SHA: ${{ needs.resolve.outputs.sha }}
       IMAGE_PREFIX: ${{ needs.resolve.outputs.image_prefix }}
       PANEL_API_URL: ${{ needs.resolve.outputs.panel_api_url }}
+      STAGING_VISIT_FORWARD: ${{ needs.resolve.outputs.staging_visit_forward }}
+      STAGING_GEMINI_PREFLIGHT: ${{ needs.resolve.outputs.staging_gemini_preflight }}
+      WIDGET_FRAME_ANCESTORS: ${{ needs.resolve.outputs.widget_frame_ancestors }}
+      QA_WIDGET_REVISION: ${{ inputs.qa_widget_revision }}
+      QA_WIDGET_CASE: ${{ needs.resolve.outputs.qa_widget_case }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -124,11 +246,11 @@ jobs:
           done
 
       - name: Configurar Docker Buildx
-        if: env.ACTION == 'deploy'
+        if: env.ACTION == 'deploy' || env.ACTION == 'qa-release'
         uses: docker/setup-buildx-action@v3
 
       - name: Compilar imagen API en GitHub Actions
-        if: env.ACTION == 'deploy' && (env.TARGET == 'all' || env.TARGET == 'api')
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'api')
         uses: docker/build-push-action@v6
         with:
           context: everprop-api
@@ -136,13 +258,13 @@ jobs:
           load: true
           tags: ${{ env.IMAGE_PREFIX }}-api:${{ env.SHA }}
           labels: |
-            org.opencontainers.image.revision=${{ env.SHA }}
+            org.opencontainers.image.revision=${{ github.sha }}
             everprop.deploy=github-actions
           cache-from: type=gha,scope=everprop-api
           cache-to: type=gha,mode=max,scope=everprop-api
 
       - name: Compilar imagen Panel en GitHub Actions
-        if: env.ACTION == 'deploy' && (env.TARGET == 'all' || env.TARGET == 'panel')
+        if: (env.ACTION == 'deploy' || env.ACTION == 'qa-release') && (env.TARGET == 'all' || env.TARGET == 'panel')
         uses: docker/build-push-action@v6
         with:
           context: everprop-public
@@ -153,8 +275,9 @@ jobs:
             NEXT_PUBLIC_EVERPROP_API_URL=${{ env.PANEL_API_URL }}
             NEXT_PUBLIC_EVERPROP_TENANT=bellomo
             NEXT_PUBLIC_DATA_MODE=api
+            EVERSYS_WIDGET_FRAME_ANCESTORS=${{ env.WIDGET_FRAME_ANCESTORS }}
           labels: |
-            org.opencontainers.image.revision=${{ env.SHA }}
+            org.opencontainers.image.revision=${{ github.sha }}
             everprop.deploy=github-actions
           cache-from: type=gha,scope=everprop-panel-${{ env.DEPLOY_ENV }}
           cache-to: type=gha,mode=max,scope=everprop-panel-${{ env.DEPLOY_ENV }}
@@ -162,11 +285,29 @@ jobs:
       - name: Empaquetar kit, código e imágenes precompiladas
         run: |
           mkdir -p /tmp/artifacts
-          git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps
+          if [[ "$ACTION" == qa-fixtures || "$ACTION" == qa-release ]]; then
+            git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps \
+              everprop-api/tests/e2e/gemini-widget-probe.php \
+              everprop-api/tests/e2e/gemini-widget-provider-fixtures.php \
+              everprop-api/tests/e2e/gemini-widget-provider-failures.php \
+              everprop-api/tests/e2e/gemini-widget-database-faults.php \
+              everprop-api/tests/e2e/gemini-widget-staging-fixtures.php \
+              everprop-api/tests/e2e/gemini-widget-case-worker.php \
+              everprop-api/tests/Feature/Evals/EvalCaseSupport.php
+          else
+            git archive -o /tmp/artifacts/kit.tar HEAD deploy/vps
+          fi
           if [ "$ACTION" = "plan" ] || [ "$ACTION" = "deploy" ]; then
             git archive -o "/tmp/artifacts/code-${SHA}.tar" HEAD everprop-api everprop-public
           fi
-          if [ "$ACTION" = "deploy" ]; then
+          if [ "$ACTION" = "qa-data" ] || [ "$ACTION" = "qa-release" ]; then
+            bash deploy/vps/staging-gemini-schema.sh > /tmp/artifacts/qa-schema.sql
+          fi
+          if [ "$ACTION" = "qa-widget" ]; then
+            git fetch --no-tags --depth=1 origin "$QA_WIDGET_REVISION"
+            printf '%s\n' "$QA_WIDGET_REVISION" | git pack-objects --stdout --revs > /tmp/artifacts/qa-source.pack
+          fi
+          if [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
             if [ "$TARGET" = "all" ] || [ "$TARGET" = "api" ]; then
               docker save "${IMAGE_PREFIX}-api:${SHA}" | gzip -1 > "/tmp/artifacts/img-api-${SHA}.tar.gz"
             fi
@@ -195,13 +336,21 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           WORK="/tmp/everprop-deploy-${DEPLOY_ENV}"
+          case "$ACTION" in
+            qa-data|qa-runtime|qa-ingress|qa-fixtures|qa-browser|qa-widget|qa-widget-report|qa-release) WORK="/tmp/everprop-staging-${ACTION}" ;;
+          esac
           SSH_OPTS=(-i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -q)
+          if [[ "$ACTION" == qa-* ]]; then
+            SSH_OPTS+=(-o ConnectionAttempts=2)
+            SCP_OPTS+=(-o ConnectionAttempts=2)
+          fi
           DEST="${VPS_USER}@${VPS_HOST}"
 
           ssh "${SSH_OPTS[@]}" "$DEST" "rm -rf '$WORK' && mkdir -p '$WORK'"
           scp "${SCP_OPTS[@]}" /tmp/artifacts/kit.tar "$DEST:$WORK/kit.tar"
 
+          RUN_SCRIPT=deploy/vps/remote-deploy.sh
           case "$ACTION" in
             plan|deploy)
               scp "${SCP_OPTS[@]}" "/tmp/artifacts/code-${SHA}.tar" "$DEST:$WORK/code-${SHA}.tar"
@@ -213,9 +362,45 @@ jobs:
             status)
               ARGS="status"
               ;;
+            qa-data|qa-release)
+              read -r schema_sha _ < <(sha256sum /tmp/artifacts/qa-schema.sql)
+              [[ "$schema_sha" =~ ^[a-f0-9]{64}$ ]] || exit 1
+              scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-schema.sql "$DEST:$WORK/qa-schema.sql"
+              RUN_SCRIPT=deploy/vps/staging-gemini-data.sh
+              ARGS="$WORK/qa-schema.sql $schema_sha"
+              if [ "$ACTION" = "qa-release" ]; then
+                RUN_SCRIPT=deploy/vps/staging-gemini-runtime.sh
+                ARGS="$GITHUB_SHA"
+              fi
+              ;;
+            qa-runtime)
+              RUN_SCRIPT=deploy/vps/staging-gemini-runtime.sh
+              ARGS=""
+              ;;
+            qa-ingress)
+              RUN_SCRIPT=deploy/vps/staging-gemini-ingress.sh
+              ARGS=""
+              ;;
+            qa-fixtures)
+              RUN_SCRIPT=deploy/vps/staging-gemini-fixtures.sh
+              ARGS=""
+              ;;
+            qa-browser)
+              RUN_SCRIPT=deploy/vps/staging-gemini-browser.sh
+              ARGS=""
+              ;;
+            qa-widget)
+              scp "${SCP_OPTS[@]}" /tmp/artifacts/qa-source.pack "$DEST:$WORK/qa-source.pack"
+              RUN_SCRIPT=deploy/vps/staging-gemini-widget.sh
+              ARGS="$QA_WIDGET_REVISION $QA_WIDGET_CASE $WORK/qa-source.pack"
+              ;;
+            qa-widget-report)
+              RUN_SCRIPT=deploy/vps/staging-gemini-widget-report.sh
+              ARGS="$QA_WIDGET_REVISION $WORK $QA_WIDGET_CASE"
+              ;;
           esac
 
-          if [ "$ACTION" = "deploy" ]; then
+          if [ "$ACTION" = "deploy" ] || [ "$ACTION" = "qa-release" ]; then
             for img_tar in /tmp/artifacts/img-*.tar.gz; do
               [ -f "$img_tar" ] || continue
               base="$(basename "$img_tar")"
@@ -225,6 +410,29 @@ jobs:
             done
           fi
 
+          PREPARE=""
+          if [ "$ACTION" = "qa-release" ]; then
+            PREPARE="bash deploy/vps/staging-gemini-data.sh $WORK/qa-schema.sql $schema_sha $GITHUB_SHA && "
+          fi
+          if [ "$STAGING_VISIT_FORWARD" = "true" ]; then
+            PREPARE="bash deploy/vps/staging-visit-forward.sh $WORK/code-${SHA}.tar && "
+          fi
+          if [ "$STAGING_GEMINI_PREFLIGHT" = "true" ]; then
+            PREPARE="bash deploy/vps/staging-gemini-preflight.sh $GITHUB_SHA && "
+          fi
           # Desacoplado con setsid para tolerar cortes breves de SSH.
-          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c 'bash deploy/vps/remote-deploy.sh $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
+          ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tar -xf kit.tar && (sudo setsid env DEPLOY_ENV='$DEPLOY_ENV' SKIP_BUILD=1 bash -c '${PREPARE}bash $RUN_SCRIPT $ARGS; echo EXIT=\$?' > run.log 2>&1 < /dev/null & echo \$! > run.pid)"
           ssh "${SSH_OPTS[@]}" "$DEST" "cd '$WORK' && tail -n +1 -f --pid=\$(cat run.pid) run.log && grep -qx EXIT=0 run.log"
+          if [ "$ACTION" = "qa-widget-report" ]; then
+            scp "${SCP_OPTS[@]}" "$DEST:$WORK/review.tar.gz" /tmp/artifacts/review.tar.gz
+            ssh "${SSH_OPTS[@]}" "$DEST" "rm -f '$WORK/review.tar.gz'"
+          fi
+
+      - name: Conservar el informe sintético para revisión
+        if: env.ACTION == 'qa-widget-report'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bellomito-staging-widget-review
+          path: /tmp/artifacts/review.tar.gz
+          if-no-files-found: error
+          retention-days: 14

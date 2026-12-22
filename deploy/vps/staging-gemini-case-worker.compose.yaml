@@ -1,0 +1,42 @@
+# Overlay for the worker of the disposable staging environment.
+services:
+  worker:
+    init: false
+    command: ["php", "tests/e2e/gemini-widget-case-worker.php"]
+    environment:
+      E2E_GEMINI_CASE_WORKER: "1"
+      E2E_GEMINI_STAGING_FIXTURES: "1"
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - >-
+          exit(@file_get_contents("/proc/1/cmdline") ===
+          implode(chr(0), ["php", "tests/e2e/gemini-widget-case-worker.php", ""]) ? 0 : 1);
+    volumes:
+      - type: bind
+        source: ${E2E_GEMINI_RELEASE:?Supply the evaluated release directory}/everprop-api/tests/e2e/gemini-widget-case-worker.php
+        target: /var/www/html/tests/e2e/gemini-widget-case-worker.php
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${E2E_GEMINI_RELEASE:?Supply the evaluated release directory}/everprop-api/tests/e2e/gemini-widget-staging-fixtures.php
+        target: /var/www/html/tests/e2e/gemini-widget-staging-fixtures.php
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${E2E_GEMINI_RELEASE:?Supply the evaluated release directory}/everprop-api/tests/e2e/gemini-widget-database-faults.php
+        target: /var/www/html/tests/e2e/gemini-widget-database-faults.php
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${E2E_GEMINI_RELEASE:?Supply the evaluated release directory}/everprop-api/tests/e2e/gemini-widget-provider-failures.php
+        target: /var/www/html/tests/e2e/gemini-widget-provider-failures.php
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${E2E_GEMINI_RELEASE:?Supply the evaluated release directory}/everprop-api/tests/e2e/gemini-widget-provider-fixtures.php
+        target: /var/www/html/tests/e2e/gemini-widget-provider-fixtures.php
+        read_only: true
+        bind: { create_host_path: false }

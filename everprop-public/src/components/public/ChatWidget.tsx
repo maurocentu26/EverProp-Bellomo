@@ -1,16 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileText, Send } from "lucide-react";
+import { FileText, Send, X } from "lucide-react";
+import "./chat-widget.css";
 import { chatStorageKey, dropToken, loadToken, pickStore, saveToken } from "@/lib/chat-session";
+import { PROJECT_PATH, readChatHost } from "@/lib/chat-host";
+import { ChatRichContent, type ChatProjectCard } from "./ChatRichContent";
 
 type WidgetMedia = { kind: string; name: string; mime: string; size: number; url: string };
-type WidgetMessage = { sequence: number; from: "visitor" | "assistant" | "advisor"; text: string | null; at: string; media?: WidgetMedia | null };
-type Pending = { clientId: string; text: string; failed: boolean };
+type WidgetMessage = { sequence: number; from: "visitor" | "assistant" | "advisor"; text: string | null; at: string; media?: WidgetMedia | null; rich?: { projects: ChatProjectCard[] } | null };
+type RichUpdate = { sequence: number; rich: NonNullable<WidgetMessage["rich"]> | null };
+type MessageFeed = { data: WidgetMessage[]; next_after: number; rich_updates?: RichUpdate[] };
+type Pending = { clientId: string; text: string; failed: boolean; pagePath: string | null };
 type Store = ReturnType<typeof pickStore>;
 // boot: not mounted yet (server and first client render match) · restoring: a saved session is loading its history.
 type Phase = "boot" | "restoring" | "ready" | "expired";
 
+const RICH_REFRESH_LIMIT = 20;
 const TENANT_HEADER = process.env.NODE_ENV === "development" ? process.env.NEXT_PUBLIC_EVERPROP_TENANT || "bellomo" : null;
 
 async function call<T>(path: string, init: RequestInit & { token?: string | null } = {}): Promise<{ status: number; body: T | null }> {
@@ -26,7 +32,7 @@ async function call<T>(path: string, init: RequestInit & { token?: string | null
  * Visitor chat. Anonymous: the session token only grants access to this one conversation.
  * Messages are durable on the server before they show up; retries reuse the same client id.
  */
-export function ChatWidget({ widgetId, title = "Chateá con nosotros", embedded = false }: { widgetId: string; title?: string; embedded?: boolean }) {
+export function ChatWidget({ widgetId, title = "Bellomito", embedded = false, framed = false }: { widgetId: string; title?: string; embedded?: boolean; framed?: boolean }) {
   const [token, setToken] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("boot");
   const [persistent, setPersistent] = useState(true);
@@ -35,10 +41,14 @@ export function ChatWidget({ widgetId, title = "Chateá con nosotros", embedded 
   const [messages, setMessages] = useState<WidgetMessage[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [draft, setDraft] = useState("");
+  const [hostOrigin, setHostOrigin] = useState<string>();
   const [error, setError] = useState("");
   const lastSequence = useRef(0);
+  const displayedRich = useRef(new Set<number>());
+  const pendingPoll = useRef<{ token: string; response: ReturnType<typeof call<MessageFeed>> } | null>(null);
   const sessionPromise = useRef<Promise<string | null> | null>(null);
   const bottom = useRef<HTMLLIElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const key = chatStorageKey(widgetId);
 
   // Read storage after mount only, so the server and the first client render show the same "loading" markup.
@@ -54,6 +64,8 @@ export function ChatWidget({ widgetId, title = "Chateá con nosotros", embedded 
     setToken(saved.token);
     setPhase(saved.token ? "restoring" : saved.expired ? "expired" : "ready");
   }, [key]);
+
+  useEffect(() => { void readChatHost().then((host) => setHostOrigin(host?.origin)); }, []);
 
   const startSession = useCallback(async (): Promise<string | null> => {
     const response = await call<{ data: { token: string; expires_at?: string } }>("/api/v1/public/chat/sessions", {
@@ -74,12 +86,26 @@ export function ChatWidget({ widgetId, title = "Chateá con nosotros", embedded 
   // Expired or revoked: say so instead of showing the welcome as if there had never been a conversation.
   const expire = useCallback((failed: string) => {
     dropToken(store.current, key, failed); setToken(null); sessionPromise.current = null; lastSequence.current = 0; setMessages([]);
+    displayedRich.current.clear(); pendingPoll.current = null;
     setLoadFailed(false); setPhase("expired");
   }, [key]);
 
   const poll = useCallback(async () => {
     if (!token) return;
-    const response = await call<{ data: WidgetMessage[]; next_after: number }>(`/api/v1/public/chat/messages?after=${lastSequence.current}`, { token }).catch(() => null);
+    const inflight = pendingPoll.current;
+    if (inflight?.token === token) {
+      await inflight.response.catch(() => null);
+      return;
+    }
+    const query = new URLSearchParams({ after: String(lastSequence.current) });
+    for (const sequence of Array.from(displayedRich.current).slice(0, RICH_REFRESH_LIMIT)) {
+      query.append("rich_sequences[]", String(sequence));
+    }
+    const pending = { token, response: call<MessageFeed>(`/api/v1/public/chat/messages?${query}`, { token }) };
+    pendingPoll.current = pending;
+    const response = await pending.response.catch(() => null);
+    if (pendingPoll.current !== pending) return;
+    pendingPoll.current = null;
     if (response?.status === 401) { expire(token); return; }
     if (!response || response.status !== 200) {
       // Network or server trouble: keep the session and retry, but never leave "Cargando…" up forever.
@@ -91,9 +117,25 @@ export function ChatWidget({ widgetId, title = "Chateá con nosotros", embedded 
     const fresh = response.body?.data ?? [];
     // The server holds the cursor back behind replies that are not visible yet, so none is skipped.
     if (typeof response.body?.next_after === "number") lastSequence.current = response.body.next_after;
-    if (fresh.length > 0) {
-      setMessages((current) => [...current, ...fresh.filter((m) => !current.some((c) => c.sequence === m.sequence))]
-        .sort((a, b) => a.sequence - b.sequence));
+    const updates = response.body?.rich_updates ?? [];
+    for (const message of fresh) {
+      if (message.rich?.projects.length) displayedRich.current.add(message.sequence);
+      else displayedRich.current.delete(message.sequence);
+    }
+    for (const update of updates) {
+      // Move checked cards to the tail so long conversations rotate through bounded batches.
+      displayedRich.current.delete(update.sequence);
+      if (update.rich?.projects.length) displayedRich.current.add(update.sequence);
+    }
+    if (fresh.length > 0 || updates.length > 0) {
+      setMessages((current) => {
+        const bySequence = new Map([...current, ...fresh].map((message) => [message.sequence, message]));
+        for (const { sequence, rich } of updates) {
+          const message = bySequence.get(sequence);
+          if (message) bySequence.set(sequence, { ...message, rich });
+        }
+        return [...bySequence.values()].sort((a, b) => a.sequence - b.sequence);
+      });
     }
   }, [token, expire]);
 
@@ -110,7 +152,7 @@ export function ChatWidget({ widgetId, title = "Chateá con nosotros", embedded 
   useEffect(() => {
     if (window.parent === window) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") window.parent.postMessage({ type: "eversys:close" }, "*");
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) window.parent.postMessage({ type: "eversys:close" }, "*");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -123,7 +165,7 @@ export function ChatWidget({ widgetId, title = "Chateá con nosotros", embedded 
     if (!active) sessionPromise.current = null;
     if (!active) { setPending((list) => list.map((p) => p.clientId === item.clientId ? { ...p, failed: true } : p)); return; }
     const response = await call("/api/v1/public/chat/messages", {
-      method: "POST", token: active, body: JSON.stringify({ client_message_id: item.clientId, text: item.text }),
+      method: "POST", token: active, body: JSON.stringify({ client_message_id: item.clientId, text: item.text, page_path: item.pagePath }),
     }).catch(() => null);
     if (response?.status === 401) {
       // The session ran out before the poll noticed: show it, and the retry opens a new conversation.
@@ -143,63 +185,94 @@ export function ChatWidget({ widgetId, title = "Chateá con nosotros", embedded 
     event.preventDefault();
     const text = draft.trim();
     if (!text) return;
-    const item = { clientId: crypto.randomUUID(), text, failed: false };
+    const item = { clientId: crypto.randomUUID(), text, failed: false, pagePath: null };
     setPending((list) => [...list, item]);
     setDraft("");
-    void deliver(item);
+    void readChatHost().then((host) => {
+      const contextual = { ...item, pagePath: host?.pagePath ?? null };
+      if (host) setHostOrigin(host.origin);
+      setPending((list) => list.map((entry) => entry.clientId === item.clientId ? contextual : entry));
+      return deliver(contextual);
+    });
   }
 
   return (
-    <section className={`flex ${embedded ? "h-full" : "h-dvh"} flex-col bg-background text-foreground`} aria-label={title}>
-      <header className="border-b border-border bg-blue-600 px-4 py-3 text-white">
-        {embedded ? <h2 className="text-base font-bold">{title}</h2> : <h1 className="text-base font-bold">{title}</h1>}
-        {/* Neutral: with the assistant off only people answer. Automatic replies are labelled per message. */}
-        <p className="text-xs opacity-90">Te respondemos por este chat. Las respuestas automáticas dicen «Asistente virtual».</p>
+    <section className="bellomo-chat" data-embedded={embedded || undefined} aria-label={title}>
+      <header className="bellomo-chat__header">
+        <div className="bellomo-chat__identity">
+          <span className="bellomo-chat__mark" aria-hidden="true" />
+          <div className="bellomo-chat__heading">
+            {embedded ? <h2>{title}</h2> : <h1>{title}</h1>}
+            {/* Automatic replies are labelled per message, even when advisers share this channel. */}
+            <p>Te respondemos por este chat. Las respuestas automáticas dicen «Asistente virtual».</p>
+          </div>
+        </div>
+        {framed && <button type="button" className="bellomo-chat__close" aria-label="Cerrar chat"
+          onClick={() => window.parent.postMessage({ type: "eversys:close" }, "*")}>
+          <X size={22} aria-hidden />
+        </button>}
       </header>
       {!persistent && phase !== "boot" && (
-        <p className="border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">Este navegador no guarda el chat: si cerrás la página, no vas a poder retomar esta conversación.</p>
+        <p className="bellomo-chat__storage">Este navegador no guarda el chat: si cerrás la página, no vas a poder retomar esta conversación.</p>
       )}
-      {loadFailed && <p role="status" className="m-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">No pudimos cargar tus mensajes. Seguimos intentando…</p>}
-      {error && <p role="alert" className="m-3 rounded-lg bg-red-50 p-3 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200">{error}</p>}
-      <ol aria-label="Mensajes" aria-live="polite" className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-        {phase === "expired" && (
-          <li className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">Tu conversación anterior venció. Si escribís, empezás una nueva.</li>
-        )}
-        {messages.length === 0 && pending.length === 0 && (phase === "boot" || phase === "restoring") && (
-          <li className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">Cargando tu conversación…</li>
-        )}
-        {messages.length === 0 && pending.length === 0 && phase === "ready" && (
-          <li className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">¡Hola! Contanos qué estás buscando: zona, tipo de propiedad o código de unidad.</li>
-        )}
-        {messages.map((m) => (
-          <li key={m.sequence} className={`flex ${m.from === "visitor" ? "justify-end" : "justify-start"}`}>
-            <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${m.from === "visitor" ? "bg-blue-600 text-white" : "bg-muted"}`}>
-              {m.from !== "visitor" && <p className="mb-0.5 text-[11px] font-semibold opacity-75">{m.from === "advisor" ? "Asesor" : "Asistente virtual"}</p>}
-              {m.media && token && <MediaFile media={m.media} token={token} />}
-              {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
-            </div>
-          </li>
-        ))}
-        {pending.map((p) => (
-          <li key={p.clientId} className="flex justify-end">
-            <div className="max-w-[85%] rounded-2xl bg-blue-600/70 px-3 py-2 text-sm text-white">
-              <p className="whitespace-pre-wrap break-words">{p.text}</p>
-              {p.failed ? (
-                <button type="button" onClick={() => { setPending((list) => list.map((x) => x.clientId === p.clientId ? { ...x, failed: false } : x)); void deliver(p); }}
-                  className="mt-1 text-[11px] font-semibold underline">No se envió · Reintentar</button>
-              ) : <p className="mt-1 text-right text-[11px] opacity-80">Enviando…</p>}
-            </div>
-          </li>
-        ))}
-        <li ref={bottom} aria-hidden className="h-px" />
-      </ol>
-      <form onSubmit={submit} className="flex items-end gap-2 border-t border-border p-3">
+      {loadFailed && <p role="status" className="bellomo-chat__notice bellomo-chat__notice--warning">No pudimos cargar tus mensajes. Seguimos intentando…</p>}
+      {error && <p role="alert" className="bellomo-chat__notice bellomo-chat__notice--error">{error}</p>}
+      <div className="bellomo-chat__history">
+        <ol aria-label="Mensajes" aria-live="polite" role="list" className="bellomo-chat__messages">
+          {phase === "expired" && (
+            <li className="bellomo-chat__notice--warning bellomo-chat__empty">Tu conversación anterior venció. Si escribís, empezás una nueva.</li>
+          )}
+          {messages.length === 0 && pending.length === 0 && (phase === "boot" || phase === "restoring") && (
+            <li className="bellomo-chat__empty">Cargando tu conversación…</li>
+          )}
+          {messages.length === 0 && pending.length === 0 && phase === "ready" && (
+            <li className="bellomo-chat__empty">¡Hola! ¿Qué proyecto o zona te interesa?</li>
+          )}
+          {messages.map((m) => (
+            <li key={m.sequence} className="bellomo-chat__message" data-visitor={m.from === "visitor" || undefined}>
+              <div className={m.rich?.projects.length ? "bellomo-chat__bubble bellomo-chat__bubble--wide" : "bellomo-chat__bubble"}>
+                {m.from !== "visitor" && <p className="bellomo-chat__author">{m.from === "advisor" ? "Asesor" : "Asistente virtual"}</p>}
+                {m.media && token && <MediaFile media={m.media} token={token} />}
+                {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
+                {m.from === "assistant" && m.rich && <ChatRichContent key={m.rich.projects.map((project) => project.id).join(",")} projects={m.rich.projects} hostOrigin={hostOrigin}
+                  onNavigate={(path) => {
+                    if (hostOrigin && PROJECT_PATH.test(path)) window.parent.postMessage({ type: "eversys:navigate", path }, hostOrigin);
+                  }}
+                  onAction={(action, project) => {
+                    setDraft(action === "visit"
+                      ? `Quiero solicitar una visita a ${project.name}.`
+                      : `¿Me pueden contactar por WhatsApp para consultar por ${project.name}?`);
+                    textarea.current?.focus();
+                  }} />}
+              </div>
+            </li>
+          ))}
+          {pending.map((p) => (
+            <li key={p.clientId} className="bellomo-chat__message" data-visitor>
+              <div className="bellomo-chat__bubble bellomo-chat__bubble--pending">
+                <p className="whitespace-pre-wrap break-words">{p.text}</p>
+                {p.failed ? (
+                  <button type="button" onClick={() => { setPending((list) => list.map((x) => x.clientId === p.clientId ? { ...x, failed: false } : x)); void deliver(p); }}
+                    className="bellomo-chat__retry">No se envió · Reintentar</button>
+                ) : <p className="bellomo-chat__delivery">Enviando…</p>}
+              </div>
+            </li>
+          ))}
+          <li ref={bottom} aria-hidden className="bellomo-chat__end" />
+        </ol>
+      </div>
+      <form onSubmit={submit} className="bellomo-chat__composer">
         <label htmlFor="widget-message" className="sr-only">Tu mensaje</label>
-        <textarea id="widget-message" value={draft} rows={1} maxLength={2000} onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(e); } }}
-          className="min-h-11 flex-1 resize-none rounded-xl border border-border bg-background px-3 py-2 text-sm" placeholder="Escribí tu consulta…" />
-        <button type="submit" disabled={draft.trim() === ""} aria-label="Enviar" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-blue-600 text-white disabled:opacity-60">
-          <Send className="h-4 w-4" aria-hidden />
+        <textarea id="widget-message" ref={textarea} value={draft} rows={2} maxLength={2000} onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+            e.preventDefault();
+            submit(e);
+          }}
+          className="bellomo-chat__input" placeholder="Escribí tu consulta…" />
+        <button type="submit" disabled={draft.trim() === ""} aria-label="Enviar" className="bellomo-chat__send">
+          <Send size={20} aria-hidden />
+          <span className="bellomo-chat__send-label">Enviar</span>
         </button>
       </form>
     </section>
@@ -225,20 +298,20 @@ function MediaFile({ media, token }: { media: WidgetMedia; token: string }) {
     return () => { alive = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [media.url, token]);
 
-  if (failed) return <p className="mb-1 text-xs opacity-75">No se pudo cargar el archivo.</p>;
+  if (failed) return <p className="bellomo-chat__delivery">No se pudo cargar el archivo.</p>;
   if (media.kind === "IMAGE") {
     return url
       // eslint-disable-next-line @next/next/no-img-element -- blob of an authorized file
-      ? <a href={url} target="_blank" rel="noopener noreferrer" className="mb-1 block overflow-hidden rounded-lg"><img src={url} alt={media.name} className="max-h-64 w-full object-cover" /></a>
-      : <div className="mb-1 h-40 w-56 max-w-full animate-pulse rounded-lg bg-black/10 motion-reduce:animate-none" aria-label="Cargando foto" />;
+      ? <a href={url} target="_blank" rel="noopener noreferrer" className="bellomo-chat__photo"><img src={url} alt={media.name} /></a>
+      : <div className="bellomo-chat__photo-placeholder" role="img" aria-label="Cargando foto" />;
   }
   return (
     <a href={url ?? undefined} target="_blank" rel="noopener noreferrer" download={media.name} aria-disabled={!url}
-      className="mb-1 flex min-h-12 items-center gap-2 rounded-lg bg-black/5 px-3 py-2 dark:bg-white/10">
+      className="bellomo-chat__file">
       <FileText className="h-6 w-6 shrink-0" aria-hidden />
       <span className="min-w-0">
         <span className="block truncate font-semibold">{media.name}</span>
-        <span className="block text-[11px] opacity-75">{url ? "PDF · tocá para abrir" : "Preparando PDF…"}</span>
+        <span className="block text-xs text-[var(--chat-muted)]">{url ? "PDF · tocá para abrir" : "Preparando PDF…"}</span>
       </span>
     </a>
   );

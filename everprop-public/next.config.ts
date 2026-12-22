@@ -11,6 +11,10 @@ const backendUrl = (
 const widgetFrameAncestors = process.env.EVERSYS_WIDGET_FRAME_ANCESTORS?.trim() || "'self'";
 
 const nextConfig: NextConfig = {
+  images: {
+    remotePatterns: [new URL("https://pub-6e84e10f99f7480da92cffa0fbe4b8b3.r2.dev/assets/**")],
+    maximumRedirects: 0,
+  },
   allowedDevOrigins: [
     "localhost:3000",
     "127.0.0.1:3000",

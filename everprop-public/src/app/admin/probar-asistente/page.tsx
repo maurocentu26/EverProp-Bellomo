@@ -18,6 +18,7 @@ import {
   ThumbsUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ChatRichContent } from "@/components/public/ChatRichContent";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -281,12 +282,15 @@ function AssistantMessageRow({
   return (
     <li className="flex flex-col items-start gap-2">
       <div className="flex w-full items-start gap-2">
-        <div className="wa-bubble max-w-[78%] rounded-2xl border border-border bg-card px-4 py-3 text-foreground shadow-xs">
+        <div className="wa-bubble min-w-0 max-w-[78%] rounded-2xl border border-border bg-card px-4 py-3 text-foreground shadow-xs">
           <p className="conversation-sender mb-1 text-xs font-semibold opacity-80">
             {message.from === "assistant" ? "Asistente virtual" : "Asesor"} · {formatArDate(message.at)}
             {message.handoff && <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">Derivó a un asesor</span>}
           </p>
           <p className="whitespace-pre-wrap break-words">{message.text}</p>
+          {message.from === "assistant" && !!message.rich?.projects.length && (
+            <ChatRichContent projects={message.rich.projects} />
+          )}
         </div>
 
         {/* Botón compacto al costado del mensaje para ver/editar o iniciar la calificación */}

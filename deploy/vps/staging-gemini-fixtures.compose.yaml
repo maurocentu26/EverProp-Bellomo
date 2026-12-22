@@ -1,0 +1,55 @@
+name: everprop-staging-e2e-fixtures
+
+services:
+  fixtures:
+    image: ${E2E_GEMINI_FIXTURE_IMAGE:?Supply the verified fixture image}
+    container_name: everprop-staging-e2e-fixtures
+    env_file: ./fixture.env
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_URL: https://api-staging.everprop.app
+      LOG_CHANNEL: stderr
+      EVERPROP_DEPLOY_ENV: staging
+      RAILWAY_ENVIRONMENT_NAME: staging
+      E2E_GEMINI_STAGING_FIXTURES: "1"
+      AGENT_LLM_PROVIDER: gemini
+      GEMINI_API_KEY: fixture-executor-no-provider-access
+      GEMINI_STAGING_ENABLED: "true"
+      GEMINI_PRODUCTION_ENABLED: "false"
+      CONVERSATIONS_AI_ENABLED: "true"
+      CONVERSATIONS_COPILOT_ENABLED: "false"
+      CONVERSATIONS_WEB_NEW_CONVERSATION_ALERTS_PER_10_MINUTES: "0"
+      META_SEND_ENABLED: "false"
+      WEBPUSH_PUBLIC_KEY: ""
+      WEBPUSH_PRIVATE_KEY: ""
+      MAIL_MAILER: array
+      FILESYSTEM_DISK: local
+      DB_CONNECTION: mysql
+      DB_URL: ""
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_SOCKET: ""
+      DB_DATABASE: everprop_staging_e2e
+      DB_USERNAME: everprop_e2e
+      QUEUE_CONNECTION: database
+      DB_QUEUE_CONNECTION: mysql
+      REDIS_URL: ""
+      REDIS_HOST: redis
+      CACHE_STORE: redis
+      CACHE_PREFIX: everprop_staging_e2e_runtime
+      TENANT_ALLOW_LOCAL_RESOLVER: "false"
+      TENANT_HOST_MAP_JSON: '{"api-staging.everprop.app":"e2e-gemini-staging-slot"}'
+      TRUSTED_HOSTS: api-staging.everprop.app
+      CORS_ALLOWED_ORIGINS: https://staging.everprop.app
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 224m
+    networks: [fixtures_data]
+
+networks:
+  fixtures_data:
+    external: true
+    name: everprop-staging-e2e-data

@@ -5,6 +5,7 @@ namespace App\Domain\AgentRuntime\Tools;
 use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\Conversations\Services\InboundMessageService;
 use Illuminate\Support\Facades\DB;
+use PDO;
 
 /**
  * Idempotency + epoch fence for mutating tools (tool-contract §4). The key is deterministic:
@@ -22,10 +23,28 @@ final class ToolExecutions
     /** @return array<string, mixed>|null */
     public function stored(ToolContext $context, string $tool, string $key): ?array
     {
-        $row = DB::table('tool_executions')->where('tenant_id', $context->tenantId)->where('tool_name', $tool)
-            ->where('idempotency_key', $key)->first(['result_json']);
+        $row = DB::table('tool_executions')->useWritePdo()->where('tenant_id', $context->tenantId)->where('tool_name', $tool)
+            ->where('idempotency_key', $key)->where('status', 'SUCCEEDED')->first(['result_json']);
 
         return $row === null ? null : json_decode((string) $row->result_json, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /** @return array<string, mixed>|null */
+    public function recoverCommitted(ToolContext $context, string $tool, string $key): ?array
+    {
+        $connection = DB::connection();
+        if ($connection->transactionLevel() !== 0) {
+            return null;
+        }
+        $pdo = $connection->getRawPdo();
+        if ($pdo instanceof PDO && $pdo->inTransaction()) {
+            // A failed commit can leave the driver in a transaction after Laravel has unwound its own scope.
+            $connection->disconnect();
+
+            return null;
+        }
+
+        return $this->stored($context, $tool, $key);
     }
 
     /**

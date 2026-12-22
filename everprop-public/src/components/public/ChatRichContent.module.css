@@ -1,0 +1,181 @@
+.rich {
+  container: chat-projects / inline-size;
+  color: var(--chat-text, var(--foreground));
+  margin-block-start: .6rem;
+}
+
+.comparison {
+  display: grid;
+  gap: .5rem;
+}
+
+@container chat-projects (inline-size >= 19rem) {
+  .comparison {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.card {
+  display: grid;
+  min-inline-size: 0;
+  align-content: start;
+  gap: .65rem;
+  padding: .65rem;
+  border: 1px solid var(--chat-border, var(--border));
+  border-radius: var(--chat-radius, .8rem);
+  background: var(--chat-surface, var(--background));
+  overflow-wrap: anywhere;
+}
+
+.card h3, .gallery h3 {
+  margin: 0;
+  font-size: .9rem;
+  font-weight: 700;
+}
+
+.card p, .card dl {
+  margin: 0;
+}
+
+.mapSection {
+  display: grid;
+  gap: .35rem;
+  min-inline-size: 0;
+}
+
+.mapCanvas {
+  z-index: 0;
+  block-size: 14rem;
+  border: 1px solid var(--chat-border, var(--border));
+  border-radius: .6rem;
+}
+
+.mapAction {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--chat-touch-size, 44px);
+  font-size: .8125rem;
+  text-decoration: underline;
+}
+
+.mapPlaces {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+  list-style: disc;
+  font-size: .775rem;
+}
+
+.mapPlaces span {
+  color: var(--chat-muted, var(--muted-foreground));
+}
+
+.card header p, .info {
+  color: var(--chat-muted, var(--muted-foreground));
+  font-size: .775rem;
+}
+
+.info {
+  display: grid;
+  gap: .5rem;
+}
+
+.info dl {
+  display: grid;
+  gap: .3rem;
+}
+
+.info dt {
+  font-size: .69rem;
+  font-weight: 600;
+}
+
+.info dd {
+  margin: 0;
+  color: var(--chat-text, var(--foreground));
+}
+
+.thumbnails {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(2.75rem, 1fr));
+  gap: .35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.thumbnails button {
+  inline-size: 100%;
+  min-block-size: var(--chat-touch-size, 44px);
+  border-radius: .45rem;
+  overflow: hidden;
+}
+
+.thumbnails img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: var(--chat-touch-size, 44px);
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+}
+
+.actions, .gallery footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem;
+}
+
+.actions a, .actions button, .gallery button {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--chat-touch-size, 44px);
+  padding: .3rem .5rem;
+  border: 1px solid var(--chat-border, var(--border));
+  border-radius: .55rem;
+  background: var(--chat-surface-raised, var(--muted));
+  color: var(--chat-text, var(--foreground));
+  font-size: .75rem;
+  font-weight: 600;
+  text-align: start;
+}
+
+.rich :is(button, a):focus-visible {
+  outline: 2px solid var(--chat-focus, var(--ring));
+  outline-offset: 2px;
+}
+
+.gallery {
+  inline-size: min(43rem, calc(100% - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: .75rem;
+  border: 1px solid var(--chat-border, var(--border));
+  border-radius: var(--chat-radius, .8rem);
+  background: var(--chat-surface, var(--background));
+  color: var(--chat-text, var(--foreground));
+}
+
+.gallery::backdrop {
+  background: rgb(0 0 0 / .62);
+}
+
+.gallery :is(header, footer) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .4rem;
+}
+
+.gallery img {
+  inline-size: 100%;
+  max-block-size: 65dvh;
+  block-size: auto;
+  margin-block: .65rem;
+  object-fit: contain;
+}
+
+.gallery [aria-disabled="true"] {
+  opacity: .5;
+}

@@ -216,6 +216,11 @@ final class OutputGuardTest extends TestCase
                 [], ['Hola, ¿qué loteos tienen en Alto Comedero?'], 'En Alto Comedero contamos con el proyecto Valle Verde. ¿Preferís alguna zona en particular?'],
             'a visit: the day question stays, the payment one goes' => ['¡Qué bueno que te guste Valle Verde! Para coordinar tu visita, ¿tenés algún día y horario preferido? Además, ¿cómo pensás pagarlo?',
                 [], ['me gusta Valle Verde, quiero ir a verlo'], '¡Qué bueno que te guste Valle Verde! Para coordinar tu visita, ¿tenés algún día y horario preferido?'],
+            'a visit: a request without question marks still takes priority' => [
+                'Necesito que me confirmes una hora concreta para mañana, ya que no puedo agendar una visita sin un horario específico. Además, ¿cómo pensás pagar el lote que buscás?',
+                [], ['Me gustaría visitar Pradera Sintética.', 'Mañana a la mañana me queda cómodo.', 'Mi correo para la visita es visitante@example.invalid.'],
+                'Necesito que me confirmes una hora concreta para mañana, ya que no puedo agendar una visita sin un horario específico.',
+            ],
             'a price question: one sentence with two questions keeps the first' => ['Sobre los valores de esas unidades, te lo confirma un asesor. Contame, ¿qué tenés pensado hacer con el lote y cómo pensás pagarlo?',
                 [], ['¿cuánto sale un lote en Los Cardinales?'], 'Sobre los valores de esas unidades, te lo confirma un asesor. Contame, ¿qué tenés pensado hacer con el lote?'],
             'informative question: no payment question' => ['El proceso detallado te lo confirma un asesor. ¿Cómo pensás pagarlo?',
@@ -832,6 +837,34 @@ final class OutputGuardTest extends TestCase
         $lot = ['project' => 'Valle Verde', 'code' => 'A-12', 'area_m2' => '412.50'];
         $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde cuenta con lotes desde 412,5 m².', [], [], facts: [$lot]));
         $this->assertContains('UNSUPPORTED_FACT', $guard->check('Valle Verde cuenta con lotes que van desde 412,5 m².', [], [], facts: [$lot]));
+    }
+
+    public function test_project_surface_accepts_repeated_units_and_direct_range_verbs(): void
+    {
+        $facts = [
+            ['project' => 'Arenales Sintético', 'category' => 'LOT', 'area_m2_min' => '360.00', 'area_m2_max' => '540.00', 'summary_only' => true],
+            ['project' => 'Molinos Sintético', 'category' => 'LOT', 'area_m2_min' => '420.00', 'area_m2_max' => '680.00', 'summary_only' => true],
+        ];
+        $guard = new OutputGuard;
+        $visitor = ['¿Entre qué superficies van en Arenales Sintético?'];
+
+        foreach ([
+            'En Arenales Sintético hay lotes entre 360 m² y 540 m².',
+            'En Arenales Sintético los lotes van de 360 a 540 m².',
+            'En Arenales Sintético hay lotes desde 360 hasta 540 m².',
+            'En Molinos Sintético los lotes van de 420 m² a 680 m².',
+        ] as $reply) {
+            $this->assertSame([], $guard->check($reply, [], [], visitorMessages: $visitor, facts: $facts), $reply);
+        }
+        foreach ([
+            'En Molinos Sintético los lotes van de 360 m² a 540 m².',
+            'En Arenales Sintético hay lotes entre 540 m² y 360 m².',
+            'En Arenales Sintético hay lotes desde 360 m² hasta 680 m².',
+            'En Arenales Sintético y Molinos Sintético los lotes van de 360 m² a 540 m².',
+            'Los lotes van de 360 m² a 540 m².',
+        ] as $reply) {
+            $this->assertContains('UNSUPPORTED_FACT', $guard->check($reply, [], [], visitorMessages: $visitor, facts: $facts), $reply);
+        }
     }
 
     private const LOCATIONS = ['Nueva Córdoba', 'Córdoba', 'Villa Allende', 'San Salvador de Jujuy', 'Jujuy'];

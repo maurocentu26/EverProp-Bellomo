@@ -140,6 +140,53 @@ final class ProjectLandingTest extends TestCase
             ->assertJsonPath('data.status_label', 'En obra')->assertJsonPath('data.slogan', null);
     }
 
+    public function test_chat_details_are_edited_without_changing_the_public_snapshot_contract(): void
+    {
+        $tenant = $this->identity();
+        $endpoint = $this->endpoint($this->project($tenant));
+        $details = [
+            'covered_area_m2' => 86.5, 'delivery_month' => '2028-03',
+            'nearby' => [['name' => 'Escuela del barrio', 'category' => 'SCHOOL', 'lat' => -24.25, 'lng' => -65.28]],
+        ];
+
+        $this->getJson($endpoint)->assertOk()->assertJsonPath('data.chat_details', null);
+        $this->putJson($endpoint, $this->payload() + ['chat_details' => $details])
+            ->assertOk()->assertJson(['data' => ['chat_details' => $details]], true);
+        $snapshot = $this->getJson('/api/v1/public/landing/projects')->assertOk()->assertJsonCount(1, 'data');
+        $this->assertArrayNotHasKey('chat_details', $snapshot->json('data.0'));
+
+        $this->putJson($endpoint, $this->payload())->assertOk()->assertJson(['data' => ['chat_details' => $details]], true);
+        $this->getJson($endpoint)->assertOk()->assertJson(['data' => ['chat_details' => $details]], true);
+        $other = $this->project(Tenant::factory()->create());
+        $this->putJson($this->endpoint($other), $this->payload() + ['chat_details' => $details])->assertNotFound();
+
+        $this->putJson($endpoint, $this->payload() + ['chat_details' => null])
+            ->assertOk()->assertJsonPath('data.chat_details', null);
+        $this->getJson($endpoint)->assertOk()->assertJsonPath('data.chat_details', null);
+    }
+
+    public function test_chat_details_reject_unapproved_shape_and_invalid_data(): void
+    {
+        $project = $this->project($this->identity());
+        $endpoint = $this->endpoint($project);
+        $point = ['name' => 'Acceso norte', 'category' => 'ACCESS', 'lat' => -24.25, 'lng' => -65.28];
+
+        $this->putJson($endpoint, $this->payload() + ['chat_details' => [
+            'covered_area_m2' => 0, 'delivery_month' => '2028-13',
+            'nearby' => [['name' => '<b>Escuela</b>', 'category' => 'OTHER', 'lat' => 91, 'lng' => -181]],
+        ]])->assertUnprocessable()->assertJsonValidationErrors([
+            'chat_details.covered_area_m2', 'chat_details.delivery_month', 'chat_details.nearby.0.name',
+            'chat_details.nearby.0.category', 'chat_details.nearby.0.lat', 'chat_details.nearby.0.lng',
+        ]);
+        $this->putJson($endpoint, $this->payload() + ['chat_details' => [
+            'nearby' => array_fill(0, 9, $point),
+        ]])->assertUnprocessable()->assertJsonValidationErrors('chat_details.nearby');
+        $this->putJson($endpoint, $this->payload() + ['chat_details' => [
+            'nearby' => [$point + ['url' => 'https://example.test']],
+        ]])->assertUnprocessable()->assertJsonValidationErrors('chat_details.nearby.0');
+        $this->assertDatabaseMissing('project_landing', ['project_id' => $project->id]);
+    }
+
     public function test_v11_publication_requires_status_lot_size_and_services_and_rejects_invalid_values(): void
     {
         $project = $this->project($this->identity());

@@ -1,0 +1,63 @@
+name: everprop-staging-e2e-data
+
+services:
+  mysql:
+    image: mysql:8.4
+    mem_limit: 512m
+    env_file: ${E2E_GEMINI_MYSQL_ENV_FILE:?Supply the dedicated MySQL credentials file}
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_USER: everprop_e2e
+      MYSQL_DATABASE: ""
+      MYSQL_ALLOW_EMPTY_PASSWORD: ""
+      MYSQL_RANDOM_ROOT_PASSWORD: ""
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --local-infile=OFF
+      - --skip-name-resolve
+    volumes:
+      - qa_mysql:/var/lib/mysql
+      - type: bind
+        source: ${E2E_GEMINI_SCHEMA_FILE:?Generate the disposable schema first}
+        target: /docker-entrypoint-initdb.d/10-schema.sql
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./staging-gemini-data-grant.sql
+        target: /docker-entrypoint-initdb.d/20-grant.sql
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [data]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u everprop_e2e
+          -D everprop_staging_e2e --batch --skip-column-names
+          -e "SELECT COUNT(*) FROM schema_versions WHERE version = '2026-12-21.001'" | grep -qx 1
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    mem_limit: 64m
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "48mb"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+networks:
+  data:
+    name: everprop-staging-e2e-data
+    internal: true
+
+volumes:
+  qa_mysql: {}

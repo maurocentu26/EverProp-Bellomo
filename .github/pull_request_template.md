@@ -6,6 +6,13 @@ Ticket: [EVP-XX](https://eversys.atlassian.net/browse/EVP-XX) · Informe: `docs/
 
 ## Verificación
 
+## Evidencia Gemini
+
+Para cambios en el runtime, prompt, corpus o widget web, completar estas verificaciones antes de abrir el PR.
+
+- [ ] Evaluación local aislada y en tenant sintético de staging, con revisión humana en escritorio y a 390 px.
+- [ ] Resumen vigente en `docs/tickets/evidence/EVP-XX/gemini-run.json`.
+
 ## Pendiente
 
 ## Forward SQL

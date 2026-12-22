@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  CollapsibleSection, errorsFor, KeyFactField, LandingCardPreview, LotFields, MapFields, Section, SloganField, StatusFields
+  BellomitoFields, CollapsibleSection, errorsFor, KeyFactField, LandingCardPreview, LotFields, MapFields, Section, SloganField, StatusFields
 } from "@/components/admin/LandingV11Fields";
 import { apiFetch, EverpropApiError } from "@/lib/everprop-api";
 import {
@@ -817,6 +817,10 @@ export default function ProjectWebEditor({
                             </div>
                             {textField("Dirección pública", "location.address", project.location.address, (address) => change({ location: { ...project.location, address: address || null } }), 300)}
                             <MapFields {...fields!} />
+                          </Section>
+
+                          <Section title="Datos aprobados para Bellomito">
+                            <BellomitoFields {...fields!} />
                           </Section>
 
                           <CollapsibleSection title="Descripción y características" hasErrors={errorsFor(errors, "description", "features").length > 0}>

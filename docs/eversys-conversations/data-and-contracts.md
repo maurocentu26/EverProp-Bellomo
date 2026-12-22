@@ -140,6 +140,18 @@ Onboarding: tenant DRAFT → configurar branding/horarios/catalogo/capacidades �
 
 Offboarding: suspender ingestión/envío, cancelar pendientes/leases, revocar conectores y sesiones, exportar bajo autorización, ejecutar retención/borrado por manifest de SQL/archivos/índices/cachés/proveedor, verificar ausencia de recuperabilidad operacional. Backups expiran conforme política documentada; restaurar debe reaplicar tombstones antes de habilitar acceso. Billing/auditoría conservan solo mínimos necesarios según política a aprobar, sin prometer borrado instantáneo de backups.
 
+### EVP-330: fichas del chat web
+
+`mostrar_proyectos` es una herramienta de lectura del chat web. Solo admite `project_ids`, con uno o dos UUID de proyectos publicados en el tenant de la conversación. La respuesta del bot guarda los UUID validados. El GET vuelve a validar publicación y proyecta las fichas con campos públicos y archivos registrados en R2. El panel de pruebas aplica la misma proyección después de autorizar su sesión.
+
+El POST de mensajes acepta `page_path` y `current_property_id` como referencias opcionales. El servidor conserva únicamente el UUID del proyecto que coincida con el catálogo de la sesión. La consulta implícita que usa esta pista se limita a herramientas de lectura, igual que una llamada a `mostrar_proyectos`. El GET mantiene `after`/`next_after` para mensajes y acepta hasta 20 `rich_sequences[]` del mismo hilo para actualizar fichas. Si se retira una ficha, devuelve `rich: null` para su secuencia.
+
+El editor de la landing admite `chat_details` con `covered_area_m2`, `delivery_month` en formato `YYYY-MM` y hasta ocho entradas en `nearby`. Las categorías aceptadas son `SCHOOL`, `HEALTHCARE` y `ACCESS`. Omitir `chat_details` conserva el valor anterior. Enviarlo como `null` elimina ese detalle opcional. El contrato público de la landing sigue en v1.1.
+
+La ficha web puede incluir esos datos publicados y `location`. El enlace se valida como URL de Google Maps. Con `CONVERSATIONS_WEB_MAP_PROVIDER=openstreetmap` se habilitan además las coordenadas de los marcadores. El navegador comienza a solicitar teselas al abrir el mapa.
+
+En el chat web el botón de visita prepara un borrador. Antes de una escritura, el backend valida que la conversación sustente el destino, cada franja y los datos de contacto. Vincula el resumen al hilo y a los argumentos. Solo registra la solicitud `REQUESTED` ante un consentimiento explícito posterior a ese resumen y con los mismos datos. El asesor confirma la visita desde su propio flujo. El destino por proyecto requiere el esquema de EVP-326.
+
 ## Criterios de aceptación del contrato
 
 - Diez entregas concurrentes del mismo evento producen un mensaje y un efecto CRM; clave repetida con cuerpo distinto da conflicto.

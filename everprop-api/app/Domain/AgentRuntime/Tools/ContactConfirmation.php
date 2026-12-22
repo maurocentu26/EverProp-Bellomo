@@ -83,18 +83,19 @@ final class ContactConfirmation
      *
      * @param  array<string, mixed>  $arguments
      */
-    public function requireConfirmed(ToolContext $context, string $tool, array $arguments): void
+    public function requireConfirmed(ToolContext $context, string $tool, array $arguments, ?\Closure $visitSummary = null): void
     {
-        $this->requirePhoneDetails($context, $arguments);
-        foreach (['notes', 'contact_name'] as $field) {
-            if (isset($arguments[$field])) {
-                // EVP-113: citation marks and invisible characters are never shown in the summary nor stored in the
-                // lead. The same clean text is stored, shown and, once confirmed, compared again (cleaning is idempotent).
-                $arguments[$field] = app(OutputGuard::class)->citations((string) $arguments[$field])[0];
+        if ($visitSummary === null) {
+            $this->requirePhoneDetails($context, $arguments);
+            foreach (['notes', 'contact_name'] as $field) {
+                if (isset($arguments[$field])) {
+                    // EVP-113: the summary and lead use the same text without citation marks or invisible characters.
+                    $arguments[$field] = app(OutputGuard::class)->citations((string) $arguments[$field])[0];
+                }
             }
         }
         ksort($arguments);
-        $allowed = $this->locked($context, function (object $session, array &$state) use ($context, $tool, $arguments): bool {
+        $allowed = $this->locked($context, function (object $session, array &$state) use ($context, $tool, $arguments, $visitSummary): bool {
             $pending = $state[self::KEY] ?? null;
             if (($pending['confirmed_sequence'] ?? null) === $context->inputSequence
                 && $pending['epoch'] === $context->epoch && $pending['tool'] === $tool
@@ -103,6 +104,12 @@ final class ContactConfirmation
             }
             // One immutable proposal per turn; a second model call cannot replace what will be shown.
             if (($pending['run_id'] ?? null) !== $context->runId) {
+                if ($visitSummary !== null) {
+                    $state[self::KEY] = ['run_id' => $context->runId, 'epoch' => $context->epoch, 'tool' => $tool,
+                        'arguments' => $arguments, 'summary' => $visitSummary()];
+
+                    return false;
+                }
                 $visible = [
                     'Nombre' => $arguments['contact_name'] ?? null,
                     'Teléfono' => $arguments['contact_phone'] ?? app(ContactDetails::class)->whatsAppPhone($context),
@@ -195,17 +202,19 @@ final class ContactConfirmation
     private function sameArguments(array $stored, array $arguments): bool
     {
         ksort($stored);
+        $canonical = app(ToolExecutions::class);
 
-        return $stored === $arguments;
+        return $canonical->canonical($stored) === $canonical->canonical($arguments);
     }
 
     /** Returns only a newly prepared summary for this run, never an older or confirmed one. */
-    public function summary(ToolContext $context): ?string
+    public function summary(ToolContext $context, ?string $tool = null): ?string
     {
         $session = $this->session($context)->first(['state_json']);
         $pending = (json_decode((string) $session?->state_json, true) ?: [])[self::KEY] ?? null;
 
-        return ($pending['run_id'] ?? null) === $context->runId && ! isset($pending['message_id']) ? $pending['summary'] : null;
+        return ($pending['run_id'] ?? null) === $context->runId && ! isset($pending['message_id'])
+            && ($tool === null || $pending['tool'] === $tool) ? $pending['summary'] : null;
     }
 
     /**
@@ -251,7 +260,8 @@ final class ContactConfirmation
             // A burst ("ok" then "pero cambiá el mail") is not a plain yes: anything the customer sent after it voids it.
             $followUp = $messages()->where('sequence', '>', $context->inputSequence)->where('direction', 'INBOUND')
                 ->where('sender_type', 'CONTACT')->exists();
-            if ($followUp || ! self::matches($pending, $summary, $first, $context->epoch, $context->inputSequence)) {
+            $changedSummary = $pending['tool'] === 'solicitar_visita' && $summary?->text_body !== $pending['summary'];
+            if ($followUp || $changedSummary || ! self::matches($pending, $summary, $first, $context->epoch, $context->inputSequence)) {
                 unset($state[self::KEY]);
 
                 return null;
@@ -260,6 +270,22 @@ final class ContactConfirmation
 
             return ['tool' => $pending['tool'], 'arguments' => $pending['arguments']];
         });
+    }
+
+    /** Recheck under the conversation lock in ToolExecutions::once, before any visit effect. */
+    public function assertVisitConfirmed(ToolContext $context, array $arguments): void
+    {
+        $session = $this->session($context)->lockForUpdate()->first(['state_json']);
+        $pending = (json_decode((string) $session?->state_json, true) ?: [])[self::KEY] ?? null;
+        $followUp = DB::table('messages')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('sequence', '>', $context->inputSequence)->where('direction', 'INBOUND')
+            ->where('sender_type', 'CONTACT')->lockForUpdate()->first(['id']);
+        ksort($arguments);
+        if ($followUp !== null || ($pending['confirmed_sequence'] ?? null) !== $context->inputSequence
+            || $pending['epoch'] !== $context->epoch || $pending['tool'] !== 'solicitar_visita'
+            || ! $this->sameArguments($pending['arguments'], $arguments)) {
+            throw new ToolError('VISIT_CONSENT_STALE', 'La conformidad para registrar la solicitud ya no está vigente.');
+        }
     }
 
     private function session(ToolContext $context): Builder

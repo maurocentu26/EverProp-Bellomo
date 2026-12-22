@@ -2,6 +2,19 @@ import { apiFetch } from "@/lib/everprop-api";
 
 export type LandingImage = { url: string; alt: string; kind: "PHOTO" | "RENDER" };
 export type LandingAsset = { url: string; title: string; mime_type: string };
+export const nearbyCategories = { SCHOOL: "Educación", HEALTHCARE: "Salud", ACCESS: "Acceso" } as const;
+export type LandingNearbyPoint = {
+  name: string;
+  // El formulario admite una fila incompleta mientras se edita.
+  category: keyof typeof nearbyCategories | "";
+  lat: number | null;
+  lng: number | null;
+};
+export type LandingChatDetails = {
+  covered_area_m2?: number | null;
+  delivery_month?: string | null;
+  nearby?: LandingNearbyPoint[];
+};
 export const commercialStatuses = {
   IN_WORKS: "En obra", ON_SALE: "En venta", OFF_PLAN: "Venta en pozo",
   FOR_RENT: "En alquiler", FUTURE: "Proyecto futuro", SOLD_OUT: "Vendido completamente"
@@ -86,6 +99,7 @@ export type LandingProject = {
   lot_size: { from_m2: number | null; to_m2: number | null } | null;
   services: LandingService[]; key_fact: string | null; maps_url: string | null;
   coordinates: { lat: number | null; lng: number | null } | null;
+  chat_details?: LandingChatDetails | null;
   sort_order: number; featured_order: number; cover: LandingImage | null;
   logo: { url: string; alt: string } | null; gallery: LandingImage[];
   features: string[]; documents: { title: string; url: string }[]; updated_at: string | null;

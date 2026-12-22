@@ -338,19 +338,23 @@ final class ConversationControl
     /**
      * Stores a bot reply as a QUEUED message + outbound job bound to the epoch the generation started
      * with. Rejects with STALE_CONTROL if control changed meanwhile: the draft is discarded, not sent.
+     *
+     * @param  list<string>  $projectIds
+     * @return array{message_id: int, job_id: int, sequence: int, replayed: bool}
      */
-    /** @return array{message_id: int, job_id: int, sequence: int, replayed: bool} */
-    public function proposeBotReply(int $tenantId, int $conversationId, int $expectedEpoch, string $text, string $idempotencyKey): array
+    public function proposeBotReply(int $tenantId, int $conversationId, int $expectedEpoch, string $text, string $idempotencyKey, array $projectIds = []): array
     {
-        return DB::transaction(function () use ($tenantId, $conversationId, $expectedEpoch, $text, $idempotencyKey): array {
+        return DB::transaction(function () use ($tenantId, $conversationId, $expectedEpoch, $text, $idempotencyKey, $projectIds): array {
             $conversation = $this->lock($tenantId, $conversationId);
             $this->assertBotControl($conversation, $expectedEpoch);
             // Switched off while the model was thinking (EVP-L01): the reply must not go out.
-            if (! InboundMessageService::aiEnabled($tenantId, (string) InboundMessageService::channelTypeOf($tenantId, (int) $conversation->channel_account_id))) {
+            $channel = (string) InboundMessageService::channelTypeOf($tenantId, (int) $conversation->channel_account_id);
+            if (! InboundMessageService::aiEnabled($tenantId, $channel)) {
                 throw new ConversationConflict('AI_DISABLED', 'La IA está apagada para este cliente.');
             }
 
-            return $this->queueOutbound($conversation, $text, 'BOT', null, $expectedEpoch, 'bot:'.$idempotencyKey);
+            return $this->queueOutbound($conversation, $text, 'BOT', null, $expectedEpoch, 'bot:'.$idempotencyKey,
+                projectIds: $channel === 'WEB_CHAT' ? $projectIds : []);
         }, 3);
     }
 
@@ -778,13 +782,15 @@ final class ConversationControl
     /**
      * @param  array<string, mixed>|null  $media
      * @param  array{name: string, language: string, params: list<string>}|null  $template
+     * @param  list<string>  $projectIds
      * @return array{message_id: int, job_id: int, sequence: int, replayed: bool}
      */
-    private function queueOutbound(object $conversation, string $text, string $sender, ?int $userId, ?int $epoch, string $key, bool $handoffNotice = false, ?array $media = null, ?array $template = null): array
+    private function queueOutbound(object $conversation, string $text, string $sender, ?int $userId, ?int $epoch, string $key, bool $handoffNotice = false, ?array $media = null, ?array $template = null, array $projectIds = []): array
     {
         $tenantId = (int) $conversation->tenant_id;
-        // The idempotency hash covers the attachment too: same key with another file is a conflict.
-        $contentHash = hash('sha256', $text.($media === null ? '' : "\0".$media['sha256']));
+        $metadata = $projectIds === [] ? null : json_encode(['rich_project_ids' => $projectIds], JSON_THROW_ON_ERROR);
+        // The same key must refer to the same text, attachment, and projects.
+        $contentHash = hash('sha256', $text.($media === null ? '' : "\0".$media['sha256']).($metadata === null ? '' : "\0".$metadata));
         $existing = DB::table('outbound_jobs')->where('tenant_id', $tenantId)->where('idempotency_key', $key)->first(['id', 'message_id', 'payload_json']);
         if ($existing !== null) {
             $payload = json_decode((string) $existing->payload_json, true, 512, JSON_THROW_ON_ERROR);
@@ -802,7 +808,8 @@ final class ConversationControl
             'tenant_id' => $tenantId, 'conversation_id' => $conversation->id, 'channel_account_id' => $conversation->channel_account_id,
             'sequence' => $sequence, 'control_epoch' => $epoch, 'direction' => 'OUTBOUND', 'sender_type' => $sender,
             'message_type' => $template !== null ? 'TEMPLATE' : ($media['kind'] ?? 'TEXT'), 'text_body' => $media !== null && $text === '' ? null : $text,
-            'media_json' => $media === null ? null : json_encode($media, JSON_THROW_ON_ERROR), 'delivery_status' => 'QUEUED', 'occurred_at' => $now,
+            'media_json' => $media === null ? null : json_encode($media, JSON_THROW_ON_ERROR),
+            'metadata_json' => $metadata, 'delivery_status' => 'QUEUED', 'occurred_at' => $now,
         ]);
         $jobId = (int) DB::table('outbound_jobs')->insertGetId([
             'tenant_id' => $tenantId, 'channel_account_id' => $conversation->channel_account_id, 'conversation_id' => $conversation->id,

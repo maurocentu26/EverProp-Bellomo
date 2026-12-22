@@ -1,8 +1,8 @@
 /* eslint-disable @next/next/no-img-element */
 import { useState, type ReactNode } from "react";
 import {
-  basicServices, commercialStatuses, composeStatusLabel, isGoogleMapsUrl, landingServices, lotSizeLabel, parseCoordinates, statusGroups,
-  type CommercialStatus, type LandingProject, type LandingService
+  basicServices, commercialStatuses, composeStatusLabel, isGoogleMapsUrl, landingServices, lotSizeLabel, nearbyCategories, parseCoordinates, statusGroups,
+  type CommercialStatus, type LandingChatDetails, type LandingNearbyPoint, type LandingProject, type LandingService
 } from "@/lib/project-landing";
 
 // Campos del contrato landing v1.1 (§3.1) agrupados según dónde se ven en la landing.
@@ -166,6 +166,83 @@ export function MapFields(props: FieldProps) {
       </span>
       <ErrorText id="coordinates-error" messages={coordinateErrors} />
     </label>
+  </div>;
+}
+
+export function BellomitoFields({ project, change, errors }: FieldProps) {
+  const details = project.chat_details;
+  const nearby = details?.nearby ?? [];
+  const covered = "chat_details.covered_area_m2";
+  const month = "chat_details.delivery_month";
+  function update(patch: Partial<LandingChatDetails>) {
+    const next = { ...details, ...patch };
+    change({ chat_details: next.covered_area_m2 != null || next.delivery_month || next.nearby?.length ? next : null });
+  }
+  function updatePoint(index: number, patch: Partial<LandingNearbyPoint>) {
+    update({ nearby: nearby.map((point, position) => position === index ? { ...point, ...patch } : point) });
+  }
+
+  return <div className="space-y-4">
+    <p className="text-sm text-slate-600">Cargá solo datos aprobados para compartir. Bellomito puede mostrarlos cuando el proyecto está publicado.</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="block text-sm font-medium" htmlFor={covered}>Superficie cubierta del proyecto (m²)
+        <input id={covered} name={covered} type="number" min="0" step="any" inputMode="decimal" className={inputClass}
+          value={details?.covered_area_m2 ?? ""} {...a11y(errors, covered, covered)}
+          onChange={(event) => update({ covered_area_m2: event.target.value === "" ? null : event.target.valueAsNumber })} />
+        <ErrorText id={`${covered}-error`} messages={errorsFor(errors, covered)} />
+      </label>
+      <label className="block text-sm font-medium" htmlFor={month}>Mes de entrega (AAAA-MM)
+        <input id={month} name={month} className={inputClass} value={details?.delivery_month ?? ""} maxLength={7}
+          pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])" {...a11y(errors, month, month)}
+          onChange={(event) => update({ delivery_month: event.target.value || null })} />
+        <ErrorText id={`${month}-error`} messages={errorsFor(errors, month)} />
+      </label>
+    </div>
+    <div className="space-y-3">
+      <h4 className="text-sm font-semibold text-slate-900">Puntos de interés cercanos</h4>
+      {nearby.map((point, index) => {
+        const prefix = `chat_details.nearby.${index}`;
+        return <fieldset key={index} className="space-y-3 rounded-lg border border-slate-200 px-3 pb-3">
+          <legend className="px-1 text-sm font-medium text-slate-900">Punto de interés {index + 1}</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm font-medium" htmlFor={`${prefix}.name`}>Nombre
+              <input id={`${prefix}.name`} name={`${prefix}.name`} className={inputClass} value={point.name} required maxLength={120}
+                {...a11y(errors, `${prefix}.name`, `${prefix}.name`)} onChange={(event) => updatePoint(index, { name: event.target.value })} />
+              <ErrorText id={`${prefix}.name-error`} messages={errorsFor(errors, `${prefix}.name`)} />
+            </label>
+            <label className="block text-sm font-medium" htmlFor={`${prefix}.category`}>Categoría
+              <select id={`${prefix}.category`} name={`${prefix}.category`} className={inputClass} value={point.category} required
+                {...a11y(errors, `${prefix}.category`, `${prefix}.category`)}
+                onChange={(event) => updatePoint(index, { category: event.target.value as LandingNearbyPoint["category"] })}>
+                <option value="">Elegí una categoría</option>
+                {Object.entries(nearbyCategories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <ErrorText id={`${prefix}.category-error`} messages={errorsFor(errors, `${prefix}.category`)} />
+            </label>
+            {(["lat", "lng"] as const).map((coordinate) => {
+              const field = `${prefix}.${coordinate}`;
+              const range = coordinate === "lat" ? 90 : 180;
+              return <label className="block text-sm font-medium" htmlFor={field} key={coordinate}>
+                {coordinate === "lat" ? "Latitud" : "Longitud"}
+                <input id={field} name={field} type="number" min={-range} max={range} step="any" required className={inputClass}
+                  value={point[coordinate] ?? ""} {...a11y(errors, field, field)}
+                  onChange={(event) => updatePoint(index, { [coordinate]: event.target.value === "" ? null : event.target.valueAsNumber })} />
+                <ErrorText id={`${field}-error`} messages={errorsFor(errors, field)} />
+              </label>;
+            })}
+          </div>
+          <button type="button" className="min-h-11 rounded-md px-2 text-sm text-slate-700 underline underline-offset-2"
+            aria-label={`Quitar punto de interés ${index + 1}`}
+            onClick={() => update({ nearby: nearby.filter((_, position) => position !== index) })}>Quitar punto</button>
+        </fieldset>;
+      })}
+      <ErrorText id="chat-details-error" messages={[...(errors.chat_details ?? []), ...(errors["chat_details.nearby"] ?? [])]} />
+      <button type="button" disabled={nearby.length >= 8}
+        className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-medium text-slate-900 hover:bg-slate-50 disabled:opacity-60"
+        onClick={() => update({ nearby: [...nearby, { name: "", category: "", lat: null, lng: null }] })}>
+        {nearby.length >= 8 ? "Máximo de 8 puntos" : "Agregar punto de interés"}
+      </button>
+    </div>
   </div>;
 }
 

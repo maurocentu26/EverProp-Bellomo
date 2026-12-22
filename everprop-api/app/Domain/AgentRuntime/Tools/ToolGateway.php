@@ -2,7 +2,6 @@
 
 namespace App\Domain\AgentRuntime\Tools;
 
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -28,8 +27,9 @@ final class ToolGateway
         RegistrarContacto $contacto,
         SolicitarVisita $visita,
         DerivarAAsesor $derivar,
+        MostrarProyectos $mostrar,
     ) {
-        foreach ([$buscar, $consultar, $interes, $contacto, $visita, $derivar] as $tool) {
+        foreach ([$buscar, $consultar, $interes, $contacto, $visita, $derivar, $mostrar] as $tool) {
             $this->tools[$tool->name()] = $tool;
         }
     }
@@ -70,6 +70,10 @@ final class ToolGateway
         }
         /** @var array<string, mixed> $arguments */
         try {
+            if ($name === 'solicitar_visita' && $context->channelType === 'WEB_CHAT') {
+                // The visit summary consists only of typed visitor data; free-form model notes cannot become part of it.
+                unset($arguments['note']);
+            }
             // Redact before the immutable proposal and idempotency hash: display, confirmation and storage agree.
             foreach (['notes', 'summary'] as $field) {
                 if (isset($arguments[$field])) {
@@ -93,9 +97,13 @@ final class ToolGateway
                 }
                 try {
                     return $this->ok($tool->execute($context, $arguments, $this->executions), $context, persisted: true, replayed: false);
-                } catch (UniqueConstraintViolationException $e) {
-                    // A concurrent twin committed first: same key, same effect.
-                    return $this->ok($this->replay($context, $name, $key, $e), $context, persisted: true, replayed: true);
+                } catch (ToolError $e) {
+                    throw $e;
+                } catch (Throwable $e) {
+                    // A commit may have succeeded before a lost acknowledgement or a concurrent retry.
+                    $stored = rescue(fn () => $this->executions->recoverCommitted($context, $name, $key), null, report: false);
+
+                    return $this->ok($stored ?? throw $e, $context, persisted: true, replayed: true);
                 }
             }
 
@@ -247,12 +255,6 @@ final class ToolGateway
         $arguments['project_id'] = strtolower($arguments['project_id']);
 
         return $arguments;
-    }
-
-    /** @return array<string, mixed> */
-    private function replay(ToolContext $context, string $name, string $key, Throwable $cause): array
-    {
-        return $this->executions->stored($context, $name, $key) ?? throw $cause;
     }
 
     /** @param array<string, mixed> $data
