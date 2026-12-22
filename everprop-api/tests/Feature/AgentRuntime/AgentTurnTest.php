@@ -1012,15 +1012,35 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(0, DB::table('domain_outbox')->where('tenant_id', $context->tenantId)->where('event_type', 'LEAD_INTEREST_REGISTERED')->count());
     }
 
-    public function test_interest_hands_off_without_retrying_if_the_committed_receipt_cannot_be_read(): void
-    {
+    /** @param array<string, string> $contact */
+    #[DataProvider('interestFailureConversations')]
+    public function test_interest_hands_off_without_retrying_if_the_committed_receipt_cannot_be_read(
+        string $unitCode,
+        string $opening,
+        array $contact,
+        ?string $contactTurn,
+    ): void {
         $f = $this->fixture();
         $tenantId = (int) $f['tenant']->id;
-        $llm = $this->llm([ScriptedLlm::tool('registrar_interes', [
-            'unit_code' => 'L-101', 'interest_level' => 'HIGH', 'contact_email' => 'visita@example.test',
-        ])]);
-        $this->visitorSays($f, 'Anotame en el L-101, mi correo es visita@example.test');
+        DB::table('properties')->where('tenant_id', $tenantId)->where('public_id', $f['priced'])->update(['code' => $unitCode]);
+        $interest = ['unit_code' => $unitCode, 'interest_level' => 'HIGH'];
+        $steps = $contactTurn === null ? [] : [
+            ScriptedLlm::tool('registrar_interes', $interest),
+            ScriptedLlm::text('¿Me pasás un teléfono o un correo para anotar tu consulta?'),
+        ];
+        $steps[] = ScriptedLlm::tool('registrar_interes', $interest + $contact);
+        $llm = $this->llm($steps);
+        $this->visitorSays($f, $opening);
+        if ($contactTurn !== null) {
+            $this->assertStringContainsString('¿Me pasás un teléfono o un correo', last($this->visible($f)));
+            $this->assertSame(0, DB::table('tool_executions')->where('tenant_id', $tenantId)->count());
+            $this->visitorSays($f, $contactTurn);
+        }
         $this->assertStringContainsString('respondé «sí»', last($this->visible($f)));
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        foreach (['leads', 'lead_properties', 'tool_executions'] as $table) {
+            $this->assertSame(0, DB::table($table)->where('tenant_id', $tenantId)->count(), $table);
+        }
 
         $lostAcknowledgement = false;
         $failedReceiptRead = false;
@@ -1041,20 +1061,29 @@ final class AgentTurnTest extends TestCase
             }
         });
 
-        $this->visitorSays($f, 'Sí');
+        $this->visitorSays($f, 'Sí, confirmo.');
         $this->assertTrue($lostAcknowledgement);
         $this->assertTrue($failedReceiptRead);
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
         $this->assertStringNotContainsString('Ya guardé tu consulta', last($this->visible($f)));
 
-        $this->visitorSays($f, '¿Y? ¿Me anotaste o no?');
-        $this->assertCount(1, $llm->calls);
+        $this->visitorSays($f, 'y? me anotaste o no?');
+        $this->assertCount(count($steps), $llm->calls);
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
         $this->assertSame(['SUCCEEDED'], DB::table('tool_executions')->where('tenant_id', $tenantId)
             ->where('tool_name', 'registrar_interes')->pluck('status')->all());
         $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $tenantId)->count());
         $this->assertSame(1, DB::table('domain_outbox')->where('tenant_id', $tenantId)
             ->where('event_type', 'LEAD_INTEREST_REGISTERED')->count());
+    }
+
+    /** @return array<string, array{string, string, array<string, string>, ?string}> */
+    public static function interestFailureConversations(): array
+    {
+        return [
+            'FAIL-008' => ['12A', 'anotame interés en el 12A, mi tel es +54 9 388 555-0120', ['contact_phone' => '+54 9 388 555-0120'], null],
+            'FAIL-016 run with contact and consent' => ['12', 'anotame en el 12', ['contact_email' => 'visita@example.test'], 'Mi correo es visita@example.test.'],
+        ];
     }
 
     /** EVP-124: deleting the lead frees the contact's open slot; the assistant opens a new lead instead of a 1062. */
@@ -1405,40 +1434,6 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(1, DB::table('lead_properties')->where('tenant_id', $f['tenant']->id)->count());
         $this->assertSame('HIGH', DB::table('lead_properties')->where('tenant_id', $f['tenant']->id)->value('interest_level'));
         $this->assertContains('¡Listo! Ya guardé tu consulta. Un asesor se va a comunicar con vos a la brevedad. ¿Te puedo ayudar en algo más?', $this->visible($f));
-    }
-
-    #[DataProvider('interestFailureOpenings')]
-    public function test_interest_failure_openings_have_no_mutation_to_reconcile(string $message, array $arguments, string $question): void
-    {
-        $f = $this->fixture();
-        $tenantId = (int) $f['tenant']->id;
-        DB::table('properties')->where('tenant_id', $tenantId)->where('public_id', $f['priced'])
-            ->update(['code' => $arguments['unit_code']]);
-        $this->llm([
-            ScriptedLlm::tool('registrar_interes', $arguments + ['interest_level' => 'HIGH']),
-            ScriptedLlm::text('¿Me pasás un teléfono o un correo para anotar tu consulta?'),
-        ]);
-
-        $this->visitorSays($f, $message);
-
-        $this->assertStringContainsString($question, last($this->visible($f)));
-        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
-        foreach (['leads', 'lead_properties', 'tool_executions'] as $table) {
-            $this->assertSame(0, DB::table($table)->where('tenant_id', $tenantId)->count(), $table);
-        }
-    }
-
-    /** @return array<string, array{string, array<string, string>, string}> */
-    public static function interestFailureOpenings(): array
-    {
-        return [
-            'FAIL-008' => [
-                'anotame interés en el 12A, mi tel es +54 9 388 555-0120',
-                ['unit_code' => '12A', 'contact_phone' => '+54 9 388 555-0120'],
-                'respondé «sí»',
-            ],
-            'FAIL-016' => ['anotame en el 12', ['unit_code' => '12'], '¿Me pasás un teléfono o un correo'],
-        ];
     }
 
     public function test_a_natural_yes_confirms_the_summary_but_a_yes_with_a_correction_does_not(): void
