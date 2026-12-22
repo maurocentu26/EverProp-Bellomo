@@ -29,7 +29,8 @@ export type VisitRequest = {
   created_at: string;
   slots: { start_utc: string; end_utc: string; timezone: string }[];
   note: string | null;
-  property: { id: string; code: string | null; title: string };
+  property: { id: string; code: string | null; title: string } | null;
+  project?: { id: string; name: string } | null;
   contact: { name: string | null; phone: string | null; email: string | null; unverified: string[] };
   conversation_id: string;
   visit_id: string | null;

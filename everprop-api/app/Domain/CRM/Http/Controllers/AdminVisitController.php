@@ -30,7 +30,7 @@ final class AdminVisitController extends Controller
             ->where('v.scheduled_at', '<', $end->copy()->utc());
         $total = (clone $query)->count();
         $rows = $query->orderBy('v.scheduled_at')->orderBy('v.id')->limit(10)
-            ->get(['v.public_id', 'v.scheduled_at', 'v.notes', 'v.property_id', 'p.title as property_title', 'l.public_id as lead_id', 'c.display_name', 'v.guest_name']);
+            ->get(['v.public_id', 'v.scheduled_at', 'v.notes', 'p.title as property_title', 'pr.name as project_name', 'l.public_id as lead_id', 'c.display_name', 'v.guest_name']);
 
         return response()->json([
             'data' => $rows->map(fn ($row) => [
@@ -38,7 +38,7 @@ final class AdminVisitController extends Controller
                 'lead' => ['id' => $row->lead_id, 'name' => $row->display_name ?: $row->guest_name ?: 'Cita sin cliente vinculado'],
                 'scheduledAt' => Carbon::parse($row->scheduled_at, 'UTC')->toISOString(),
                 'notes' => $row->notes,
-                'propertyTitle' => $row->property_id === null ? 'Oficina' : $row->property_title,
+                'propertyTitle' => $row->project_name ?? $row->property_title ?? 'Oficina',
             ]),
             'meta' => ['total' => $total, 'date' => $start->toDateString(), 'timezone' => 'America/Argentina/Buenos_Aires'],
         ]);
@@ -58,6 +58,7 @@ final class AdminVisitController extends Controller
             ->leftJoin('properties as p', function ($join) {
                 $join->on('p.id', '=', 'v.property_id')->on('p.tenant_id', '=', 'v.tenant_id');
             })
+            ->leftJoin('projects as pr', fn ($join) => $join->on('pr.id', '=', 'v.project_id')->on('pr.tenant_id', '=', 'v.tenant_id'))
             ->where('v.tenant_id', $context->id())->whereNull('l.deleted_at');
         if ($user->role() === RoleCode::SALES_ADVISOR) {
             $query->where('v.assigned_user_id', $user->id)->where(function ($q) use ($user) {
@@ -85,7 +86,7 @@ final class AdminVisitController extends Controller
             });
         $page = $query->orderBy('v.id')->simplePaginate(200, [
             'v.*', 'l.public_id as lead_public_id', 'c.display_name', 'c.phone_e164', 'c.email',
-            'p.public_id as property_public_id', 'p.title as property_title',
+            'p.public_id as property_public_id', 'p.title as property_title', 'pr.name as project_name',
             'u.public_id as agent_public_id', 'u.display_name as agent_name',
         ]);
 
@@ -95,7 +96,7 @@ final class AdminVisitController extends Controller
                 'id' => $row->public_id, 'leadId' => $row->lead_public_id,
                 'leadName' => $row->display_name ?: $row->guest_name ?: 'Visitante',
                 'phone' => $row->phone_e164 ?: $row->guest_phone, 'email' => $row->email ?: $row->guest_email,
-                'propertyId' => $row->property_public_id, 'propertyTitle' => $row->property_id === null ? 'Oficina' : $row->property_title,
+                'propertyId' => $row->property_public_id, 'propertyTitle' => $row->project_name ?? $row->property_title ?? 'Oficina',
                 'agentId' => $row->agent_public_id, 'agentName' => $row->agent_name,
                 'scheduledAt' => Carbon::parse($row->scheduled_at, 'UTC')->toISOString(),
                 'status' => strtolower($row->status), 'notes' => $row->notes,
@@ -147,7 +148,7 @@ final class AdminVisitController extends Controller
             $existing = DB::table('visits')->where('tenant_id', $context->id())
                 ->where('assigned_user_id', $agentId)->where('status', 'SCHEDULED')
                 ->where('scheduled_at', $scheduledAt)
-                ->where('lead_id', $lead?->id)->where('property_id', $propertyId)
+                ->where('lead_id', $lead?->id)->where('property_id', $propertyId)->whereNull('project_id')
                 ->when($lead === null, fn (Builder $q) => $q->where('guest_name', $data['guest_name'] ?? null)
                     ->where('guest_phone', $data['guest_phone'] ?? null)->where('guest_email', $data['guest_email'] ?? null))
                 ->value('public_id');

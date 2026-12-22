@@ -3,7 +3,10 @@
 namespace App\Domain\AgentRuntime\Tools;
 
 use App\Domain\Inventory\Enums\ProjectStatus;
+use App\Domain\Inventory\Models\Project;
+use App\Domain\Tenancy\Database\Scopes\TenantScope;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -72,6 +75,13 @@ final class PublicInventory
         $id = $this->query($tenantId, $landingChannel)->where('p.public_id', $publicId)->value('p.id');
 
         return $id === null ? throw new ToolError('NOT_FOUND', 'La propiedad no está disponible.') : (int) $id;
+    }
+
+    /** @return EloquentBuilder<Project> */
+    public function projects(int $tenantId, bool $landingChannel): EloquentBuilder
+    {
+        return Project::withoutGlobalScope(TenantScope::class)->where('tenant_id', $tenantId)
+            ->publiclyVisible($landingChannel);
     }
 
     /** @return list<string> */

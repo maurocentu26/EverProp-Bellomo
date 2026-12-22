@@ -30,7 +30,7 @@ use Throwable;
  * under bot control, with at most `max_llm_calls` model calls (+1 retry), closed tools, a budget
  * reservation before every call and the control epoch captured at the start. Anything it produces
  * is a proposal: ConversationControl drops it if an advisor took over meanwhile (STALE_CONTROL).
- * Any failure ends in a human handoff, never in silence and never in an invented answer.
+ * Unrecoverable failures end in a human handoff. A recoverable visit error asks for a correction.
  */
 final class AgentCoordinator
 {
@@ -115,13 +115,18 @@ final class AgentCoordinator
                 $text = $this->converse($context, (string) $conversation->channel_type, $trace, $usage);
             }
             [$text, $violations] = $this->screen($text, $context, $trace);
-            if ($confirmed === null && $violations === []) {
+            $clarification = $trace['visit_clarification'] ?? null;
+            if ($confirmed === null && $clarification === null && $violations === []) {
                 $text = $this->qualified($context, $text, $trace);
             }
             if ($text === '' || $violations !== []) {
                 $trace['guard'] = $violations === [] ? ['EMPTY_REPLY'] : $violations;
-                $context->handoff ??= ['reason' => 'NO_EVIDENCE', 'summary' => 'Respuesta descartada por control de salida.'];
-                $text = $this->prompts->guardedNotice($this->back($tenantId));
+                if ($clarification !== null) {
+                    $text = $this->prompts->visitClarification($clarification);
+                } else {
+                    $context->handoff ??= ['reason' => 'NO_EVIDENCE', 'summary' => 'Respuesta descartada por control de salida.'];
+                    $text = $this->prompts->guardedNotice($this->back($tenantId));
+                }
             }
             $decision = $this->deliver($context, $text);
             $this->finish($context, $decision === 'HANDOFF' ? 'HANDOFF' : 'REPLY', 'SUCCEEDED', null, $trace, $usage);
@@ -284,12 +289,19 @@ final class AgentCoordinator
             return $this->finalText($response);
         }
 
+        $widgetVisit = ! $copilot && $channelType === 'WEB_CHAT'
+            && in_array('solicitar_visita', array_column($toolUses, 'name'), true);
         $results = [];
         foreach ($toolUses as $i => $use) {
+            $clarifyingVisit = isset($trace['visit_clarification']);
             $envelope = match (true) {
+                $clarifyingVisit => ['ok' => false, 'error' => ['code' => 'VISIT_CLARIFICATION_PENDING',
+                    'message' => 'Primero pedí el dato faltante para la visita.', 'retryable' => false]],
                 // Enforced here too: the model may name a tool it was not offered.
                 $copilot && ! in_array($use['name'], self::COPILOT_TOOLS, true) => ['ok' => false, 'error' => ['code' => 'FORBIDDEN',
                     'message' => 'En modo borrador solo podés consultar; esa acción la hace el asesor.', 'retryable' => false]],
+                $widgetVisit && ! in_array($use['name'], [...self::COPILOT_TOOLS, 'solicitar_visita'], true) => ['ok' => false,
+                    'error' => ['code' => 'FORBIDDEN', 'message' => 'Primero resolvé la solicitud de visita.', 'retryable' => false]],
                 $i < (int) config('agent.max_tool_calls') => $this->tools->execute($context, $use['name'], $use['input']),
                 default => ['ok' => false, 'error' => ['code' => 'VALIDATION_ERROR', 'message' => 'Límite de herramientas por turno.', 'retryable' => false]],
             };
@@ -299,9 +311,11 @@ final class AgentCoordinator
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
             }
-            // A failed visit needs the persisted fallback, not a final model reply that can merely promise a handoff.
-            if (! $copilot && $use['name'] === 'solicitar_visita' && ! $envelope['ok']) {
-                throw new LlmFailure($envelope['error']['code'], retryable: false, billable: false);
+            if (! $clarifyingVisit && ! $copilot && $use['name'] === 'solicitar_visita' && ! $envelope['ok']) {
+                if ($envelope['error']['code'] !== 'VALIDATION_ERROR' || ! isset($envelope['error']['clarification'])) {
+                    throw new LlmFailure($envelope['error']['code'], retryable: false, billable: false);
+                }
+                $trace['visit_clarification'] = $envelope['error']['clarification'];
             }
             $json = json_encode($this->withoutUnitCodes($envelope), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
             $this->collectFacts($use['name'], is_array($use['input'] ?? null) ? $use['input'] : [], $envelope, $trace);
@@ -328,8 +342,28 @@ final class AgentCoordinator
             && array_diff(array_column($toolUses, 'name'), self::COPILOT_TOOLS) === []
             ? array_values(array_filter($definitions, fn (array $d): bool => $d['name'] === 'derivar_a_asesor')) : [];
         $finalSystem = $system."\n\n".$this->prompts->finalPhase($terminalTools !== []);
-        $final = $this->call($context, $finalSystem, $messages, $terminalTools, $maxOut, $terminalTools !== [], $trace, $usage);
+        $visitQuestion = isset($trace['visit_clarification']) ? $this->prompts->visitClarification($trace['visit_clarification']) : null;
+        if ($visitQuestion !== null) {
+            $finalSystem .= "\nPara corregir la solicitud, respondé exactamente con esta pregunta del servidor: ".$visitQuestion;
+        }
+        try {
+            $final = $this->call($context, $finalSystem, $messages, $terminalTools, $maxOut, $terminalTools !== [], $trace, $usage);
+        } catch (QuotaExceeded|LlmFailure $e) {
+            if ($visitQuestion === null) {
+                throw $e;
+            }
+            $trace['visit_clarification_error'] = $e instanceof QuotaExceeded ? 'QUOTA_EXCEEDED' : $e->errorCode;
+
+            return $visitQuestion;
+        }
         $terminalUses = $final->toolUses();
+        if ($visitQuestion !== null) {
+            if ($terminalUses !== [] || $this->finalText($final) !== $visitQuestion) {
+                $trace['guard'][] = 'INVALID_VISIT_CLARIFICATION';
+            }
+
+            return $visitQuestion;
+        }
         // EVP-259: after a lookup (only lookups ran, so nothing was saved and nobody was called) the model may ask for the
         // lookup again, but this is the last call. Nothing runs: the visitor is asked to repeat it and the next turn
         // looks it up afresh. Twice in a row is no longer a slip, so a person takes it (fails closed below).

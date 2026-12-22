@@ -6,7 +6,7 @@ return [
     // All checked-in forwards, including conversations and email audit.
     'tables' => 71,
     'tenant_tables' => 65,
-    'foreign_keys' => 159,
+    'foreign_keys' => 161,
     // The inventory forward creates these only after source data has been imported.
     'inventory_foreign_keys' => ['fk_properties_legacy_type', 'fk_properties_legacy_status'],
     'procedures' => 2,
