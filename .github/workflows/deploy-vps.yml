@@ -276,6 +276,7 @@ jobs:
             NEXT_PUBLIC_EVERPROP_TENANT=bellomo
             NEXT_PUBLIC_DATA_MODE=api
             EVERSYS_WIDGET_FRAME_ANCESTORS=${{ env.WIDGET_FRAME_ANCESTORS }}
+            PANEL_QA_BUILD=${{ env.ACTION == 'qa-release' }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             everprop.deploy=github-actions
