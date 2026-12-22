@@ -9,6 +9,7 @@ use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -628,6 +629,198 @@ final class ProjectLandingTest extends TestCase
         $this->deleteJson($this->endpoint($project).'/media', ['url' => $url])
             ->assertOk()->assertJsonPath('deleted', true);
         $this->assertDatabaseMissing('project_landing_assets', ['url' => $url]);
+    }
+
+    private function advisorWithoutPublish(Tenant $tenant): void
+    {
+        $this->actingAs(User::factory()->for($tenant)->create(['role_code' => RoleCode::from('SALES_ADVISOR')->value]));
+        DB::table('user_inventory_settings')->insert([
+            'tenant_id' => $tenant->id, 'user_id' => auth()->id(), 'workspace_mode' => 'BOTH',
+            'visibility_mode' => 'ALL', 'can_manage_inventory' => true, 'can_manage_prices' => false, 'can_view_prices' => true,
+        ]);
+    }
+
+    public function test_draft_is_saved_and_discarded_without_reaching_the_snapshot(): void
+    {
+        $project = $this->project($this->identity());
+        $this->putJson($this->endpoint($project), $this->payload())->assertOk();
+        $this->putJson($this->endpoint($project).'/draft', array_replace($this->payload(), ['name' => 'Nombre en borrador']))
+            ->assertOk()->assertJsonPath('draft.name', 'Nombre en borrador')->assertJsonPath('draft.slug', 'proyecto-prueba')
+            ->assertJsonPath('meta.has_draft', true)->assertJsonPath('meta.published_version', 1);
+        $this->getJson($this->endpoint($project))->assertOk()->assertJsonPath('data.name', 'Nombre editorial')
+            ->assertJsonPath('draft.name', 'Nombre en borrador')->assertJsonPath('meta.has_draft', true)
+            ->assertJsonStructure(['data', 'assets', 'draft', 'meta' => ['has_draft', 'draft_updated_at', 'published_version', 'first_published_at']]);
+        $this->getJson('/api/v1/admin/web/projects')->assertJsonPath('data.0.has_draft', true)->assertJsonPath('data.0.published_version', 1);
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.name', 'Nombre editorial')
+            ->assertJsonMissing(['name' => 'Nombre en borrador']);
+        $this->assertArrayNotHasKey('draft_content', $this->getJson('/api/v1/public/landing/projects')->json('data.0'));
+
+        // Same rules as a publication: a visible draft needs a summary and plain text.
+        $this->putJson($this->endpoint($project).'/draft', array_replace($this->payload(), ['summary' => '', 'name' => '<b>x</b>']))
+            ->assertUnprocessable()->assertJsonValidationErrors(['summary', 'name']);
+        $this->getJson($this->endpoint($project))->assertJsonPath('draft.name', 'Nombre en borrador');
+
+        $this->deleteJson($this->endpoint($project).'/draft')->assertOk()
+            ->assertJsonPath('draft', null)->assertJsonPath('meta.has_draft', false);
+        $this->getJson($this->endpoint($project))->assertJsonPath('draft', null)->assertJsonPath('data.name', 'Nombre editorial');
+        $this->getJson('/api/v1/admin/web/projects')->assertJsonPath('data.0.has_draft', false)->assertJsonPath('data.0.published_version', 1);
+        $unconfigured = $this->project(Tenant::query()->findOrFail($project->tenant_id));
+        $this->getJson('/api/v1/admin/web/projects')->assertJsonFragment(['public_id' => $unconfigured->public_id, 'has_draft' => false, 'published_version' => 0]);
+    }
+
+    public function test_publish_needs_a_draft_and_permission_and_versions_can_be_restored(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $draft = $this->endpoint($project).'/draft';
+        $this->postJson($this->endpoint($project).'/publish')->assertUnprocessable()->assertJsonValidationErrors('draft');
+        $this->putJson($draft, $this->payload())->assertOk();
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonCount(0, 'data');
+        $this->postJson($this->endpoint($project).'/publish')->assertOk()->assertJsonPath('data.name', 'Nombre editorial')
+            ->assertJsonPath('data.is_visible', true)->assertJsonPath('draft', null)->assertJsonPath('meta.published_version', 1);
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.name', 'Nombre editorial');
+        $this->postJson($this->endpoint($project).'/publish')->assertUnprocessable()->assertJsonValidationErrors('draft');
+
+        $this->putJson($draft, array_replace($this->payload(), ['name' => 'Segunda versión']))->assertOk();
+        $this->postJson($this->endpoint($project).'/publish')->assertOk()->assertJsonPath('meta.published_version', 2);
+        $versions = $this->getJson($this->endpoint($project).'/versions')->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.version_no', 2)->assertJsonPath('data.1.version_no', 1);
+        $this->assertSame(DB::table('users')->where('id', auth()->id())->value('display_name'), $versions->json('data.0.published_by.name'));
+        $this->assertNotNull($versions->json('data.0.published_at'));
+
+        $this->postJson($this->endpoint($project).'/versions/1/restore')->assertOk()
+            ->assertJsonPath('draft.name', 'Nombre editorial')->assertJsonPath('draft.is_visible', true)->assertJsonPath('meta.has_draft', true);
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.name', 'Segunda versión');
+        $this->postJson($this->endpoint($project).'/versions/9/restore')->assertNotFound();
+
+        // An editor without publish keeps working on the draft but cannot publish it.
+        $this->advisorWithoutPublish($tenant);
+        $this->putJson($draft, array_replace($this->payload(), ['name' => 'Cambio del asesor']))->assertOk();
+        $this->postJson($this->endpoint($project).'/publish')->assertForbidden();
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.name', 'Segunda versión');
+        $this->getJson($this->endpoint($project))->assertJsonPath('draft.name', 'Cambio del asesor');
+
+        $this->identity();
+        $this->getJson($this->endpoint($project).'/versions')->assertNotFound();
+        $this->postJson($this->endpoint($project).'/publish')->assertNotFound();
+    }
+
+    public function test_legacy_put_still_publishes_records_a_version_and_drops_the_draft(): void
+    {
+        $project = $this->project($this->identity());
+        $this->putJson($this->endpoint($project), $this->payload())->assertOk()->assertJsonPath('data.name', 'Nombre editorial');
+        $this->putJson($this->endpoint($project).'/draft', array_replace($this->payload(), ['name' => 'Borrador']))->assertOk();
+        $this->putJson($this->endpoint($project), array_replace($this->payload(), ['name' => 'Directo']))->assertOk()
+            ->assertJsonPath('data.name', 'Directo');
+        $this->getJson($this->endpoint($project))->assertJsonPath('draft', null)->assertJsonPath('meta.published_version', 2);
+        $this->getJson($this->endpoint($project).'/versions')->assertJsonCount(2, 'data');
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonPath('data.0.name', 'Directo');
+    }
+
+    public function test_first_draft_of_an_unconfigured_project_needs_publish_because_it_hides_it(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $hidden = array_replace($this->payload(), ['is_visible' => false]);
+        $this->advisorWithoutPublish($tenant);
+        $this->putJson($this->endpoint($project).'/draft', $hidden)->assertForbidden();
+        $this->assertDatabaseMissing('project_landing', ['project_id' => $project->id]);
+        $this->identity();
+        $this->putJson($this->endpoint($project).'/draft', $hidden)->assertNotFound();
+        $this->actingAs(User::factory()->for($tenant)->create(['role_code' => RoleCode::from('TENANT_ADMIN')->value]));
+        $this->withHeaders(['X-Everprop-Tenant' => $tenant->public_id]);
+        $this->putJson($this->endpoint($project).'/draft', $hidden)->assertOk()->assertJsonPath('meta.published_version', 0);
+        $this->assertDatabaseHas('project_landing', ['project_id' => $project->id, 'is_visible' => false, 'slug' => null]);
+    }
+
+    public function test_assets_used_only_by_the_draft_cannot_be_deleted(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $url = ProjectLanding::ASSET_PREFIX.'tenants/'.$tenant->public_id.'/projects/'.$project->public_id.'/borrador.jpg';
+        DB::table('project_landing_assets')->insert(['tenant_id' => $tenant->id, 'project_id' => $project->id,
+            'url' => $url, 'mime_type' => 'image/jpeg', 'title' => 'Foto']);
+        $this->putJson($this->endpoint($project), $this->payload())->assertOk();
+        $this->putJson($this->endpoint($project).'/draft', array_replace($this->payload(), [
+            'cover' => ['url' => $url, 'alt' => 'Portada', 'kind' => 'PHOTO'],
+        ]))->assertOk();
+        $this->deleteJson($this->endpoint($project).'/media', ['url' => $url])->assertUnprocessable()->assertJsonValidationErrors('url');
+        $this->deleteJson($this->endpoint($project).'/draft')->assertOk();
+        $this->deleteJson($this->endpoint($project).'/media', ['url' => $url])->assertOk()->assertJsonPath('deleted', true);
+    }
+
+    public function test_preview_token_reads_the_hidden_draft_only_for_its_tenant_and_for_ten_minutes(): void
+    {
+        config(['services.landing.preview_url' => 'https://landing.example.test/']);
+        $tenant = $this->identity();
+        $hidden = $this->project($tenant);
+        $visible = $this->project($tenant);
+        $this->putJson($this->endpoint($visible), array_replace($this->payload(), ['slug' => 'publicado', 'sort_order' => 5]))->assertOk();
+        $this->postJson($this->endpoint($hidden).'/preview-token')->assertUnprocessable()->assertJsonValidationErrors('slug');
+        $this->putJson($this->endpoint($hidden), array_replace($this->payload(), ['slug' => 'oculto', 'is_visible' => false]))->assertOk();
+        $this->putJson($this->endpoint($hidden).'/draft', array_replace($this->payload(), [
+            'slug' => 'oculto', 'is_visible' => false, 'name' => 'Borrador oculto', 'sort_order' => 1,
+        ]))->assertOk();
+
+        $issued = $this->postJson($this->endpoint($hidden).'/preview-token')->assertOk()
+            ->assertJsonPath('data.expires_in_seconds', 600)->json('data');
+        $token = $issued['token'];
+        $this->assertSame('https://landing.example.test/api/preview?'.http_build_query(['token' => $token, 'slug' => 'oculto']), $issued['preview_url']);
+        $this->assertEqualsWithDelta(now()->addMinutes(10)->timestamp, strtotime($issued['expires_at']), 2);
+
+        $preview = $this->getJson('/api/v1/public/landing/preview', ['X-Landing-Preview-Token' => $token])->assertOk()
+            ->assertJsonPath('schema_version', '1.1')->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.public_id', $hidden->public_id)->assertJsonPath('data.0.name', 'Borrador oculto')
+            ->assertJsonPath('data.0.slug', 'oculto')->assertJsonPath('data.0.sort_order', 1)
+            ->assertJsonPath('data.1.public_id', $visible->public_id)->assertJsonPath('data.1.name', 'Nombre editorial');
+        $this->assertSame('noindex, nofollow', $preview->headers->get('X-Robots-Tag'));
+        $this->assertStringContainsString('no-store', $preview->headers->get('Cache-Control'));
+        $this->assertStringContainsString('private', $preview->headers->get('Cache-Control'));
+        $this->assertEqualsCanonicalizing(array_keys($this->getJson('/api/v1/public/landing/projects')->json('data.0')), array_keys($preview->json('data.0')));
+        $this->assertArrayNotHasKey('is_visible', $preview->json('data.0'));
+        $this->getJson('/api/v1/public/landing/projects')->assertJsonCount(1, 'data')->assertJsonMissing(['name' => 'Borrador oculto']);
+
+        // Without a draft the preview shows what is saved, still including the hidden project.
+        $this->deleteJson($this->endpoint($hidden).'/draft')->assertOk();
+        $this->getJson('/api/v1/public/landing/preview', ['X-Landing-Preview-Token' => $token])->assertOk()
+            ->assertJsonPath('data.1.public_id', $hidden->public_id)->assertJsonPath('data.1.name', 'Nombre editorial');
+
+        $other = Tenant::factory()->create();
+        $foreign = Crypt::encryptString(json_encode(['purpose' => 'landing-preview', 'tenant_id' => $other->id,
+            'project_id' => $hidden->id, 'exp' => now()->addMinutes(10)->timestamp], JSON_THROW_ON_ERROR));
+        $wrongPurpose = Crypt::encryptString(json_encode(['purpose' => 'upload', 'tenant_id' => $tenant->id,
+            'project_id' => $hidden->id, 'exp' => now()->addMinutes(10)->timestamp], JSON_THROW_ON_ERROR));
+        foreach ([null, '', 'no-es-un-token', str_repeat('a', 5000), $foreign, $wrongPurpose] as $bad) {
+            $response = $this->getJson('/api/v1/public/landing/preview', $bad === null ? [] : ['X-Landing-Preview-Token' => $bad])
+                ->assertUnauthorized()->assertExactJson(['message' => 'Vista previa no autorizada.']);
+            $this->assertSame('noindex, nofollow', $response->headers->get('X-Robots-Tag'));
+        }
+        // The token never authorizes another tenant's catalog, nor any write.
+        $crossTenant = $this->getJson('/api/v1/public/landing/preview', ['X-Everprop-Tenant' => $other->public_id, 'X-Landing-Preview-Token' => $token])
+            ->assertJsonMissingPath('data');
+        $this->assertContains($crossTenant->status(), [401, 404]);
+        $this->app['auth']->forgetGuards();
+        $this->putJson($this->endpoint($hidden).'/draft', $this->payload(), ['X-Landing-Preview-Token' => $token])->assertUnauthorized();
+
+        $this->travel(11)->minutes();
+        $this->getJson('/api/v1/public/landing/preview', ['X-Landing-Preview-Token' => $token])->assertUnauthorized();
+    }
+
+    public function test_preview_token_needs_view_permission_and_a_configured_landing(): void
+    {
+        $tenant = $this->identity();
+        $project = $this->project($tenant);
+        $this->putJson($this->endpoint($project), $this->payload())->assertOk();
+        config(['services.landing.preview_url' => null]);
+        $this->postJson($this->endpoint($project).'/preview-token')->assertStatus(503)->assertJsonMissingPath('data.token');
+        config(['services.landing.preview_url' => 'https://landing.example.test']);
+        $this->advisorWithoutPublish($tenant);
+        $this->postJson($this->endpoint($project).'/preview-token')->assertOk();
+        $this->actingAs(User::factory()->for($tenant)->create(['role_code' => RoleCode::from('READ_ONLY')->value]));
+        $this->putJson($this->endpoint($project).'/draft', $this->payload())->assertForbidden();
+        $this->postJson($this->endpoint($project).'/publish')->assertForbidden();
+        $this->identity();
+        $this->postJson($this->endpoint($project).'/preview-token')->assertNotFound();
     }
 
     public function test_videos_are_validated_published_in_snapshot_and_synced_via_command(): void

@@ -131,7 +131,7 @@ function CommercialStatisticsPanel() {
     allTime: appliedAllTime,
     periodLabel: periodText,
     advisorName,
-    projectName,
+    projectName: statisticsProjectLabel(appliedProjects, projectOptions, true),
     stageName,
     hasAdvisorFilter: Boolean(appliedAdvisor),
     hasProjectFilter: appliedProjects.projectIds.length > 0 || appliedProjects.withoutProject,
@@ -151,7 +151,7 @@ function CommercialStatisticsPanel() {
           : await loadCommercialStatistics({ ...filters, includeTable: true }, controller.signal);
         exportData = result.data;
       }
-      const filename = exportStatisticsToExcel(exportData, exportScope);
+      const filename = await exportStatisticsToExcel(exportData, exportScope);
       setExportDialogOpen(false);
       toast.success(`Excel generado: ${filename}`);
     } catch (reason) {
@@ -218,7 +218,7 @@ function CommercialStatisticsPanel() {
           </div>
         )}
         <p className="text-xs text-muted-foreground">
-          El archivo incluirá las hojas en formato de tablas (Resumen, Equipo, Evolución y Planilla mensual).
+          Incluye Resumen, Equipo, Evolución y Planilla mensual, con formato listo para imprimir en hoja A4.
         </p>
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" disabled={exporting} onClick={() => setExportDialogOpen(false)} className="min-h-11">

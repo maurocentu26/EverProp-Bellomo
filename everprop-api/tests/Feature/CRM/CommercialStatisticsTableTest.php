@@ -229,8 +229,9 @@ final class CommercialStatisticsTableTest extends TestCase
         ]);
         $all = $this->getJson($url)->assertOk()
             ->assertJsonPath('data.table.operations_by_project.total', 3);
-        $allCounts = array_column((array) $all->json('data.table.new_leads_by_project.rows'), 'total', 'name');
-        $this->assertSame(3, $allCounts['Fuera del filtro']);
+        // EVP-334: unfiltered rows read linked units too, so a link and an interest in different projects is «Varios proyectos».
+        $this->assertSame(['Sin proyecto' => 1, 'Varios proyectos' => 4, 'Fuera del filtro' => 1],
+            array_column((array) $all->json('data.table.new_leads_by_project.rows'), 'total', 'name'));
         $this->getJson($url.'&without_project=1')->assertOk()
             ->assertJsonPath('data.table.new_leads_by_project.rows.0.name', 'Sin proyecto')
             ->assertJsonPath('data.table.new_leads_by_project.total', 1)
@@ -263,6 +264,37 @@ final class CommercialStatisticsTableTest extends TestCase
         $legacyOnly = $this->getJson($url)->assertOk()->assertJsonPath('data.table.new_leads_by_project.total', 3);
         $this->assertSame(['Alfa' => 2, 'Beta' => 1],
             array_column((array) $legacyOnly->json('data.table.new_leads_by_project.rows'), 'total', 'name'));
+    }
+
+    public function test_unfiltered_project_rows_read_linked_units_like_the_filtered_view(): void
+    {
+        // EVP-334: web form, assistant and manual links only write lead_properties; unfiltered rows used to read interests alone.
+        $tenant = Tenant::factory()->create();
+        $admin = User::factory()->for($tenant)->create(['role_code' => RoleCode::TENANT_ADMIN->value]);
+        $alpha = $this->project($tenant, 'Alfa');
+        $linkUnit = static function (Tenant $owner, int $lead, int $project): void {
+            $unit = DB::table('properties')->insertGetId([
+                'tenant_id' => $owner->id, 'project_id' => $project, 'public_id' => (string) Str::uuid(),
+                'operation' => 'SALE', 'category' => 'LOT', 'title' => 'Lote de prueba', 'city' => 'Salta', 'province' => 'Salta',
+            ]);
+            DB::table('lead_properties')->insert(['tenant_id' => $owner->id, 'lead_id' => $lead, 'property_id' => $unit, 'status' => 'ACTIVE']);
+        };
+        $linkUnit($tenant, $this->lead($tenant, 'OPEN', '2026-10-02 15:00:00'), $alpha);
+        $this->interest($tenant, $this->lead($tenant, 'OPEN', '2026-10-02 15:00:00'), $alpha);
+        $this->lead($tenant, 'OPEN', '2026-10-02 15:00:00');
+
+        $foreign = Tenant::factory()->create();
+        $linkUnit($foreign, $this->lead($foreign, 'OPEN', '2026-10-02 15:00:00'), $this->project($foreign, 'Ajeno'));
+        $this->interest($foreign, $this->lead($foreign, 'OPEN', '2026-10-02 15:00:00'), $this->project($foreign, 'Alfa'));
+
+        $this->actingAs($admin)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
+        $url = '/api/v1/admin/commercial-statistics?from=2026-10-01&to=2026-10-31&include_table=1';
+        $all = $this->getJson($url)->assertOk()->assertJsonPath('data.table.new_leads_by_project.total', 3);
+        $this->assertSame(['Sin proyecto' => 1, 'Alfa' => 2], array_column((array) $all->json('data.table.new_leads_by_project.rows'), 'total', 'name'));
+
+        $alphaUuid = DB::table('projects')->where('tenant_id', $tenant->id)->where('id', $alpha)->value('public_id');
+        $this->getJson($url.'&project_id='.$alphaUuid)->assertOk()->assertJsonPath('data.table.new_leads_by_project.total', 2);
+        $this->getJson($url.'&without_project=1')->assertOk()->assertJsonPath('data.table.new_leads_by_project.total', 1);
     }
 
     public function test_a_converted_unit_without_a_project_only_counts_as_a_closing_without_project(): void
