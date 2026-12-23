@@ -1,5 +1,6 @@
 // Run against the local demo with PLAYWRIGHT_PATH pointing to an installed Playwright package.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -7,7 +8,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 const origin = process.env.UI_QA_ORIGIN || 'http://127.0.0.1:3000';
 assert.ok(['127.0.0.1', 'localhost'].includes(new URL(origin).hostname), 'Local demo only');
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
-const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
 page.setDefaultTimeout(10000);
 let failures = 0;
 const visit = async (path, width) => {
@@ -37,9 +38,7 @@ const check = async (name, run) => {
 };
 try {
   await visit('/login', 1440);
-  await page.locator('input[type="email"]').fill(process.env.UI_QA_EMAIL || 'admin@bellomo.com');
-  await page.locator('input[type="password"]').fill(process.env.UI_QA_PASSWORD || 'password123');
-  await page.getByRole('button', { name: 'Ingresar', exact: true }).click();
+  await page.getByRole('button', { name: /Marcos Bellomo ADMIN.*mock/ }).click();
   await page.waitForURL(url => url.pathname === '/admin');
   await check('UI-01 lead categories fill the final row', async () => {
     await visit('/admin/leads/new', 1440);
@@ -49,19 +48,23 @@ try {
     await visit('/admin/properties', 390);
     await fillsLastRow(page.getByRole('region', { name: 'Filtros de activos' }), ':scope > label');
   });
-  await check('UI-03 project cards fill the final row at tablet widths', async () => {
+  await check('UI-03 project rows fill the final row at tablet widths', async () => {
     for (const width of [768, 1024]) {
       await visit('/admin/desarrollos', width);
-      await fillsLastRow(page.locator('.inventory-cards'));
+      await fillsLastRow(page.locator('.project-rows'));
     }
   });
-  await check('UI-04 project documents use all available columns', async () => {
-    await visit('/admin/desarrollos', 1440);
-    await page.getByRole('link', { name: 'Ver proyecto', exact: true }).first().click();
-    await page.waitForLoadState('networkidle');
-    const material = page.getByRole('region', { name: 'Material del desarrollo' });
-    await material.getByRole('heading', { name: 'Documentación del proyecto' }).waitFor();
-    await fillsLastRow(material.locator('article').last().locator('..'));
+  await check('UI-04 document grid uses all available columns', async () => {
+    // The demo hides the library (it needs a real session): measure its grid with one to four documents.
+    const library = fs.readFileSync(new URL('../src/components/admin/BellomoResources.tsx', import.meta.url), 'utf8');
+    assert.match(library, /className="resource-grid">\s*\{assets\.map\([\s\S]{0,200}?return <article /, 'The library still draws its articles directly in this grid');
+    for (const width of [390, 768, 1440]) for (const count of [1, 2, 3, 4]) {
+      await visit('/admin/desarrollos', width);
+      await page.locator('.project-rows').evaluate((rows, count) => {
+        rows.outerHTML = `<div class="resource-grid">${'<article>Documento</article>'.repeat(count)}</div>`;
+      }, count);
+      await fillsLastRow(page.locator('.resource-grid'));
+    }
   });
 } finally { await browser.close(); }
 process.exitCode = failures ? 1 : 0;
