@@ -79,6 +79,7 @@ export function AdminNavbar({ companyName = "Bellomo", className }: Props) {
         setNotifications(notifs);
         setLoadState("ready");
         if (incoming.length) {
+          if (incoming.some((notification) => notification.eventType?.startsWith("VISIT_REQUEST"))) window.dispatchEvent(new Event("everprop_visit_requests_updated"));
           if (soundEnabledRef.current) playCorporateNotificationChime();
           const notification = incoming[0];
           // With the tray open, new items just appear at the top (PatternFly): no toast over it.
