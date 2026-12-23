@@ -153,6 +153,23 @@ test('card states equal traffic counts even when contacted clients have no follo
   assert.match(text(cardFor('contacted-date')), /Último contacto:.*22\/10/);
 });
 
+test('EVP-351: lead with stage new but contacted interest never shows Sin contacto previo badge', () => {
+  const rows = [
+    ...leads,
+    { ...leads[0], id: 'interest-contacted', stage: 'new', interests: [{ id: 'i1', status: 'contacted' }] },
+  ];
+  const rendered = renderCockpit({ rows });
+  const result = nodes(rendered).find(node => node.props?.id === 'commercial-lead-results');
+  const cards = nodes(result).filter(node => node.type === 'article');
+  const card = cards.find(c => nodes(c).some(node => node.props?.href === '/admin/leads/interest-contacted'));
+  assert.ok(card);
+  assert.match(text(card), /Etapa:\s*Contactado/);
+  assert.doesNotMatch(text(card), /Sin contacto previo/);
+  assert.match(text(card), /Al día/);
+  const balanceSource = read('src/components/admin/advisor/AdminMonthBalanceWidget.tsx');
+  assert.match(balanceSource, /isUncontactedStage\(lead\)\s*\?\s*\(\s*<span[^>]*>Sin contacto previo<\/span>/);
+});
+
 
 test('EVP-233 portfolio light shows the actual protected client and link', () => {
   const view = renderCockpit({ portfolio: [{ lead_id: 'new', lead_name: 'new', holder: { id: 'u', name: 'Advisor' }, expires_at: '2026-10-27T23:59:59Z' }] });
