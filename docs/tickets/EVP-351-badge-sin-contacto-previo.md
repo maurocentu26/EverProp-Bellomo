@@ -27,10 +27,13 @@ Fuera de alcance: cambios de backend/API, esquemas SQL o backfill de `leads.stag
 - Se reutilizó el mismo helper en `AdminMonthBalanceWidget.tsx` para evitar lógica duplicada entre ambos widgets.
 
 ## 4. Cómo se verificó
-Entorno: worktree limpio `wt-EVP-351` desde `origin/develop` (`cd7b5244`), con `node_modules` enlazado por junction a `repo/everprop-public/node_modules`.
+Entorno: worktree limpio `wt-EVP-351` desde `origin/develop` (`cd7b5244`) con `npm ci` propio en `everprop-public/`.
 - `node --test tests/commercial-queue.test.mjs tests/mi-day-conformity.test.mjs`: **27/27 passed** (0 failed).
+- `npx tsc --noEmit`: **0 errores** en todo el proyecto.
 - `npx eslint src/lib/commercial-queue.ts src/components/admin/advisor/AdminMonthBalanceWidget.tsx`: **0 errores** (5 warnings preexistentes en `AdminMonthBalanceWidget.tsx` fuera de las líneas tocadas; 0 en `commercial-queue.ts`).
-- `npx tsc --noEmit`: 0 errores en los archivos tocados; solo reportó `Cannot find module 'exceljs'` en `src/lib/statistics-excel-export.ts` porque el `node_modules` compartido de la rama local `EVP-336` es anterior a `EVP-322`. El check `Web quality` de CI en GitHub validará `npm ci` + `tsc` + `next build` completo.
+- **Prueba en navegador (`http://127.0.0.1:3051`, `NEXT_PUBLIC_DATA_MODE=mock`, sin errores de consola ni de página):**
+  - En **Mi Día (`/admin`)**: `Esteban Benítez` y `Dra. Mariana Tolaba` arrancaron en `Etapa: Nuevo` con badge `Sin contacto previo` (`Nuevos · 2`). Al cambiar `Esteban Benítez` a `Contactado` desde `/admin/leads/l1` sin registrar seguimiento (`Actividad: 0`), su tarjeta en `/admin` pasó a mostrar badge **`Al día`** + `Etapa: Contactado` (sin `Sin contacto previo`) y el contador bajó a `Nuevos · 1` (quedando solo `Dra. Mariana Tolaba`).
+  - En **Balance del mes (`AdminMonthBalanceWidget`)**: con sesión de asesor, `Esteban Benítez` (etapa `Contactado`, `0 contactos`) y todos los demás leads en `Contactado` / `En Visita` / `Negociación` / `Cierre / Ganado` mostraron **`Sin seguimientos`** en lugar de `Sin contacto previo`; `Dra. Mariana Tolaba` (etapa `Nuevo`, `0 contactos`) mantuvo **`Sin contacto previo`**.
 - Revisiones obligatorias: no aplican `tenant-isolation-reviewer` ni `llm-security-reviewer` (cambio puramente de presentación en frontend, sin consultas de servidor ni IA).
 
 ## 5. Pendientes y riesgos
