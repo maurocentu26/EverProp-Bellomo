@@ -5,7 +5,7 @@ import Link from "next/link";
 import { CalendarCheck, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { isMockDataMode } from "@/lib/data-mode";
-import { loadEverpropVisits } from "@/lib/everprop-api";
+import { EverpropApiError, loadEverpropVisits } from "@/lib/everprop-api";
 import { listConversations } from "@/lib/conversations-api";
 import { useCurrentSession } from "@/hooks/use-current-session";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -104,8 +104,8 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
       setConfirmation(null);
       toast.success("Visita agendada. Avisale al cliente desde la conversación.");
       await refresh();
-    } catch {
-      setConfirmError("No se pudo confirmar. Revisá si ya se resolvió o si la fecha es pasada.");
+    } catch (reason) {
+      setConfirmError(reason instanceof EverpropApiError && reason.status === 409 ? reason.message : "No se pudo confirmar. Revisá si ya se resolvió o si la fecha es pasada.");
     } finally {
       setConfirming(false);
     }

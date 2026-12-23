@@ -14,10 +14,13 @@ final class LeadAssignments
 {
     public function change(int $tenantId, int $leadId, ?int $fromUserId, ?int $toUserId, ?int $actorUserId): void
     {
+        $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v');
+        // The agenda hides a visit whose advisor is not the lead's owner, so pending visits always follow the lead.
+        DB::table('visits')->where('tenant_id', $tenantId)->where('lead_id', $leadId)
+            ->where('status', 'SCHEDULED')->update(['assigned_user_id' => $toUserId, 'updated_at' => $now]);
         if ($fromUserId === $toUserId) {
             return;
         }
-        $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v');
         $reason = $toUserId === null ? 'UNASSIGNED' : ($fromUserId === null ? 'MANUAL' : 'REASSIGNMENT');
 
         app(LeadPortfolio::class)->transfer($tenantId, $leadId, $toUserId, $actorUserId);
