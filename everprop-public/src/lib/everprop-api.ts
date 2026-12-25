@@ -664,7 +664,7 @@ export function mapLead(apiLead: ApiLead): Lead {
     id: apiLead.id,
     companyId: "c1",
     name: cleanText(apiLead.name),
-    origin: ({ WHATSAPP: "WhatsApp", WEB_FORM: "Web / Formulario", PORTAL: "Portal", REFERRAL: "Referido", INSTAGRAM: "Instagram", MANUAL: "Carga manual" } as Record<string, string>)[apiLead.source_channel || "WEB_FORM"] || apiLead.source_channel || "Web / Formulario",
+    origin: ({ WHATSAPP: "WhatsApp", WEB_FORM: "Web / Formulario", PORTAL: "Portal", REFERRAL: "Referido", INSTAGRAM: "Instagram", INSTAGRAM_DM: "Instagram", FACEBOOK_MESSENGER: "Messenger", WEB_CHAT: "Chat web", MANUAL: "Carga manual" } as Record<string, string>)[apiLead.source_channel || "WEB_FORM"] || apiLead.source_channel || "Web / Formulario",
     propertyIds,
     budget: apiLead.budget ?? undefined,
     currency: apiLead.currency,

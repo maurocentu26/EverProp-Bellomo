@@ -162,14 +162,9 @@ final class ContactConfirmation
         if (! $this->phoneRequested($context)) {
             return;
         }
-        $nameMissing = trim((string) ($arguments['contact_name'] ?? '')) === '';
-        $phoneMissing = $context->channelType !== 'WHATSAPP' && trim((string) ($arguments['contact_phone'] ?? '')) === '';
-        if ($nameMissing || $phoneMissing) {
-            $context->contactQuestion = match (true) {
-                $nameMissing && $phoneMissing => '¿Me pasás tu nombre y el teléfono al que querés que te llame un asesor?',
-                $nameMissing => '¿Me pasás tu nombre para que te llame un asesor?',
-                default => '¿A qué teléfono querés que te llame un asesor?',
-            };
+        // EVP-352: only the phone is required. A visitor who never says their name still becomes a lead ("Sin nombre - IG").
+        if ($context->channelType !== 'WHATSAPP' && trim((string) ($arguments['contact_phone'] ?? '')) === '') {
+            $context->contactQuestion = '¿A qué teléfono querés que te llame un asesor?';
             throw new ToolError('VALIDATION_ERROR', $context->contactQuestion);
         }
     }

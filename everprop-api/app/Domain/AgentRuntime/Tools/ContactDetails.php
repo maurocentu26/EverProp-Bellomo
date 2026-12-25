@@ -3,6 +3,7 @@
 namespace App\Domain\AgentRuntime\Tools;
 
 use App\Domain\Conversations\Services\InboundMessageService;
+use App\Domain\CRM\Support\PhoneNumber;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -19,6 +20,16 @@ final class ContactDetails
         'contact_phone' => ['type' => 'string', 'maxLength' => 32, 'format' => 'phone'],
         'contact_email' => ['type' => 'string', 'maxLength' => 254, 'format' => 'email'],
     ];
+
+    /** Names the channel or the widget give a contact before the visitor says theirs. */
+    public const PLACEHOLDER_NAMES = ['', 'Visitante Web', 'Visitante del chat web', 'Contacto sin nombre'];
+
+    /** EVP-352: words the model used as a name in real runs ("Usuario", "cliente", "Yo") that never are one. */
+    private const NOT_A_NAME = ['usuario', 'cliente', 'clienta', 'visitante', 'yo', 'nombre', 'del', 'de', 'el', 'la', 'sin',
+        'anonimo', 'anonima', 'desconocido', 'interesado', 'interesada', 'contacto', 'persona', 'senor', 'senora', 'sr', 'sra', 'na', 'n', 'a'];
+
+    /** Complete number tokens, the same shape mentionsPhone compares. */
+    private const NUMBER = '/\+?(?:\([0-9]++\)|[0-9]++)(?:[\h.-]*+(?:\([0-9]++\)|[0-9]++))*+/u';
 
     private const CAN = '(?:pueden?|podrian?|podes|podrias|puedes)';
 
@@ -79,36 +90,173 @@ final class ContactDetails
     /** @param array<string, mixed> $arguments */
     public function assertEvidence(ToolContext $context, array $arguments): void
     {
-        $phone = isset($arguments['contact_phone']) ? $this->digits($arguments['contact_phone']) : null;
-        $emailPattern = isset($arguments['contact_email']) ? '/(?<![\p{L}\p{N}\p{M}.!#$%&\'*+\/=?^_`{|}~@-])'
-            .preg_quote(strtolower($arguments['contact_email']), '/').'(?![\p{L}\p{N}\p{M}_@-]|\.+[\p{L}\p{N}\p{M}_-])/u' : null;
-        if ($phone !== null && '+'.$phone === $this->whatsAppPhone($context)) {
-            $phone = null;
-        }
-        if ($phone === null && $emailPattern === null) {
+        $phone = isset($arguments['contact_phone']) && ! $this->phoneBacked($context, $arguments['contact_phone']) ? $arguments['contact_phone'] : null;
+        $email = isset($arguments['contact_email']) && ! $this->emailBacked($context, $arguments['contact_email']) ? $arguments['contact_email'] : null;
+        if ($phone === null && $email === null) {
             return;
         }
 
-        $messages = $this->visitorMessages($context)->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)
-            ->whereNotNull('text_body')->orderByDesc('sequence')->select('text_body')->cursor();
-        foreach ($messages as $message) {
-            if ($phone !== null && $this->mentionsPhone($message->text_body, $phone)) {
-                $phone = null;
-            }
-            if ($emailPattern !== null && preg_match($emailPattern, strtolower($message->text_body)) === 1) {
-                $emailPattern = null;
-            }
-            if ($phone === null && $emailPattern === null) {
-                return;
-            }
-        }
-
         $context->contactQuestion = match (true) {
-            $phone !== null && $emailPattern !== null => '¿A qué teléfono o correo te podemos contactar?',
+            $phone !== null && $email !== null => '¿A qué teléfono o correo te podemos contactar?',
             $phone !== null => '¿A qué teléfono te podemos contactar?',
             default => '¿A qué correo te podemos escribir?',
         };
         throw new ToolError('VALIDATION_ERROR', $context->contactQuestion);
+    }
+
+    /**
+     * EVP-352: runs before notes/summary are redacted. A phone or email the visitor wrote that the model left only in the
+     * free text moves to its field; a name the visitor never wrote (or a placeholder such as "Usuario") is dropped.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @param  array<string, mixed>  $properties
+     * @return array<string, mixed>
+     */
+    public function fromVisitor(ToolContext $context, array $arguments, array $properties): array
+    {
+        if (isset($arguments['contact_name']) && ! $this->nameBacked($context, (string) $arguments['contact_name'])) {
+            unset($arguments['contact_name']);
+        }
+        $text = implode("\n", array_filter([$arguments['summary'] ?? null, $arguments['notes'] ?? null], 'is_string'));
+        if (isset($properties['contact_phone']) && ! isset($arguments['contact_phone'])) {
+            preg_match_all(self::NUMBER, $text, $numbers);
+            $backed = [];
+            foreach ($numbers[0] as $number) {
+                $digits = strlen($this->digits($number));
+                if ($digits >= 8 && $digits <= 15 && mb_strlen(trim($number)) <= 32 && $this->phoneBacked($context, $number)
+                    && ($this->whatsAppPhone($context) === null || PhoneNumber::e164($number) !== $this->whatsAppPhone($context))) {
+                    $backed[PhoneNumber::e164($number) ?? $this->digits($number)] = trim($number);
+                    if (count($backed) > 1) {
+                        break;
+                    }
+                }
+            }
+            // Two numbers the visitor wrote ("el de mi vecino… el mío…"): which one is theirs is not ours to guess.
+            if (count($backed) === 1) {
+                $arguments['contact_phone'] = reset($backed);
+            }
+        }
+        if (isset($properties['contact_email']) && ! isset($arguments['contact_email'])
+            && preg_match_all('/(?<![\p{L}\p{N}._%+\-])[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/iu', $text, $emails)) {
+            foreach ($emails[0] as $email) {
+                if (mb_strlen($email) <= 254 && $this->emailBacked($context, $email)) {
+                    $arguments['contact_email'] = $email;
+                    break;
+                }
+            }
+        }
+
+        return $arguments;
+    }
+
+    public function phoneBacked(ToolContext $context, string $phone): bool
+    {
+        $digits = $this->digits($phone);
+        if ($digits === '') {
+            return false;
+        }
+        if ('+'.$digits === $this->whatsAppPhone($context)) {
+            return true;
+        }
+        // "+54 9 388 555 0102" in the field and "388 555 0102" in the chat are the same number.
+        $e164 = PhoneNumber::e164($phone);
+        foreach ($this->visitorTexts($context) as $message) {
+            if ($this->mentionsPhone($message, $digits, $e164)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function emailBacked(ToolContext $context, string $email): bool
+    {
+        $pattern = '/(?<![\p{L}\p{N}\p{M}.!#$%&\'*+\/=?^_`{|}~@-])'.preg_quote(strtolower($email), '/').'(?![\p{L}\p{N}\p{M}_@-]|\.+[\p{L}\p{N}\p{M}_-])/u';
+        foreach ($this->visitorTexts($context) as $message) {
+            if (preg_match($pattern, strtolower($message)) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** EVP-352: every word of the name must be written by the visitor, and generic words are never a name. */
+    private function nameBacked(ToolContext $context, string $name): bool
+    {
+        // A phone hidden in the name ("Ana 3885550177") would ride into display_name unredacted, maybe a third party's.
+        // Amounts in a name ("Ana USD 20.000") are left to OutputGuard, which blocks the whole turn.
+        if (preg_match('/\d(?:[\s.\-]?\d){5,}/', $name) === 1) {
+            return false;
+        }
+        $words = preg_split('/[^a-z]+/', strtolower(Str::ascii($name)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if ($words === [] || array_diff($words, self::NOT_A_NAME) === []) {
+            return false;
+        }
+        $said = [];
+        foreach ($this->visitorTexts($context) as $message) {
+            $said += array_flip(preg_split('/[^a-z]+/', strtolower(Str::ascii($message)), -1, PREG_SPLIT_NO_EMPTY) ?: []);
+        }
+
+        return array_diff($words, array_keys($said)) === [];
+    }
+
+    public static function isPlaceholderName(?string $name): bool
+    {
+        $name = trim((string) $name);
+
+        return in_array($name, self::PLACEHOLDER_NAMES, true) || str_starts_with($name, 'Sin nombre - ');
+    }
+
+    /**
+     * EVP-352: a lead whose contact never said a name shows "Sin nombre - <canal>" instead of a blank or an invented one.
+     * Must run inside the tool transaction or right after creating the lead.
+     */
+    public function nameless(ToolContext $context, string $now): void
+    {
+        $label = ['INSTAGRAM_DM' => 'IG', 'WHATSAPP' => 'WPP', 'FACEBOOK_MESSENGER' => 'Messenger', 'WEB_CHAT' => 'WEB'][$context->channelType] ?? null;
+        $name = DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->value('display_name');
+        if ($label !== null && in_array(trim((string) $name), self::PLACEHOLDER_NAMES, true)) {
+            DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)
+                ->update(['display_name' => 'Sin nombre - '.$label, 'updated_at' => $now]);
+        }
+    }
+
+    /**
+     * EVP-352: what the visitor said reaches the lead (the panel shows leads.notes), labeled as their words. A qualified
+     * handoff also marks the lead QUALIFIED and HIGH priority; what an advisor already set is never lowered.
+     */
+    public function annotateLead(ToolContext $context, int $leadId, ?string $said, bool $qualified, string $now): void
+    {
+        $lead = DB::table('leads')->where('tenant_id', $context->tenantId)->where('id', $leadId)->lockForUpdate()
+            ->first(['notes', 'qualification', 'priority']);
+        if ($lead === null) {
+            return;
+        }
+        $changes = [];
+        $said = trim((string) $said);
+        $line = '[Asistente, dicho por el visitante] '.mb_substr($said, 0, 1500);
+        if ($said !== '' && ! str_contains((string) $lead->notes, $line)) {
+            $changes['notes'] = ltrim(trim((string) $lead->notes)."\n".$line);
+        }
+        if ($qualified && $lead->qualification === 'UNQUALIFIED') {
+            $changes['qualification'] = 'QUALIFIED';
+        }
+        // Only the default priority rises: a LOW an advisor chose stays.
+        if ($qualified && $lead->priority === 'NORMAL') {
+            $changes['priority'] = 'HIGH';
+        }
+        if ($changes !== []) {
+            DB::table('leads')->where('tenant_id', $context->tenantId)->where('id', $leadId)
+                ->update($changes + ['version' => DB::raw('version + 1'), 'updated_at' => $now]);
+        }
+    }
+
+    /** @return list<string> */
+    private function visitorTexts(ToolContext $context): array
+    {
+        return $this->visitorMessages($context)->whereIn('message_type', InboundMessageService::TEXT_TURN_TYPES)
+            ->whereNotNull('text_body')->orderByDesc('sequence')->pluck('text_body')->map(fn ($text): string => (string) $text)->all();
     }
 
     public function whatsAppPhone(ToolContext $context): ?string
@@ -133,13 +281,14 @@ final class ContactDetails
             ->where('messages.direction', 'INBOUND')->where('messages.sender_type', 'CONTACT');
     }
 
-    private function mentionsPhone(string $message, string $digits): bool
+    private function mentionsPhone(string $message, string $digits, ?string $e164 = null): bool
     {
         // Compare complete number tokens. Comparing digits after stripping punctuation from the whole message
         // would accept a suffix of a longer number or concatenate numbers from separate parts of a message.
-        preg_match_all('/\+?(?:\([0-9]++\)|[0-9]++)(?:[\h.-]*+(?:\([0-9]++\)|[0-9]++))*+/u', $message, $matches, PREG_OFFSET_CAPTURE);
+        preg_match_all(self::NUMBER, $message, $matches, PREG_OFFSET_CAPTURE);
         foreach ($matches[0] as [$number, $offset]) {
-            if ($digits !== $this->digits($number) || preg_match('/\A(?:\d{4}[.-]\d{1,2}[.-]\d{1,2}|\d{1,2}[.-]\d{1,2}[.-]\d{4})\z/', $number) === 1) {
+            $same = $digits === $this->digits($number) || ($e164 !== null && strlen($this->digits($number)) >= 8 && PhoneNumber::e164($number) === $e164);
+            if (! $same || preg_match('/\A(?:\d{4}[.-]\d{1,2}[.-]\d{1,2}|\d{1,2}[.-]\d{1,2}[.-]\d{4})\z/', $number) === 1) {
                 continue;
             }
             $before = substr($message, 0, $offset);
@@ -171,16 +320,13 @@ final class ContactDetails
         }
     }
 
-    /** Only unambiguous international numbers (+CC... or 54...) become E.164. */
+    /**
+     * EVP-352: the same rule as the panel (EVP-135/176): national numbers ("3885550103", "0388 15 412-3456") are
+     * Argentine and become E.164, so the phone shows in the lead. Invalid or incomplete numbers stay declared_phone.
+     */
     public function e164(string $raw): ?string
     {
-        $digits = $this->digits($raw);
-        $international = str_starts_with(trim($raw), '+') || str_starts_with($digits, '54');
-        if (! $international || str_starts_with($digits, '0') || strlen($digits) < 10 || strlen($digits) > 15) {
-            return null;
-        }
-
-        return '+'.$digits;
+        return PhoneNumber::e164($raw);
     }
 
     /** Free-text notes never carry contact coordinates; the visitor's own data has dedicated fields. */
@@ -243,7 +389,7 @@ final class ContactDetails
         if (isset($arguments['contact_email']) && $contact->email === null) {
             $changes['email'] = mb_strtolower(trim($arguments['contact_email']));
         }
-        if (isset($arguments['contact_name']) && in_array($contact->display_name, [null, '', 'Visitante Web', 'Visitante del chat web', 'Contacto sin nombre'], true)) {
+        if (isset($arguments['contact_name']) && self::isPlaceholderName($contact->display_name)) {
             $changes['display_name'] = trim($arguments['contact_name']);
         }
         if ($changes === []) {
