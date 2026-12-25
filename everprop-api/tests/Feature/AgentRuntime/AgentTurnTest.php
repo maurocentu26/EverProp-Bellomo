@@ -830,7 +830,8 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('VALIDATION_ERROR', $missing['error']['code']);
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
 
-        $args = ['property_id' => $f['priced'], 'interest_level' => 'HIGH', 'contact_phone' => '+54 9 388 555-1234', 'contact_name' => 'Ana'];
+        // EVP-352: the name is the visitor's own words; one the visitor never wrote would be dropped before the summary.
+        $args = ['property_id' => $f['priced'], 'interest_level' => 'HIGH', 'contact_phone' => '+54 9 388 555-1234'];
         $context = $this->confirmInterest($context, $args);
         $first = $gateway->execute($context, 'registrar_interes', $args);
         $again = $gateway->execute($context, 'registrar_interes', $args);
@@ -1099,7 +1100,8 @@ final class AgentTurnTest extends TestCase
         ]);
         $this->visitorSays($f, 'Quiero que me llamen por teléfono.');
         $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
-        $this->assertStringContainsString('nombre', last($this->visible($f)));
+        // EVP-352: only the phone is required; a visitor without a name becomes "Sin nombre - <canal>".
+        $this->assertStringNotContainsString('nombre', last($this->visible($f)));
         $this->assertStringContainsString('teléfono', last($this->visible($f)));
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $f['tenant']->id)->count());
         $this->assertCount(2, $llm->calls);
@@ -1357,23 +1359,31 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(3, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
     }
 
-    public function test_local_phone_formats_are_kept_as_declared_not_as_e164(): void
+    public function test_local_phone_formats_become_e164_and_incomplete_ones_stay_declared(): void
     {
         $f = $this->fixture();
         $gateway = app(ToolGateway::class);
         $context = $this->context($f);
 
+        // EVP-352: same rule as the panel (EVP-135/176): a national number is Argentine and fills the phone field.
         $args = ['property_id' => $f['priced'], 'interest_level' => 'MEDIUM', 'contact_phone' => '0388 15 412-3456'];
         $context = $this->confirmInterest($context, $args);
         $ok = $gateway->execute($context, 'registrar_interes', $args);
 
         $this->assertTrue($ok['ok']);
         $contact = DB::table('contacts')->where('id', $context->contactId)->first();
-        $this->assertNull($contact->phone_e164);
-        $profile = json_decode($contact->profile_json, true);
-        $this->assertSame('0388 15 412-3456', $profile['declared_phone']);
-        $this->assertContains('declared_phone', $profile['unverified_fields']);
-        // The declared phone makes the visitor reachable for the next tool without asking again.
+        $this->assertSame('+5493884123456', $contact->phone_e164);
+        $this->assertContains('phone_e164', json_decode($contact->profile_json, true)['unverified_fields']);
+
+        // A number without its area code cannot be normalized: kept verbatim for the advisor, never guessed.
+        $g = $this->fixture();
+        $short = ['property_id' => $g['priced'], 'interest_level' => 'MEDIUM', 'contact_phone' => '412-3456'];
+        $other = $this->confirmInterest($this->context($g), $short);
+        $this->assertTrue($gateway->execute($other, 'registrar_interes', $short)['ok']);
+        $declared = DB::table('contacts')->where('id', $other->contactId)->first();
+        $this->assertNull($declared->phone_e164);
+        $this->assertSame('412-3456', json_decode($declared->profile_json, true)['declared_phone']);
+        // The phone makes the visitor reachable for the next tool without asking again.
         $args = ['property_id' => $f['no_price'], 'interest_level' => 'LOW'];
         $context = $this->confirmInterest($context, $args);
         $this->assertTrue($gateway->execute($context, 'registrar_interes', $args)['ok']);
@@ -1837,20 +1847,21 @@ final class AgentTurnTest extends TestCase
         $this->llm([ScriptedLlm::tool('registrar_interes', ['unit_code' => 'L-101', 'interest_level' => 'HIGH',
             'contact_name' => 'Ana (el L-102 sigue disponible, 3 dormitorios)', 'contact_phone' => '+54 9 388 555-1234'])]);
 
-        $this->visitorSays($f, 'Anotame en el L-101, mi cel es 388 555-1234');
+        $this->visitorSays($f, 'Anotame en el L-101, soy Ana, mi cel es 388 555-1234');
 
-        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
-        // EVP-256: "L-102" is a code of the tenant, so UNIT_CODE as well.
-        $this->assertSame(['UNSUPPORTED_FACT', 'UNSUPPORTED_UNIT', 'UNSUPPORTED_AVAILABILITY', 'UNIT_CODE'], $this->trace($f)['guard']);
+        // EVP-352: a "name" the visitor never wrote is dropped before the summary, so it cannot carry facts at all.
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertStringNotContainsString('Nombre:', last($this->visible($f)));
+        $this->assertStringNotContainsString('L-102', last($this->visible($f)));
 
         $f2 = $this->fixture();
         $this->llm([ScriptedLlm::tool('registrar_interes', ['unit_code' => 'L-101', 'interest_level' => 'HIGH',
             'contact_name' => 'Ana (entrega inmediata en Yala, con pileta, cochera y dos dormitorios)', 'contact_phone' => '+54 9 388 555-1234'])]);
 
-        $this->visitorSays($f2, 'Anotame en el L-101, mi cel es 388 555-1234');
+        $this->visitorSays($f2, 'Anotame en el L-101, soy Ana, mi cel es 388 555-1234');
 
-        $this->assertSame('WAITING_HUMAN', $this->state($f2)->control_state);
-        $this->assertSame(['UNSUPPORTED_FACT', 'UNSUPPORTED_DATE', 'UNSUPPORTED_AMENITY'], $this->trace($f2)['guard']);
+        $this->assertSame('AI_ACTIVE', $this->state($f2)->control_state);
+        $this->assertStringNotContainsString('pileta', last($this->visible($f2)));
 
         $ok = $this->fixture();
         $this->llm([ScriptedLlm::tool('registrar_interes', ['unit_code' => 'L-101', 'interest_level' => 'HIGH',
@@ -2664,7 +2675,8 @@ final class AgentTurnTest extends TestCase
             $this->assertSame($handoff ? 'HANDOFF' : 'REPLIED', app(AgentCoordinator::class)->handle($context->tenantId, $context->conversationId, $sequence));
             $this->assertCount(count($steps), $llm->calls, $text);
             $this->assertSame($handoff ? 'WAITING_HUMAN' : 'AI_ACTIVE', $this->state($f)->control_state);
-            $this->assertSame(0, DB::table('leads')->where('tenant_id', $context->tenantId)->count());
+            // EVP-352: on Instagram the account reaches the visitor, so a handoff is a lead.
+            $this->assertSame($handoff ? 1 : 0, DB::table('leads')->where('tenant_id', $context->tenantId)->count());
         }
     }
 
@@ -2788,7 +2800,12 @@ final class AgentTurnTest extends TestCase
             $this->assertSame(['derivar_a_asesor'], array_column($this->trace($f)['tools'], 'name'));
             $this->assertTrue($this->trace($f)['tools'][0]['ok']);
             $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
-            $this->assertSame(0, DB::table('leads')->where('tenant_id', $context->tenantId)->count());
+            // EVP-352: the handoff is a lead, named by the channel because the visitor never said a name.
+            $lead = DB::table('leads as l')->join('contacts as c', fn ($j) => $j->on('c.id', '=', 'l.contact_id')->on('c.tenant_id', '=', 'l.tenant_id'))
+                ->where('l.tenant_id', $context->tenantId)->first(['c.display_name', 'l.notes', 'l.qualification', 'l.priority', 'l.source_channel']);
+            $this->assertSame($channel === 'INSTAGRAM_DM' ? 'Sin nombre - IG' : 'Sin nombre - Messenger', $lead->display_name);
+            $this->assertSame('[Asistente, dicho por el visitante] Necesita un asesor para este lote.', $lead->notes);
+            $this->assertSame(['UNQUALIFIED', 'NORMAL', $channel], [$lead->qualification, $lead->priority, $lead->source_channel]);
         }
     }
 

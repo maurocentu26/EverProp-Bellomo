@@ -150,8 +150,8 @@ final class InboxQueueTest extends TestCase
             ->assertJsonPath('conversation.handoff.reason', 'USER_REQUEST')
             ->assertJsonPath('conversation.handoff.summary', 'Quiere financiación del 12A; tel [contacto omitido]');
         // Coordinates belong to structured contact data; privacy must not erase the visitor's own number.
-        $profile = DB::table('contacts')->where('tenant_id', $a['tenant']->id)->value('profile_json');
-        $this->assertSame('3885550101', json_decode((string) $profile, true)['declared_phone']);
+        // EVP-352: a national number fills the phone field, like the panel does.
+        $this->assertSame('+5493885550101', DB::table('contacts')->where('tenant_id', $a['tenant']->id)->value('phone_e164'));
         $this->assertDatabaseHas('messages', ['tenant_id' => $a['tenant']->id, 'direction' => 'INBOUND',
             'text_body' => 'quiero hablar con alguien, mi tel es 3885550101']);
         $thread($b, $idB)->assertOk()->assertJsonPath('conversation.handoff.summary', 'Resumen de B');
