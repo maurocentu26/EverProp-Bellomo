@@ -383,7 +383,7 @@ final class AgentTurnTest extends TestCase
             ->where('event_type', 'VISIT_REQUESTED')->value('payload_json'), true);
         $this->assertSame([$projectId, null, $request->id], [$payload['project_id'], $payload['property_id'], $payload['visit_request_id']]);
 
-        $context = $this->context($f);
+        $context = $this->context($f, input: 'O a las 11 si se puede');
         $duplicate = app(ToolGateway::class)->execute($context, 'solicitar_visita',
             ['project_id' => $publicId, 'preferred_slots' => [$this->visitSlot(11)]]);
         $this->assertSame($request->public_id, $duplicate['data']['request_id']);
@@ -397,17 +397,28 @@ final class AgentTurnTest extends TestCase
         [, $foreignProject] = $this->visitProject($foreignTenant, 'Otro proyecto');
         [, $hiddenProject] = $this->visitProject((int) $f['tenant']->id, 'Proyecto oculto', visible: false);
         [, $localProject] = $this->visitProject((int) $f['tenant']->id, 'Proyecto local');
-        $context = $this->context($f);
+        $context = $this->context($f, input: 'Quiero visitar el local mañana a las 10, mi correo es visitor@example.test');
         $args = ['preferred_slots' => [$this->visitSlot()], 'contact_email' => 'visitor@example.test'];
         $gateway = app(ToolGateway::class);
 
-        foreach ([['project_id' => $foreignProject], ['project' => 'Otro proyecto'], ['project_id' => $hiddenProject]] as $target) {
-            $this->assertSame('NOT_FOUND', $gateway->execute($context, 'solicitar_visita', $target + $args)['error']['code']);
+        // EVP-353: a partial name only finds this tenant's visible projects ("Otro", "oculto" belong elsewhere), and
+        // "Proyecto" names two, so it is ambiguous.
+        [, $secondProject] = $this->visitProject((int) $f['tenant']->id, 'Proyecto segundo');
+        foreach ([['project_id' => $foreignProject], ['project' => 'Otro proyecto'], ['project_id' => $hiddenProject],
+            ['project' => 'Otro'], ['project' => 'oculto'], ['project' => 'Proyecto']] as $target) {
+            $this->assertSame('NOT_FOUND', $gateway->execute($context, 'solicitar_visita', $target + $args)['error']['code'], json_encode($target));
         }
         $mixed = $gateway->execute($context, 'solicitar_visita', ['project_id' => $localProject, 'property_id' => $f['priced']] + $args);
         $this->assertSame('VALIDATION_ERROR', $mixed['error']['code']);
         $this->assertFalse($mixed['error']['retryable']);
         $this->assertSame(0, DB::table('visit_requests')->whereIn('tenant_id', [$f['tenant']->id, $foreignTenant])->count());
+
+        $partial = $gateway->execute($context, 'solicitar_visita', ['project' => 'local'] + $args);
+        $this->assertTrue($partial['ok'], (string) json_encode($partial));
+        $requested = DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->sole();
+        $this->assertSame($localProject, DB::table('projects')->where('tenant_id', $f['tenant']->id)->where('id', $requested->project_id)->value('public_id'));
+        $this->assertNotSame($localProject, $secondProject);
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $foreignTenant)->count());
     }
 
     public function test_project_visit_missing_contact_or_invalid_slot_returns_to_model(): void
@@ -558,6 +569,92 @@ final class AgentTurnTest extends TestCase
         $start = CarbonImmutable::now($timezone)->addDay()->setTime($hour, 0);
 
         return ['start' => $start->format('Y-m-d\TH:i'), 'end' => $start->addHour()->format('Y-m-d\TH:i'), 'timezone' => $timezone];
+    }
+
+    public function test_a_visit_time_the_visitor_never_said_is_refused_and_the_model_hands_off_the_qualified_visitor(): void
+    {
+        // EVP-353: Gemini filled "tomorrow 09:00" for "quiero ir a verlo"; the turn ended in "no puedo responder".
+        $f = $this->fixture();
+        $this->visitProject((int) $f['tenant']->id, 'Proyecto local');
+        $llm = $this->llm([
+            ScriptedLlm::tool('solicitar_visita', ['project' => 'local', 'preferred_slots' => [$this->visitSlot(9)], 'contact_email' => 'visitor@example.test']),
+            ScriptedLlm::text('Tomo nota de tu visita, un asesor te llama.'),
+        ]);
+
+        $this->visitorSays($f, 'Busco un lote en Proyecto local, pago de contado y quiero ir a verlo. Mi correo es visitor@example.test');
+
+        // The server hands off as qualified at once: no second model call that could claim "tomo nota" or ask for a time.
+        $this->assertCount(1, $llm->calls);
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $run = DB::table('chatbot_runs')->where('tenant_id', $f['tenant']->id)->sole();
+        $this->assertSame(['SUCCEEDED', 'HANDOFF', null], [$run->status, $run->decision, $run->error_code]);
+        $this->assertSame([['solicitar_visita', false, 'VALIDATION_ERROR'], ['derivar_a_asesor', true, null]],
+            array_map(fn (array $t): array => [$t['name'], $t['ok'], $t['code']], $this->trace($f)['tools']));
+        $this->assertStringNotContainsString('Tomo nota', (string) last($this->visible($f)));
+        $this->assertStringContainsString('asesor', (string) last($this->visible($f)));
+        $this->assertSame('QUALIFIED_LEAD: Quiere visitar y no indicó día ni hora: coordinar la visita.',
+            DB::table('chatbot_sessions')->where('tenant_id', $f['tenant']->id)->where('status', 'HANDED_OFF')->value('handoff_reason'));
+    }
+
+    public function test_a_reply_asking_the_day_or_time_of_a_visit_becomes_a_qualified_handoff(): void
+    {
+        // EVP-353: rule 5 says never ask; Gemini still replied "¿a qué hora el sábado te queda bien?" in real runs.
+        $f = $this->fixture();
+        $llm = $this->llm([ScriptedLlm::text('Para coordinar la visita a Colinas, ¿a qué hora el sábado te quedaría bien ir?')]);
+
+        $this->visitorSays($f, 'Busco un lote en Colinas de contado, quiero ir a verlo el sábado');
+
+        $this->assertCount(1, $llm->calls);
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+        $this->assertStringNotContainsString('qué hora', (string) last($this->visible($f)));
+        $this->assertSame('QUALIFIED_LEAD: Quiere visitar y no indicó día ni hora: coordinar la visita.',
+            DB::table('chatbot_sessions')->where('tenant_id', $f['tenant']->id)->where('status', 'HANDED_OFF')->value('handoff_reason'));
+        $this->assertContains('VISIT_TIME_QUESTION', $this->trace($f)['adjusted'] ?? []);
+
+        // Other wordings seen in real runs: asking without "qué hora", or promising an advisor nobody was told about.
+        foreach (['¿Tenés alguna preferencia de día u horario para la visita?',
+            'Para coordinar la visita necesito que me pases un día y un horario.',
+            'Un asesor va a contactarte al número que nos diste para avanzar con tu visita.'] as $reply) {
+            $g = $this->fixture();
+            $this->llm([ScriptedLlm::text($reply)]);
+            $this->visitorSays($g, 'Busco un lote en Colinas de contado y quiero ir a verlo');
+            $this->assertSame('WAITING_HUMAN', $this->state($g)->control_state, $reply);
+        }
+
+        // A callback time or an offer is not a pending visit: the reply goes out and the assistant keeps the conversation.
+        foreach (['¿En qué horario preferís que te llamemos?', '¿Te gustaría realizar una visita o precisás que un asesor te contacte?'] as $reply) {
+            $other = $this->fixture();
+            $this->llm([ScriptedLlm::text($reply)]);
+            $this->visitorSays($other, 'Me interesa Colinas');
+            $this->assertSame('AI_ACTIVE', $this->state($other)->control_state, $reply);
+            $this->assertSame($reply, last($this->visible($other)));
+        }
+    }
+
+    public function test_a_visit_hour_counts_only_when_the_visitor_wrote_it_as_a_time_of_day(): void
+    {
+        $f = $this->fixture();
+        $gateway = app(ToolGateway::class);
+        $visit = fn (ToolContext $context, int $hour) => $gateway->execute($context, 'solicitar_visita', ['property_id' => $f['priced'],
+            'contact_email' => 'ana@example.test', 'preferred_slots' => [$this->visitSlot($hour)]]);
+
+        // A unit code, a phone number or a date are not an hour.
+        $context = $this->context($f, input: 'Me interesa el L-101, mi correo es ana@example.test y mi teléfono +54 9 388 555-0110. Puedo el 10/1');
+        foreach ([10, 9, 11] as $hour) {
+            $this->assertSame('UNSAID_TIME', $visit($context, $hour)['error']['clarification'] ?? null, (string) $hour);
+        }
+        $this->assertSame(0, DB::table('visit_requests')->where('tenant_id', $f['tenant']->id)->count());
+
+        // A count is not an hour either.
+        $counts = $this->context($f, input: 'Lo pagaría a las 12 cuotas, me interesan las dos. Busco de 3 a 4 dormitorios, entre 10 y 15 millones');
+        foreach ([12, 14, 3, 10] as $hour) {
+            $this->assertSame('UNSAID_TIME', $visit($counts, $hour)['error']['clarification'] ?? null, (string) $hour);
+        }
+
+        foreach (['Mejor 5 de la tarde' => 17, 'O a la una de la tarde' => 13, 'Al mediodía también' => 12, 'Puedo 10:30' => 10, 'A las 9 hs' => 9, 'El jueves de 15 a 16' => 15] as $said => $hour) {
+            $this->assertTrue($visit($this->context($f, input: $said), $hour)['ok'], $said);
+        }
     }
 
     public function test_a_visit_proposed_after_a_lookup_is_not_executed_and_has_a_safe_rejection_trace(): void
@@ -878,7 +975,7 @@ final class AgentTurnTest extends TestCase
     {
         $f = $this->fixture();
         $gateway = app(ToolGateway::class);
-        $context = $this->context($f);
+        $context = $this->context($f, input: 'Podría ir a verlo a las 10');
         $otherTenant = Tenant::factory()->create();
         $this->tenants[] = (int) $otherTenant->id;
         DB::table('properties')->insert(['tenant_id' => $otherTenant->id, 'public_id' => (string) Str::uuid(), 'code' => 'Z-900', 'title' => 'Ajeno',
@@ -1250,7 +1347,7 @@ final class AgentTurnTest extends TestCase
     {
         $f = $this->fixture();
         $gateway = app(ToolGateway::class);
-        $context = $this->context($f, input: 'Mi correo es ana@example.test');
+        $context = $this->context($f, input: 'Mi correo es ana@example.test, puedo mañana a las 10');
         $tz = 'America/Argentina/Jujuy';
         $tomorrow = CarbonImmutable::now($tz)->addDay()->setTime(10, 0);
         $slot = fn (CarbonImmutable $start, string $zone = 'America/Argentina/Jujuy') => ['start' => $start->format('Y-m-d\TH:i'), 'end' => $start->addHour()->format('Y-m-d\TH:i'), 'timezone' => $zone];
@@ -1287,7 +1384,7 @@ final class AgentTurnTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2030-01-07T09:00:00-03:00'));
         $f = $this->fixture();
         $f['tenant']->update(['timezone' => 'America/Argentina/Jujuy']);
-        $context = $this->context($f, input: 'Mi correo es visita@example.test');
+        $context = $this->context($f, input: 'Puedo el miércoles 10:00, mi correo es visita@example.test');
         $gateway = app(ToolGateway::class);
         $args = ['property_id' => $f['priced'], 'contact_email' => 'visita@example.test', 'preferred_slots' => [[
             'start' => '2030-01-09T10:00'.$offset, 'end' => '2030-01-09T11:00'.$offset, 'timezone' => $zone,
@@ -1335,7 +1432,7 @@ final class AgentTurnTest extends TestCase
     {
         $f = $this->fixture();
         $gateway = app(ToolGateway::class);
-        $context = $this->context($f, input: 'Mi correo es ana@example.test');
+        $context = $this->context($f, input: 'Mi correo es ana@example.test. Puedo a las 9, a las 10 o a las 11');
         $start = CarbonImmutable::now('America/Argentina/Jujuy')->addDays(2)->setTime(9, 0);
         $request = fn (string $property, int $hour) => $gateway->execute($context, 'solicitar_visita', ['property_id' => $property, 'contact_email' => 'ana@example.test',
             'preferred_slots' => [['start' => $start->setTime($hour, 0)->format('Y-m-d\TH:i'), 'end' => $start->setTime($hour + 1, 0)->format('Y-m-d\TH:i'), 'timezone' => 'America/Argentina/Jujuy']]]);

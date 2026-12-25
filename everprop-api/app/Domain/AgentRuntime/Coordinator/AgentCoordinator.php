@@ -118,6 +118,12 @@ final class AgentCoordinator
             $clarification = $trace['visit_clarification'] ?? null;
             if ($confirmed === null && $clarification === null && $violations === []) {
                 $text = $this->qualified($context, $text, $trace);
+                // EVP-353: rule 5 says a visitor who wants to visit without a day and time is handed off, never asked;
+                // real runs still asked "¿a qué hora el sábado?" in 1 of 4 turns. The server makes it true.
+                if ($context->handoff === null && ! isset($trace['visit_requested']) && $this->asksVisitTime($text)) {
+                    $trace['adjusted'][] = 'VISIT_TIME_QUESTION';
+                    $text = $this->visitHandoff($context, $trace);
+                }
             }
             if ($text === '' || $violations !== []) {
                 $trace['guard'] = $violations === [] ? ['EMPTY_REPLY'] : $violations;
@@ -310,6 +316,14 @@ final class AgentCoordinator
             if (! $copilot && ($summary = $context->contactQuestion ?? app(ContactConfirmation::class)->summary($context)) !== null) {
                 // A failed registration request must display the exact server-owned snapshot.
                 return $summary;
+            }
+            // EVP-353: the visitor wants to visit a project or unit that exists but never said an hour (the model filled
+            // one in). Rule 5: an advisor coordinates the day and time, so the server hands the visitor off as qualified
+            // through the same tool, without another model call: the final phase offers no tools after a mutation, and
+            // real runs showed the model then writing "tomo nota" or asking for a time instead.
+            if (! $clarifyingVisit && ! $copilot && $use['name'] === 'solicitar_visita' && ! $envelope['ok']
+                && ($envelope['error']['clarification'] ?? null) === 'UNSAID_TIME') {
+                return $this->visitHandoff($context, $trace);
             }
             if (! $clarifyingVisit && ! $copilot && $use['name'] === 'solicitar_visita' && ! $envelope['ok']) {
                 if ($envelope['error']['code'] !== 'VALIDATION_ERROR' || ! isset($envelope['error']['clarification'])) {
@@ -732,6 +746,46 @@ final class AgentCoordinator
         }
 
         return $kept;
+    }
+
+    /**
+     * EVP-353: the visitor wants to visit but gave no day and time, so an advisor coordinates it (rule 5). Same tool,
+     * gateway and checks as a model handoff, with a fixed server summary and no contact data: what the model put in the
+     * failed solicitar_visita never passed its evidence check (the hour fails first), so none of it reaches the CRM.
+     *
+     * @param  array<string, mixed>  $trace
+     */
+    private function visitHandoff(ToolContext $context, array &$trace): string
+    {
+        $handoff = $this->tools->execute($context, 'derivar_a_asesor', ['reason' => 'QUALIFIED_LEAD',
+            'summary' => 'Quiere visitar y no indicó día ni hora: coordinar la visita.']);
+        $trace['tools'][] = ['name' => 'derivar_a_asesor', 'ok' => $handoff['ok'], 'code' => $handoff['error']['code'] ?? null,
+            'replayed' => $handoff['meta']['replayed'] ?? false, 'persisted' => $handoff['meta']['persisted'] ?? false];
+        if (! $handoff['ok'] || $context->handoff === null) {
+            throw new LlmFailure($handoff['error']['code'] ?? 'TOOL_FAILURE', retryable: false, billable: false);
+        }
+
+        return $this->prompts->handoffNotice($this->back($context->tenantId));
+    }
+
+    /**
+     * The reply leaves a visit pending instead of handing it off: it asks the visitor for the day or time ("¿a qué
+     * hora el sábado?", "¿tenés preferencia de día u horario?", "pasame un día y un horario") or promises that an
+     * advisor will get in touch about it ("un asesor va a contactarte para avanzar con tu visita") with nobody told.
+     * ponytail: wording match. A callback time ("¿en qué horario te llamamos?") has no visit word, and an offer
+     * ("¿querés que un asesor te contacte?") is a subjunctive, so both stay a reply.
+     */
+    private function asksVisitTime(string $text): bool
+    {
+        $folded = strtolower(Str::ascii($text));
+        $visit = '/\b(?:visitas?|visitar(?:lo|la)?|recorrida|recorrer(?:lo|la)?|acercarte|asistir|ir\s+a\s+(?:verlo|verla|conocerlo|conocerla))\b'
+            .'|\bir\s+(?:este|el)\s+(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/';
+        $asks = '/\b(?:que|en\s+que|a\s+que)\s+(?:dia|horario|hora)s?\b'
+            .'|\b(?:preferencia|preferis|pases|pasame|pasarme|indicame|indicarme|indiques|decime|necesito)\b[^.?!]{0,60}?\b(?:dia|horario|hora)s?\b/';
+        $promise = '/\basesor\s+(?:se\s+(?:pondra|va\s+a\s+poner)\s+en\s+contacto|se\s+(?:va\s+a\s+)?comunicara?|va\s+a\s+(?:contactarte|escribirte|llamarte|comunicarse)'
+            .'|te\s+(?:contactara|escribira|llamara))\b/';
+
+        return preg_match($visit, $folded) === 1 && (preg_match($asks, $folded) === 1 || preg_match($promise, $folded) === 1);
     }
 
     /** EVP-259: the previous assistant turn of this conversation already asked the visitor to repeat a lookup. */
