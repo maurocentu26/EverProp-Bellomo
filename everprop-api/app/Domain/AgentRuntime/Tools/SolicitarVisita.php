@@ -80,10 +80,12 @@ final class SolicitarVisita implements AgentTool
         } else {
             $propertyId = $this->inventory->idOrFail($context->tenantId, $arguments['property_id'], $landingChannel);
         }
-        $this->contacts->assertReachable($context, $arguments);
-        $this->contacts->assertEvidence($context, $arguments);
         $timezone = $this->hours->settings($context->tenantId)['timezone'];
         $slots = array_map(fn (array $slot): array => $this->slot($slot, $timezone), $arguments['preferred_slots']);
+        // Before the contact checks: a visitor who never gave an hour is handed off, not asked for a phone first.
+        $this->assertTimeSaid($context, $arguments['preferred_slots']);
+        $this->contacts->assertReachable($context, $arguments);
+        $this->contacts->assertEvidence($context, $arguments);
 
         return $executions->once($context, $this->name(), $arguments, function () use ($context, $arguments, $propertyId, $projectId, $slots): array {
             $now = CarbonImmutable::now('UTC')->format('Y-m-d H:i:s.v');
@@ -116,6 +118,52 @@ final class SolicitarVisita implements AgentTool
             return ['request_id' => $publicId, 'status' => 'REQUESTED', 'confirmed' => false,
                 'next_step' => 'Un asesor revisa disponibilidad y confirma por este medio.'];
         });
+    }
+
+    private const HOUR_WORDS = [1 => 'una', 2 => 'dos', 3 => 'tres', 4 => 'cuatro', 5 => 'cinco', 6 => 'seis', 7 => 'siete', 8 => 'ocho',
+        9 => 'nueve', 10 => 'diez', 11 => 'once', 12 => 'doce'];
+
+    /** Words before an hour ("a las 10", "tipo 5") and marks after it ("10:30", "10 hs", "5 de la tarde"). */
+    private const BEFORE_HOUR = '\b(?:a\s+las?|tipo|eso\s+de\s+las|desde\s+las|entre\s+las|hasta\s+las|despues\s+de\s+las|antes\s+de\s+las)\s+';
+
+    private const AFTER_HOUR = '(?::[0-5]\d|\s*(?:hs?|hrs?|horas?|am|pm)\b|\s+de\s+la\s+(?:manana|tarde|noche))';
+
+    /**
+     * A count is not a time: "a las 12 cuotas", "de 2 a 3 dormitorios", "entre 10 y 15 millones".
+     * ponytail: a word list; add a noun here if a real conversation is misread.
+     */
+    private const NOT_A_COUNT = '(?!\s*(?:cuotas?|dormitorios?|habitacion|habitaciones|ambientes?|banos?|lotes?|unidades|meses|anos|mil|millones?|metros?|m2|mts|hectareas?|usd|dolares|pesos|por\s+ciento|%))';
+
+    /**
+     * EVP-353: real runs asked for "tomorrow 09:00" when the visitor only said "quiero ir a verlo". Every slot's start
+     * hour must be written by the visitor in this conversation as a time of day ("a las 10", "10:30", "5 de la tarde",
+     * "a la una", "al mediodía"); a bare number is not enough, so "L-101" or a phone number never count as "10" or "9".
+     * The error goes back to the model, never to a fixed question: a qualified visitor is handed off, not asked again.
+     * ponytail: matches the hour, not the day or the minutes; upgrade to a parsed date if visitors start being misread.
+     *
+     * @param  list<array{start: string, end: string, timezone: string}>  $slots
+     */
+    private function assertTimeSaid(ToolContext $context, array $slots): void
+    {
+        $said = strtolower(Str::ascii(implode("\n", DB::table('messages')->where('tenant_id', $context->tenantId)
+            ->where('conversation_id', $context->conversationId)->where('channel_account_id', $context->channelAccountId)
+            ->where('sequence', '<=', $context->inputSequence)->where('direction', 'INBOUND')->where('sender_type', 'CONTACT')
+            ->whereNotNull('text_body')->pluck('text_body')->all())));
+        foreach ($slots as $slot) {
+            $hour = (int) substr($slot['start'], 11, 2);
+            $alternatives = $hour === 12 ? ['\bmediodia\b'] : [];
+            foreach (array_unique([$hour, $hour > 12 ? $hour - 12 : $hour]) as $h) {
+                foreach (array_filter(['0?'.$h, self::HOUR_WORDS[$h] ?? null]) as $written) {
+                    $alternatives[] = self::BEFORE_HOUR.'(?:'.$written.')\b'.self::NOT_A_COUNT;
+                    $alternatives[] = '\b(?:'.$written.')'.self::AFTER_HOUR;
+                    $alternatives[] = '\b(?:de|entre)\s+(?:'.$written.')\s+(?:a|y)\s+(?:las\s+)?(?:\d{1,2}|[a-z]+)\b'.self::NOT_A_COUNT; // "de 10 a 11"
+                }
+            }
+            if (preg_match('/'.implode('|', $alternatives).'/', $said) !== 1) {
+                throw new ToolError('VALIDATION_ERROR', 'El visitante no dijo esa hora: un asesor coordina el día y el horario.',
+                    clarification: 'UNSAID_TIME');
+            }
+        }
     }
 
     /** @param array{start: string, end: string, timezone: string} $slot

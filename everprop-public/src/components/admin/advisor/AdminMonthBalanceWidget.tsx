@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { type Lead, type LeadFollowUp, type Project, type Property } from "@/data/admin-sample";
 import { formatArgentinaDateTime } from "@/lib/lead-follow-up";
+import { isUncontactedStage } from "@/lib/commercial-queue";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { leadWhatsAppMessage } from "@/lib/lead-whatsapp-message";
@@ -394,8 +395,10 @@ export function AdminMonthBalanceWidget({
                             <p className="text-[10px] text-slate-400">
                               {formatArgentinaDateTime(lastFollowUp.occurredAt)}
                             </p>
-                          ) : (
+                          ) : isUncontactedStage(lead) ? (
                             <span className="text-[10px] text-rose-500 font-medium">Sin contacto previo</span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">Sin seguimientos</span>
                           )}
                         </td>
 

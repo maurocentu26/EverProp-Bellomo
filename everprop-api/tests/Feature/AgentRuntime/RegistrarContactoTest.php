@@ -320,7 +320,7 @@ final class RegistrarContactoTest extends TestCase
 
     public function test_creates_lead_without_property_and_assigns_conversation_to_advisor(): void
     {
-        $setup = $this->setupConversation('Mi número es +54 9 388 555-1234');
+        $setup = $this->setupConversation('Soy Juan Pérez, mi número es +54 9 388 555-1234');
         $tenantId = (int) $setup['tenant']->id;
         $context = new ToolContext(
             $tenantId,
@@ -350,6 +350,9 @@ final class RegistrarContactoTest extends TestCase
         $lead = DB::table('leads')->where('tenant_id', $tenantId)->where('public_id', $result['data']['lead_id'])->first();
         $this->assertNotNull($lead);
         $this->assertSame($setup['advisor']->id, (int) $lead->assigned_user_id);
+        // EVP-352: the advisor sees what the visitor asked on the lead itself, labeled as the visitor's words.
+        $this->assertSame('[Asistente, dicho por el visitante] Busca departamento de 2 dormitorios', $lead->notes);
+        $this->assertSame('Juan Pérez', DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])->value('display_name'));
 
         // Conversation assigned to lead owner while remaining in AI_ACTIVE
         $conv = DB::table('conversations')->where('tenant_id', $tenantId)->where('id', $setup['conversation_id'])->first();
@@ -373,7 +376,7 @@ final class RegistrarContactoTest extends TestCase
 
     public function test_replay_is_idempotent(): void
     {
-        $setup = $this->setupConversation('Mi número es +54 9 388 444-5678');
+        $setup = $this->setupConversation('Soy María Gomez, mi número es +54 9 388 444-5678');
         $tenantId = (int) $setup['tenant']->id;
         $context = new ToolContext(
             $tenantId,
@@ -520,9 +523,11 @@ final class RegistrarContactoTest extends TestCase
 
         $confirmed = $this->confirm($context, $arguments);
         $this->assertTrue(app(ToolGateway::class)->execute($confirmed, 'registrar_contacto', $arguments)['ok']);
+        // EVP-352: like the panel, a national number is Argentine and reaches the lead's phone field.
         $contact = DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->first();
-        $this->assertNull($contact->phone_e164);
-        $this->assertSame('0388 15 412-3456', json_decode($contact->profile_json, true)['declared_phone']);
+        $this->assertSame('+5493884123456', $contact->phone_e164);
+        $this->assertArrayNotHasKey('declared_phone', json_decode($contact->profile_json, true));
+        $this->assertSame('Sin nombre - WEB', $contact->display_name);
     }
 
     public function test_a_yes_cannot_commit_a_preexisting_unfounded_proposal(): void
@@ -641,7 +646,7 @@ final class RegistrarContactoTest extends TestCase
     public function test_derivar_a_asesor_with_contact_details_creates_lead_assigns_advisor_and_updates_display_name(): void
     {
         Notification::fake();
-        $setup = $this->setupConversation();
+        $setup = $this->setupConversation('Soy Carlos Méndez, mi teléfono es +54 9 388 555 9876');
         $foreignSetup = $this->setupConversation();
         $tenantId = (int) $setup['tenant']->id;
         $foreignTenantId = (int) $foreignSetup['tenant']->id;
@@ -685,6 +690,9 @@ final class RegistrarContactoTest extends TestCase
 
         $this->assertTrue($res['ok']);
         $this->assertSame('+5493885559876', DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])->value('phone_e164'));
+        $lead = DB::table('leads')->where('tenant_id', $tenantId)->first(['notes', 'qualification', 'priority']);
+        $this->assertSame(['[Asistente, dicho por el visitante] Quiere hablar con un asesor por tasación', 'UNQUALIFIED', 'NORMAL'],
+            [$lead->notes, $lead->qualification, $lead->priority]);
         $this->assertSame($setup['advisor']->id, (int) DB::table('conversations')->where('tenant_id', $tenantId)->where('id', $setup['conversation_id'])->value('assigned_user_id'));
         $this->assertSame(0, DB::table('leads')->where('tenant_id', $foreignTenantId)->count());
         $this->assertNull(DB::table('conversations')->where('tenant_id', $foreignTenantId)->where('id', $foreignSetup['conversation_id'])->value('assigned_user_id'));
@@ -727,6 +735,117 @@ final class RegistrarContactoTest extends TestCase
         $this->assertFalse($blocked['ok']);
         $this->assertSame('STALE_CONTROL', $blocked['error']['code']);
         $this->assertSame('Visitante Web', DB::table('contacts')->where('tenant_id', $foreignTenantId)->where('id', $foreignSetup['contact_id'])->value('display_name'));
+    }
+
+    /** EVP-352: the qualified client of the real Gemini runs, whose phone was only in the handoff summary. */
+    public function test_qualified_handoff_moves_the_visitors_phone_to_its_field_and_qualifies_the_lead(): void
+    {
+        $setup = $this->setupConversation('Busco un lote en Colinas, lo pago de contado y quiero ir a verlo. Soy Martín, mi cel es 388 555 0102');
+        $foreign = $this->setupConversation('Hola');
+        $tenantId = (int) $setup['tenant']->id;
+        $context = new ToolContext($tenantId, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+
+        $result = app(ToolGateway::class)->execute($context, 'derivar_a_asesor', ['reason' => 'QUALIFIED_LEAD',
+            'summary' => 'Busca: lote en Colinas; Pago: contado; Quiere: visitar. Contacto: Martín, +54 9 388 555 0102.']);
+
+        $this->assertTrue($result['ok']);
+        $contact = DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])->first();
+        $this->assertSame('+5493885550102', $contact->phone_e164);
+        $lead = DB::table('leads')->where('tenant_id', $tenantId)->first();
+        $this->assertNotNull($lead);
+        $this->assertSame(['QUALIFIED', 'HIGH', 'WEB_CHAT'], [$lead->qualification, $lead->priority, $lead->source_channel]);
+        // The note keeps the request, never the number (it lives in the phone field).
+        $this->assertSame('[Asistente, dicho por el visitante] Busca: lote en Colinas; Pago: contado; Quiere: visitar. Contacto: Martín, [contacto omitido].', $lead->notes);
+        $this->assertSame('Sin nombre - WEB', $contact->display_name);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $foreign['tenant']->id)->count());
+
+        // A second handoff in the same conversation neither repeats the note nor lowers what an advisor set.
+        DB::table('leads')->where('tenant_id', $tenantId)->update(['priority' => 'URGENT']);
+        $this->assertTrue(app(ToolGateway::class)->execute($context, 'derivar_a_asesor', ['reason' => 'QUALIFIED_LEAD',
+            'summary' => 'Busca: lote en Colinas; Pago: contado; Quiere: visitar. Contacto: Martín, +54 9 388 555 0102.'])['ok']);
+        $again = DB::table('leads')->where('tenant_id', $tenantId)->first();
+        $this->assertSame([$lead->notes, 'URGENT'], [$again->notes, $again->priority]);
+    }
+
+    /** EVP-352: the server never takes a phone, email or name the visitor did not write, not even one of another tenant. */
+    public function test_handoff_ignores_contact_data_the_visitor_never_wrote(): void
+    {
+        $foreign = $this->setupConversation('Soy Laura Ajena, mi cel es 388 555 0177 y mi mail laura@ajena.test');
+        $setup = $this->setupConversation('Quiero hablar con un asesor');
+        $tenantId = (int) $setup['tenant']->id;
+        $context = new ToolContext($tenantId, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+
+        $result = app(ToolGateway::class)->execute($context, 'derivar_a_asesor', ['reason' => 'USER_REQUEST',
+            'summary' => 'Pide un asesor. Contacto: 388 555 0177, laura@ajena.test', 'contact_name' => 'Laura Ajena',
+            'contact_phone' => '+54 9 388 555 0177', 'contact_email' => 'laura@ajena.test']);
+
+        $this->assertTrue($result['ok']);
+        $contact = DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])->first();
+        $this->assertSame(['Visitante Web', null, null], [$contact->display_name, $contact->phone_e164, $contact->email]);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenantId)->count());
+        $this->assertSame('Pide un asesor. Contacto: [contacto omitido], [contacto omitido]', $context->handoff['summary']);
+        $this->assertNull(DB::table('contacts')->where('tenant_id', $foreign['tenant']->id)->value('phone_e164'));
+    }
+
+    /** LLM security review: of two numbers the visitor wrote none is guessed as theirs, and a name never carries digits. */
+    public function test_handoff_does_not_guess_between_two_numbers_nor_take_a_name_with_digits(): void
+    {
+        $setup = $this->setupConversation('Soy Ana, el cel de mi vecino es 388 555 0177 y el mío 388 555 0102');
+        $tenantId = (int) $setup['tenant']->id;
+        $context = new ToolContext($tenantId, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+
+        $result = app(ToolGateway::class)->execute($context, 'derivar_a_asesor', ['reason' => 'USER_REQUEST',
+            'summary' => 'Pide un asesor. Vecino: 388 555 0177; propio: 388 555 0102', 'contact_name' => 'Ana 3885550177']);
+
+        $this->assertTrue($result['ok']);
+        $contact = DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])->first();
+        $this->assertSame(['Visitante Web', null], [$contact->display_name, $contact->phone_e164]);
+    }
+
+    /** Tenant isolation review: what another visitor of the same tenant wrote in another conversation does not count. */
+    public function test_handoff_ignores_contact_data_written_in_another_conversation_of_the_same_tenant(): void
+    {
+        $setup = $this->setupConversation('Quiero hablar con un asesor');
+        $tenantId = (int) $setup['tenant']->id;
+        $other = (array) DB::table('conversations')->where('id', $setup['conversation_id'])->first();
+        unset($other['id']);
+        $other['public_id'] = (string) Str::uuid();
+        $other['provider_thread_id'] = 'web:'.Str::uuid();
+        $otherId = (int) DB::table('conversations')->insertGetId($other);
+        DB::table('messages')->insert(['tenant_id' => $tenantId, 'conversation_id' => $otherId, 'channel_account_id' => $setup['channel_id'],
+            'sequence' => 1, 'direction' => 'INBOUND', 'sender_type' => 'CONTACT', 'message_type' => 'TEXT',
+            'text_body' => 'Soy Laura Vecina, mi cel es 388 555 0177 y mi mail laura@vecina.test', 'occurred_at' => now()]);
+        $context = new ToolContext($tenantId, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+            'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+
+        $result = app(ToolGateway::class)->execute($context, 'derivar_a_asesor', ['reason' => 'USER_REQUEST',
+            'summary' => 'Pide un asesor.', 'contact_name' => 'Laura Vecina',
+            'contact_phone' => '+54 9 388 555 0177', 'contact_email' => 'laura@vecina.test']);
+
+        $this->assertTrue($result['ok']);
+        $contact = DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $setup['contact_id'])->first();
+        $this->assertSame(['Visitante Web', null, null], [$contact->display_name, $contact->phone_e164, $contact->email]);
+        $this->assertSame(0, DB::table('leads')->where('tenant_id', $tenantId)->count());
+    }
+
+    /** EVP-352: "Usuario", "cliente" or "Yo" are not names; the lead shows the channel instead. */
+    public function test_placeholder_names_are_dropped_and_the_lead_is_named_by_channel(): void
+    {
+        foreach (['Usuario', 'cliente', 'Yo', '(Nombre del visitante)'] as $placeholder) {
+            $setup = $this->setupConversation('Yo quiero que me contacten, soy cliente nuevo, mi mail es usuario.demo@example.test');
+            $context = new ToolContext((int) $setup['tenant']->id, $setup['conversation_id'], $setup['contact_id'], $setup['channel_id'],
+                'WEB_CHAT', $setup['run_id'], 1, 1, (string) Str::uuid());
+            $arguments = ['contact_name' => $placeholder, 'contact_email' => 'usuario.demo@example.test'];
+
+            $this->assertFalse(app(ToolGateway::class)->execute($context, 'registrar_contacto', $arguments)['ok']);
+            $this->assertStringNotContainsString('Nombre:', (string) app(ContactConfirmation::class)->summary($context), $placeholder);
+            $confirmed = $this->confirm($context, ['contact_email' => 'usuario.demo@example.test']);
+            $this->assertTrue(app(ToolGateway::class)->execute($confirmed, 'registrar_contacto', ['contact_email' => 'usuario.demo@example.test'])['ok']);
+            $this->assertSame('Sin nombre - WEB', DB::table('contacts')->where('tenant_id', $context->tenantId)->where('id', $context->contactId)->value('display_name'));
+        }
     }
 
     private function appendInput(ToolContext $context, string $text): ToolContext
