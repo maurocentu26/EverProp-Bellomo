@@ -43,4 +43,42 @@ final class SchemaContractVerifierTest extends TestCase
         self::assertFalse($result['tables']['passed']);
         self::assertFalse($result['global_tables']['passed']);
     }
+
+    /**
+     * EVP-357: production moved the cache to redis and kept the old cache tables. A runtime table that exists
+     * while its driver is not `database` is a leftover the contract accepts. DDL would commit the test
+     * transaction, so an existing global table (`notifications`) stands in for the leftover.
+     */
+    public function test_leftover_runtime_table_passes_when_its_driver_is_not_database(): void
+    {
+        $this->declareNotificationsAsRuntimeTable();
+        $result = (new SchemaContractVerifier(DB::connection()))->verify();
+
+        self::assertTrue($result['tables']['passed']);
+        self::assertTrue($result['global_tables']['passed']);
+        self::assertContains('notifications', $result['global_tables']['expected']);
+        // Absent leftovers are still not expected: only the ones that exist are accepted.
+        self::assertNotContains('cache_locks', $result['global_tables']['expected']);
+    }
+
+    public function test_undeclared_global_table_still_fails(): void
+    {
+        $this->declareNotificationsAsRuntimeTable();
+        config(['database-contract.runtime_tables' => ['cache' => 'cache.default']]);
+        $result = (new SchemaContractVerifier(DB::connection()))->verify();
+
+        self::assertFalse($result['tables']['passed']);
+        self::assertFalse($result['global_tables']['passed']);
+        self::assertContains('notifications', $result['global_tables']['actual']);
+    }
+
+    /** Moves `notifications` from the forward-created globals to the runtime tables (driver cache.default). */
+    private function declareNotificationsAsRuntimeTable(): void
+    {
+        config([
+            'database-contract.tables' => config('database-contract.tables') - 1,
+            'database-contract.global_tables' => array_values(array_diff(config('database-contract.global_tables'), ['notifications'])),
+            'database-contract.runtime_tables' => ['notifications' => 'cache.default'] + config('database-contract.runtime_tables'),
+        ]);
+    }
 }
