@@ -55,7 +55,9 @@ import {
   createEverpropLeadInterest,
   loadEverpropCatalog,
   loadEverpropLeadById,
+  loadEverpropLeadNameProjectSuggestions,
   isLeadVersionConflict,
+  type LeadNameProjectSuggestion,
   LEAD_VERSION_CONFLICT_MESSAGE,
   updateEverpropLead,
 } from "@/lib/everprop-api";
@@ -155,6 +157,11 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
   const [allProperties, setAllProperties] = useState<Property[]>([]);
   const [allProjects, setAllProjects] = useState<Project[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // EVP-336: projects mentioned in the typed name, offered (never applied) until the advisor confirms one.
+  const [nameSuggestion, setNameSuggestion] = useState<{ name: string; items: LeadNameProjectSuggestion[] } | null>(null);
+  const [stripProjectFromName, setStripProjectFromName] = useState(true);
+  const queriedName = useRef("");
+  const dismissedName = useRef("");
   const [review, setReview] = useState<FormValues | null>(null);
   const savingReview = useRef(false);
   const idempotencyKey = useRef(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
@@ -458,6 +465,40 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
     if (selectedAsset && selectedAsset.projectId !== projectId) setSelectedAsset(null);
   };
 
+  const suggestProjectFromName = async (rawName: string) => {
+    const name = rawName.trim();
+    if (isEditing || isMockDataMode || name.length < 2 || name === queriedName.current || name === dismissedName.current) return;
+    queriedName.current = name;
+    try {
+      const items = await loadEverpropLeadNameProjectSuggestions(name);
+      setNameSuggestion(items.length > 0 ? { name, items } : null);
+    } catch {
+      setNameSuggestion(null); // A failed suggestion never blocks the form.
+    }
+  };
+
+  const visibleNameSuggestion = nameSuggestion
+    && nameSuggestion.name === watchedName?.trim()
+    && !nameSuggestion.items.some((item) => item.projectId === selectedProjectId)
+    ? nameSuggestion
+    : null;
+
+  const applyNameSuggestion = (item: LeadNameProjectSuggestion) => {
+    const type = allProjects.find((project) => project.id === item.projectId)?.type;
+    const category: AssetCategory | null = type === "land_development" ? "loteo" : type === "building" ? "edificio" : type === "commercial" ? "comercial" : null;
+    if (category) setSelectedCategory(category);
+    handleProjectSelect(item.projectId);
+    if (stripProjectFromName && item.proposedName.trim().length >= 2) {
+      form.setValue("name", item.proposedName, { shouldDirty: true, shouldValidate: true });
+    }
+    setNameSuggestion(null);
+  };
+
+  const dismissNameSuggestion = () => {
+    dismissedName.current = nameSuggestion?.name ?? "";
+    setNameSuggestion(null);
+  };
+
   const handleAssetSelect = (asset: Property) => {
     setSelectedAsset(asset);
     setSelectedCategory(inferLeadInterestCategory(asset));
@@ -472,6 +513,9 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
     setSelectedProjectId("");
     setSelectedAsset(null);
     setAssetSearchQuery("");
+    setNameSuggestion(null);
+    queriedName.current = "";
+    dismissedName.current = "";
     setProfileDraft(null);
     setProfileErrors({});
     setDiscardReason({ code: "", detail: "" });
@@ -796,10 +840,39 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
                         autoComplete="name"
                         autoFocus={!isEditing}
                         aria-invalid={fieldState.invalid}
+                        onBlur={() => {
+                          field.onBlur();
+                          void suggestProjectFromName(field.value);
+                        }}
                         placeholder="Ejemplo: Marcos Gallardo"
                         className="h-10 border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 rounded-lg shadow-sm dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                       />
                       {fieldState.invalid && <FieldError errors={[fieldState.error]} className="text-xs font-medium text-rose-600" />}
+                      {visibleNameSuggestion && (
+                        <div role="status" className="mt-2 rounded-lg border border-blue-200 bg-blue-50 p-2.5 text-xs dark:border-blue-900 dark:bg-blue-950/40">
+                          <p className="font-semibold text-slate-800 dark:text-slate-100">
+                            {visibleNameSuggestion.items.length === 1
+                              ? `¿Proyecto de interés: ${visibleNameSuggestion.items[0].projectName}?`
+                              : "¿Proyecto de interés? El nombre puede referirse a:"}
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            {visibleNameSuggestion.items.map((item) => (
+                              <Button key={item.projectId} type="button" size="sm" onClick={() => applyNameSuggestion(item)}>
+                                {visibleNameSuggestion.items.length === 1 ? "Asignar" : item.projectName}
+                              </Button>
+                            ))}
+                            <Button type="button" size="sm" variant="ghost" onClick={dismissNameSuggestion}>No</Button>
+                          </div>
+                          {visibleNameSuggestion.items.some((item) => item.proposedName.trim().length >= 2) && (
+                            <label className="mt-2 flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                              <input type="checkbox" checked={stripProjectFromName} onChange={(event) => setStripProjectFromName(event.target.checked)} />
+                              {visibleNameSuggestion.items.length === 1
+                                ? `Quitar el proyecto del nombre (queda «${visibleNameSuggestion.items[0].proposedName}»)`
+                                : "Quitar el proyecto del nombre"}
+                            </label>
+                          )}
+                        </div>
+                      )}
                     </Field>
                   )}
                 />

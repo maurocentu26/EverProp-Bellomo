@@ -329,7 +329,7 @@ export const projects: Project[] = [
     progress: 65,
     location: { city: "San Salvador de Jujuy", province: "Jujuy", address: "Ruta Provincial 1, km 9" },
     totalUnits: 39,
-    description: "Desarrollo residencial abierto Loteo San Pablo 1 en San Salvador de Jujuy. Lotes con posesi??n y servicios.",
+    description: "Desarrollo residencial abierto Loteo San Pablo 1 en San Salvador de Jujuy. Lotes con posesión y servicios.",
     coverImage: "https://images.unsplash.com/photo-1500382017468-9049fed747ef?q=80&w=1200"
   },
   {

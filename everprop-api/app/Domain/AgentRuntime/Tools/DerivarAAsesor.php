@@ -72,6 +72,14 @@ final class DerivarAAsesor implements AgentTool
                 array_intersect_key($arguments, ContactDetails::SCHEMA) + ['notes' => mb_substr($arguments['summary'], 0, 1000)], $executions);
         }
 
+        // EVP-352: a handoff never stores a phone or email the visitor did not write.
+        if (isset($arguments['contact_phone']) && ! $this->contacts->phoneBacked($context, $arguments['contact_phone'])) {
+            unset($arguments['contact_phone']);
+        }
+        if (isset($arguments['contact_email']) && ! $this->contacts->emailBacked($context, $arguments['contact_email'])) {
+            unset($arguments['contact_email']);
+        }
+
         $now = CarbonImmutable::now('UTC');
         DB::transaction(function () use ($context, $arguments, $now): void {
             $conversation = DB::table('conversations')
@@ -90,14 +98,15 @@ final class DerivarAAsesor implements AgentTool
             }
         }, 3);
 
-        $this->assignAdvisorFromContactIfPossible($context, $now);
+        $this->assignAdvisorFromContactIfPossible($context, $now, $arguments);
 
         $context->handoff = ['reason' => $arguments['reason'], 'summary' => $arguments['summary']];
 
         return ['state' => 'WAITING_HUMAN', 'note' => 'Despedite brevemente: un asesor va a continuar la conversación.'];
     }
 
-    private function assignAdvisorFromContactIfPossible(ToolContext $context, CarbonImmutable $now): void
+    /** @param array<string, mixed> $arguments */
+    private function assignAdvisorFromContactIfPossible(ToolContext $context, CarbonImmutable $now, array $arguments): void
     {
         if (DB::connection()->transactionLevel() !== 0) {
             return;
@@ -114,7 +123,10 @@ final class DerivarAAsesor implements AgentTool
 
         $profile = is_string($contact->profile_json ?? null) ? (json_decode($contact->profile_json, true) ?: []) : [];
         $hasDeclaredPhone = is_string($profile['declared_phone'] ?? null) && trim($profile['declared_phone']) !== '';
-        $hasReachableData = $contact->phone_e164 !== null || $contact->email !== null || $hasDeclaredPhone;
+        // EVP-352: on Instagram, Messenger and WhatsApp the channel account itself reaches the visitor, so the lead exists
+        // without a typed phone or email; the web chat has no way back without one.
+        $hasReachableData = $contact->phone_e164 !== null || $contact->email !== null || $hasDeclaredPhone
+            || in_array($context->channelType, ['INSTAGRAM_DM', 'FACEBOOK_MESSENGER', 'WHATSAPP'], true);
 
         if (! $hasReachableData) {
             return;
@@ -142,6 +154,17 @@ final class DerivarAAsesor implements AgentTool
         );
 
         $this->control->assignLead($context->tenantId, $context->conversationId, $lead, notify: false, expectedEpoch: $context->epoch);
+        $stamp = $now->format('Y-m-d H:i:s.v');
+        DB::transaction(function () use ($context, $lead, $arguments, $stamp): void {
+            // An advisor who took over meanwhile owns the lead: the discarded handoff writes nothing more.
+            $epoch = DB::table('conversations')->where('tenant_id', $context->tenantId)->where('id', $context->conversationId)
+                ->lockForUpdate()->value('control_epoch');
+            if ((int) $epoch !== $context->epoch) {
+                return;
+            }
+            $this->contacts->nameless($context, $stamp);
+            $this->contacts->annotateLead($context, (int) $lead['lead_id'], $arguments['summary'], $arguments['reason'] === 'QUALIFIED_LEAD', $stamp);
+        }, 3);
 
         DB::table('chatbot_sessions')
             ->where('tenant_id', $context->tenantId)
