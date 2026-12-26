@@ -716,8 +716,6 @@ final class AdminLeadController extends Controller
                     $oldAssignedId = $lead->assigned_user_id ? (int) $lead->assigned_user_id : null;
 
                     $this->assignments->change($tenantId, (int) $lead->id, $oldAssignedId, $newAssignedId, (int) $actor->id);
-                    DB::table('visits')->where('tenant_id', $tenantId)->where('lead_id', $lead->id)
-                        ->where('status', 'SCHEDULED')->update(['assigned_user_id' => $newAssignedId, 'updated_at' => Carbon::now('UTC')]);
 
                     if ($newAssignedId !== $oldAssignedId) {
                         // A notification failure rolls the change back rather than silently losing it.
