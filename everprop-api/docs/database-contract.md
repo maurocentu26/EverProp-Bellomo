@@ -14,7 +14,7 @@ El baseline se copia byte a byte y nunca se modifica. `scripts/import-schema.ps1
 `config/database-contract.php` cuenta el baseline más los forwards, con dos casos que dependen del despliegue (EVP-183):
 
 - **FKs de inventario:** `fk_properties_legacy_type` y `fk_properties_legacy_status` existen solo después de importar el Excel de inventario. Se exigen cuando `inventory_source_imports` tiene filas.
-- **Tablas de Laravel:** `cache` y `cache_locks` (con `CACHE_STORE=database`) y `sessions` (con `SESSION_DRIVER=database`) no vienen de los forwards. Se exigen solo cuando ese driver es `database`, como en `awake-dedication`.
+- **Tablas de Laravel:** `cache` y `cache_locks` (con `CACHE_STORE=database`) y `sessions` (con `SESSION_DRIVER=database`) no vienen de los forwards. Se exigen solo cuando ese driver es `database`, como en `awake-dedication`. Si el driver es otro y la tabla igual existe, se acepta como sobrante (EVP-357). Pasa en producción, que movió la caché a Redis para el state OAuth de Meta y conserva `cache` y `cache_locks`. No se borran. Cualquier otra tabla global no declarada sigue fallando.
 
 ## Evolución
 

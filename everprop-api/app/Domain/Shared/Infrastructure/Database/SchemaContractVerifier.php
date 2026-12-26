@@ -46,13 +46,6 @@ final readonly class SchemaContractVerifier
         $sourceImported = $sourceTableExists && $this->database->table('inventory_source_imports')->exists();
         // Empty installations may not have conditional FKs yet. Imported data requires both.
         $expectedForeignKeys = $contract['foreign_keys'] + ($sourceImported ? count($inventoryKeys) : $presentInventoryKeys);
-        // EVP-183: framework tables that exist only when sessions/cache are stored in MySQL (awake-dedication).
-        $runtimeTables = array_keys(array_filter(
-            $contract['runtime_tables'] ?? [],
-            static fn (string $driverKey): bool => config($driverKey) === 'database',
-        ));
-        $expectedGlobals = array_merge($contract['global_tables'], $runtimeTables);
-        sort($expectedGlobals);
         $procedures = (int) $this->scalar(
             "SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = ? AND routine_type = 'PROCEDURE'",
             [$schema],
@@ -79,6 +72,16 @@ final readonly class SchemaContractVerifier
                 [$schema],
             ),
         );
+        // EVP-183: framework tables required when sessions/cache are stored in MySQL (awake-dedication).
+        // EVP-357: after switching that driver (production cache → redis for Meta OAuth), the old tables stay
+        // as harmless leftovers; they are accepted when present, never required and never dropped.
+        $runtimeTables = array_keys(array_filter(
+            $contract['runtime_tables'] ?? [],
+            static fn (string $driverKey, string $table): bool => config($driverKey) === 'database' || in_array($table, $globals, true),
+            ARRAY_FILTER_USE_BOTH,
+        ));
+        $expectedGlobals = array_merge($contract['global_tables'], $runtimeTables);
+        sort($expectedGlobals);
         $runtimeUser = (string) $this->scalar('SELECT CURRENT_USER()');
         $baselinePath = (string) $contract['baseline_path'];
         $hash = is_file($baselinePath) ? strtoupper((string) hash_file('sha256', $baselinePath)) : null;
