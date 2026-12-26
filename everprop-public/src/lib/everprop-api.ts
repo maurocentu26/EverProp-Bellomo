@@ -664,7 +664,7 @@ export function mapLead(apiLead: ApiLead): Lead {
     id: apiLead.id,
     companyId: "c1",
     name: cleanText(apiLead.name),
-    origin: ({ WHATSAPP: "WhatsApp", WEB_FORM: "Web / Formulario", PORTAL: "Portal", REFERRAL: "Referido", INSTAGRAM: "Instagram", MANUAL: "Carga manual" } as Record<string, string>)[apiLead.source_channel || "WEB_FORM"] || apiLead.source_channel || "Web / Formulario",
+    origin: ({ WHATSAPP: "WhatsApp", WEB_FORM: "Web / Formulario", PORTAL: "Portal", REFERRAL: "Referido", INSTAGRAM: "Instagram", INSTAGRAM_DM: "Instagram", FACEBOOK_MESSENGER: "Messenger", WEB_CHAT: "Chat web", MANUAL: "Carga manual" } as Record<string, string>)[apiLead.source_channel || "WEB_FORM"] || apiLead.source_channel || "Web / Formulario",
     propertyIds,
     budget: apiLead.budget ?? undefined,
     currency: apiLead.currency,
@@ -817,6 +817,17 @@ export async function deleteEverpropLead(leadPublicId: string) {
 /** EVP-177: this tenant's previous barrios, localidades, provincias and condiciones IVA, for autocomplete. */
 export async function loadEverpropProfileSuggestions(): Promise<ProfileSuggestions> {
   return (await apiFetch<{ data: ProfileSuggestions }>("/api/v1/admin/leads/profile-suggestions")).data;
+}
+
+export type LeadNameProjectSuggestion = { projectId: string; projectName: string; proposedName: string };
+
+/** EVP-336: projects the typed lead name mentions, for the advisor to confirm. POST keeps the name out of URLs. */
+export async function loadEverpropLeadNameProjectSuggestions(name: string): Promise<LeadNameProjectSuggestion[]> {
+  const response = await apiFetch<{ data: Array<{ project_id: string; project_name: string; proposed_name: string }> }>(
+    "/api/v1/admin/lead-name-project-suggestions",
+    { method: "POST", body: JSON.stringify({ name }) },
+  );
+  return response.data.map((item) => ({ projectId: item.project_id, projectName: item.project_name, proposedName: item.proposed_name }));
 }
 
 export async function loadEverpropLeadById(leadPublicId: string): Promise<Lead> {

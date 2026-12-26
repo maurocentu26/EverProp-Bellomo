@@ -70,6 +70,10 @@ final class ToolGateway
         }
         /** @var array<string, mixed> $arguments */
         try {
+            // EVP-352: contact data the visitor wrote moves from the free text to its field before redaction erases it.
+            if (array_intersect_key($tool->schema()['properties'], ContactDetails::SCHEMA) !== []) {
+                $arguments = app(ContactDetails::class)->fromVisitor($context, $arguments, $tool->schema()['properties']);
+            }
             // Redact before the immutable proposal and idempotency hash: display, confirmation and storage agree.
             foreach (['notes', 'summary'] as $field) {
                 if (isset($arguments[$field])) {
@@ -236,8 +240,15 @@ final class ToolGateway
             throw new ToolError('VALIDATION_ERROR', 'Indicá una sola referencia para la solicitud de visita.');
         }
         if (isset($arguments['project'])) {
-            $ids = $this->inventory->projects($context->tenantId, $context->channelType === 'WEB_CHAT')
-                ->where('name', trim($arguments['project']))->limit(2)->pluck('public_id');
+            $landing = $context->channelType === 'WEB_CHAT';
+            $name = trim((string) preg_replace('/\s+/u', ' ', $arguments['project']));
+            $ids = $this->inventory->projects($context->tenantId, $landing)->where('name', $name)->limit(2)->pluck('public_id');
+            if ($ids->isEmpty() && mb_strlen($name) >= 3) {
+                // EVP-353: the visitor says "Colinas" for "Colinas Sintético", as buscar_propiedades already accepts. Only
+                // a single visible project of this tenant may match; an ambiguous name still fails closed.
+                $ids = $this->inventory->projects($context->tenantId, $landing)
+                    ->where('name', 'like', '%'.addcslashes($name, '%_\\').'%')->limit(2)->pluck('public_id');
+            }
             if ($ids->count() !== 1) {
                 throw new ToolError('NOT_FOUND', 'No pude identificar un proyecto disponible con ese nombre.');
             }

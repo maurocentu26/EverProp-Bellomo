@@ -10,6 +10,10 @@ export function hasRecordedContact(followUps: LeadFollowUp[], lead: Lead) {
   return getLeadFollowUps(followUps, lead.id, lead.companyId).some(isCommercialContact);
 }
 
+export function isUncontactedStage(lead: Lead) {
+  return lead.stage === "new" && !lead.interests?.some(interest => interest.status && interest.status !== "new");
+}
+
 export function commercialQueueItem(lead: Lead, followUps: LeadFollowUp[], now: Date) {
   const state = getLeadFollowUpState(followUps, lead.id, lead.followUpUpdatedAt, now, lead.companyId);
   const contacts = getLeadFollowUps(followUps, lead.id, lead.companyId).filter(isCommercialContact);
@@ -20,7 +24,7 @@ export function commercialQueueItem(lead: Lead, followUps: LeadFollowUp[], now: 
   const isOverdue = state.kind === "overdue" || Boolean(nextDay && nextDay < today);
   const isDueToday = !isOverdue && nextDay === today;
   // The API initializes last_touch_at when a lead is created; that is not a contact.
-  const isNew = lead.stage === "new" && !contacts.length;
+  const isNew = isUncontactedStage(lead) && !contacts.length;
   // EVP-166: un lead asignado que nadie contactó todavía va primero (velocidad de primer contacto);
   // antes quedaba debajo de todos los vencidos y fuera de las 5 filas visibles.
   const priorityWeight = isNew ? 4 : isOverdue ? 3 : isDueToday ? 2 : 0;
