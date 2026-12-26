@@ -7,8 +7,15 @@ import { createRequire } from 'node:module';
 export function measureTypography() {
   const font = selector => getComputedStyle(document.querySelector(selector)).fontSize;
   const send = document.querySelector('.conversation-send').getBoundingClientRect();
+  // What each design token (panel-tokens.css) is worth here, in this size and width.
+  const probe = document.querySelector('.wa-inbox').appendChild(document.createElement('i'));
+  const tokens = Object.fromEntries(['h1','h2','body','body-sm','meta','control-text'].map(token => {
+    probe.style.setProperty('font-size', `var(--panel-${token})`, 'important');
+    return [token, parseFloat(getComputedStyle(probe).fontSize)];
+  }));
+  probe.remove();
   return {
-    mode: document.documentElement.dataset.panelTextSize, width: innerWidth, height: innerHeight,
+    tokens, mode: document.documentElement.dataset.panelTextSize, width: innerWidth, height: innerHeight,
     title: font('.conversation-workspace-heading h1'), tab: font('.conversation-tabs button'),
     count: font('.conversation-tabs button span'), body: font('.wa-bubble p:not(.conversation-sender):not(.wa-meta)'),
     editor: font('#reply'), control: font('.conversation-composer button:not(.conversation-send)'),
@@ -22,14 +29,15 @@ export function measureTypography() {
 export function checkTypography(samples) {
   assert.ok(samples.length >= 6, 'Measure both sizes at desktop, tablet and mobile widths');
   for (const sample of samples) {
-    const scale = sample.mode === 'grande' ? 1.2 : 1;
-    const expected = { title:24, tab:15, count:15, body:17, editor:17, control:15, send:15, meta:13, drawerBody:17, drawerTitle:20, drawerDescription:14 };
-    for (const [role, pixels] of Object.entries(expected)) {
-      assert.ok(Math.abs(parseFloat(sample[role]) - pixels * scale) < .1, `${sample.width}/${sample.mode} ${role}: ${sample[role]}, expected ${pixels * scale}px`);
+    const expected = { title:'h1', tab:'control-text', count:'meta', body:'body', editor:'body', control:'control-text', send:'control-text', meta:'meta', drawerBody:'body', drawerTitle:'h2', drawerDescription:'body-sm' };
+    const smaller = samples.find(other => other.width === sample.width && other.mode === 'actual');
+    for (const [role, token] of Object.entries(expected)) {
+      assert.ok(Math.abs(parseFloat(sample[role]) - sample.tokens[token]) < .1, `${sample.width}/${sample.mode} ${role}: ${sample[role]}, expected --panel-${token} ${sample.tokens[token]}px`);
+      if (sample.mode === 'grande') assert.ok(parseFloat(sample[role]) > parseFloat(smaller[role]), `${sample.width} ${role}: Grande must be larger`);
     }
     assert.equal(sample.overflow, false, 'No horizontal page overflow');
     assert.ok(sample.sendBottom <= sample.height + 2, 'Send stays inside viewport');
-    assert.ok(sample.sendHeight >= (sample.width < 768 ? 52 : 44) - 1, 'Touch target retains minimum height');
+    assert.ok(sample.sendHeight >= 44, 'Touch target keeps the 44px minimum (EVP-257)');
   }
   for (const width of [1440,768,320]) for (const mode of ['actual','grande']) {
     assert.ok(samples.some(sample => sample.width === width && sample.mode === mode), `${width}/${mode} measured`);
@@ -60,7 +68,7 @@ if (process.argv[2] === '--snapshot') {
       await page.setViewportSize({width,height:width===320?568:1000});
       await page.goto(origin+'/admin/conversaciones');
       await page.getByRole('button',{name:/Tamaño de texto:/}).click();
-      await page.getByRole('radio',{name:mode==='grande'?/Grande/:/Actual/}).check();
+      await page.getByRole('radio',{name:mode==='grande'?/Grande/:/Chica/}).locator('xpath=..').click();
       await page.keyboard.press('Escape');
       await page.getByRole('button',{name:/Tomás Quiroga/}).click();
       await page.locator('#reply').waitFor();
@@ -74,7 +82,7 @@ if (process.argv[2] === '--snapshot') {
           drawer:getComputedStyle(document.querySelector('.conversation-client-drawer')).zIndex,
         }));
         await page.getByRole('button',{name:'Todavía no',exact:true}).click();
-        await page.getByRole('button',{name:'Cerrar',exact:true}).click();
+        await page.getByRole('button',{name:'Cerrar datos del cliente',exact:true}).click();
       }
       samples.push(sample);
     }

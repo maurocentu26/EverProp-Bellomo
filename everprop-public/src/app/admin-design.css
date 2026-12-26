@@ -1573,11 +1573,13 @@ html[data-panel-text-size="grande"] :is(.inventory-view,.inventory-cards) { font
 .knowledge-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .knowledge-view .knowledge-grid { grid-template-columns: minmax(0,1fr); gap: 12px; }
 .knowledge-view .knowledge-card { border: 0; border-radius: 24px; box-shadow: 0 1px 2px rgb(15 23 42 / .06); }
-.knowledge-row { gap: 12px; }
+.knowledge-row { gap: 12px; container: knowledge-row / inline-size; }
 .knowledge-row-head { display: grid; grid-template-columns: 48px minmax(0,1fr) auto; gap: 14px; align-items: center; }
+@container knowledge-row (width < 42rem) { .knowledge-row-head { grid-template-columns: 48px minmax(0,1fr); } .knowledge-row-actions { grid-column: 1 / -1; } }
 .knowledge-icon { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; }
 .knowledge-row-title h3 { font-size: 19px; }
 .knowledge-view .knowledge-row-actions { margin: 0; flex-wrap: nowrap; }
+.knowledge-view .knowledge-row-actions select { min-width: 0; max-width: 12rem; min-height: 48px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); text-overflow: ellipsis; }
 .knowledge-view .knowledge-status { width: fit-content; padding: 4px 12px; border-radius: 999px; font-size: var(--panel-meta); font-weight: 700; }
 .knowledge-row .knowledge-meta { display: none; }
 .knowledge-row .knowledge-content summary { font-size: var(--panel-meta); }
@@ -1618,7 +1620,8 @@ html[data-panel-text-size="grande"] :is(.inventory-view,.inventory-cards) { font
   .stats-view .stats-table td::before { content: attr(data-label); font-weight: 600; color: var(--muted-foreground); }
   .stats-mobile-back { display: inline-flex; align-items: center; gap: 8px; }
   .knowledge-row-head { grid-template-columns: 44px minmax(0,1fr); }
-  .knowledge-view .knowledge-row-actions { grid-column: 1 / -1; flex-direction: row; }
+  .knowledge-view .knowledge-row-actions { grid-column: 1 / -1; flex-flow: row wrap; }
+  .knowledge-view .knowledge-row-actions select { flex: 1 1 100%; max-width: 100%; }
   .knowledge-view .knowledge-row-actions button { flex: 1; width: auto; }
   .knowledge-form-row { grid-template-columns: minmax(0,1fr); }
 }

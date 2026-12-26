@@ -7,7 +7,7 @@ import { getAssistantTrace, type AssistantRun } from "@/lib/conversations-api";
 const DECISION: Record<string, string> = { REPLY: "Respondió", HANDOFF: "Derivó a un asesor", BLOCK: "Bloqueada", IGNORE: "Ignoró", ASK_CLARIFICATION: "Pidió aclaración" };
 
 /** EVP-24: tenant-admin view of what the assistant did on each turn. Everything renders as plain text.
- *  Invariant: excerpts and tool names are attacker-controlled; never pass them to markdown, innerHTML or href. */
+ *  Invariant: excerpts and tool names are attacker-controlled; never pass them to markdown, raw HTML or href. */
 export function AssistantTrace({ conversation, open, onOpenChange }: { conversation: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const [runs, setRuns] = useState<AssistantRun[] | null>(null);
   const [error, setError] = useState<string | null>(null);
