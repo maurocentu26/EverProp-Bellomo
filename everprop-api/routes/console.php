@@ -33,3 +33,6 @@ Schedule::command('everprop:leads:follow-up-alerts')->hourly()->withoutOverlappi
 
 // EVP-233: one scheduler instance; durable receipt and database notification commit together.
 Schedule::command('everprop:portfolio:alerts')->hourly()->withoutOverlapping()->onOneServer();
+
+// EVP-342: visits nobody confirmed after an hour; skips tenants that are closed.
+Schedule::command('everprop:visit-requests:remind')->everyTenMinutes()->withoutOverlapping()->onOneServer();

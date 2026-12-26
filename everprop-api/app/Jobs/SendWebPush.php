@@ -77,9 +77,10 @@ final class SendWebPush implements ShouldQueue
                 'tag' => 'conversation-'.$data['conversation_id'], 'url' => '/admin/conversaciones?c='.$data['conversation_id']];
         }
 
-        // EVP-50: follow-up alerts and nudges carry their own name-free push text and a same-origin /admin link.
+        // EVP-50: follow-up alerts, nudges and visit requests (EVP-342) carry their own name-free push text and a same-origin /admin link.
         if (is_string($data['push_body'] ?? null) && is_string($data['event_type'] ?? null)
-            && (str_starts_with($data['event_type'], 'FOLLOW_UP_') || str_starts_with($data['event_type'], 'PORTFOLIO_') || $data['event_type'] === 'REENGAGE')) {
+            && (str_starts_with($data['event_type'], 'FOLLOW_UP_') || str_starts_with($data['event_type'], 'PORTFOLIO_')
+                || str_starts_with($data['event_type'], 'VISIT_') || $data['event_type'] === 'REENGAGE')) {
             $url = is_string($data['action_url'] ?? null) && preg_match('#^/admin/[A-Za-z0-9/_?=&-]*$#', $data['action_url']) === 1
                 ? $data['action_url'] : '/admin/notifications';
             $title = $data['event_type'] === 'REENGAGE' && is_string($data['title'] ?? null) ? $data['title'] : $title;

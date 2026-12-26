@@ -102,6 +102,7 @@ final class AdminVisitRequestController extends Controller
 
             return $publicId;
         }, 3);
+        app(VisitRequestAlerts::class)->resolved($tenantId, $visitRequest);
 
         return response()->json(['data' => ['id' => $visitRequest, 'status' => 'CONFIRMED', 'visit_id' => $visitId]]);
     }
@@ -114,6 +115,7 @@ final class AdminVisitRequestController extends Controller
         $updated = DB::table('visit_requests')->where('tenant_id', $this->tenantId())->where('id', $row->id)->where('status', 'REQUESTED')
             ->update(['status' => 'DECLINED']);
         abort_unless($updated === 1, 409, 'La solicitud ya fue resuelta.');
+        app(VisitRequestAlerts::class)->resolved($this->tenantId(), $visitRequest);
 
         return response()->json(['data' => ['id' => $visitRequest, 'status' => 'DECLINED']]);
     }

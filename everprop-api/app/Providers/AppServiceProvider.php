@@ -29,6 +29,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
@@ -96,12 +97,15 @@ class AppServiceProvider extends ServiceProvider
     {
         Event::listen(NotificationSent::class, function ($event) {
             if ($event->channel === 'database' && $event->notifiable instanceof User && config('webpush.private_key')) {
-                try {
-                    SendWebPush::dispatch((int) $event->notifiable->tenant_id, (int) $event->notifiable->id, $event->notification->id)->onConnection(config('webpush.connection'));
-                } catch (\Throwable $error) {
-                    // The persisted CRM action must not fail when the delivery queue is unavailable.
-                    report($error);
-                }
+                // The job waits for the commit, so the queue can only fail there: catch it there too.
+                DB::afterCommit(function () use ($event): void {
+                    try {
+                        SendWebPush::dispatch((int) $event->notifiable->tenant_id, (int) $event->notifiable->id, $event->notification->id)->onConnection(config('webpush.connection'));
+                    } catch (\Throwable $error) {
+                        // The persisted CRM action must not fail when the delivery queue is unavailable.
+                        report($error);
+                    }
+                });
             }
         });
 

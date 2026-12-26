@@ -26,6 +26,7 @@ test('EVP-119: kind and urgency come from the event type, case-insensitively', (
   assert.equal(urgencyLabel('installment_overdue'), 'Vencida');
   assert.equal(urgencyLabel('CONVERSATION_NEEDS_ATTENTION'), 'Sin responder');
   assert.equal(urgencyLabel('INTEGRATION_TOKEN_EXPIRING'), 'Requiere acción'); // EVP-128
+  for (const type of ['VISIT_REQUESTED', 'VISIT_REQUEST_REMINDER']) assert.deepEqual([isForMe(type), notificationKind(type), urgencyLabel(type)], [true, 'visit', 'Sin confirmar']); // EVP-342
   assert.equal(urgencyLabel('LEAD_CREATED'), null);
 });
 
