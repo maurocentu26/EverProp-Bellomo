@@ -57,7 +57,7 @@ Ampliación de carbon, en la misma instancia `everprop-evp355` (volúmenes y esq
 - `composer audit --locked`: «No security vulnerability advisories found». `composer validate --strict`: válido.
 - `composer show` reporta carbon 3.17.0, serializable-closure 2.2.0 y pki-framework 1.7.0.
 - `pint --test`: PASS, 403 archivos. `phpstan --memory-limit=1G`: `[OK] No errors`.
-- `php artisan test --no-coverage`: seguía en curso cuando se abrió el PR. El resultado se agrega en un commit posterior.
+- `php artisan test --no-coverage`: 1527 pruebas pasan, con 12418 aserciones y 2 omitidas (las mismas de antes), en 718 s.
 
 ## 5. Pendientes y riesgos
 - #315 se integró a `develop` (`e2477ceb`). Después de integrar el PR de carbon, hay que volver a correr `verify` en los PR abiertos, empezando por #313 y #314.
