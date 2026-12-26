@@ -70,6 +70,10 @@ final class ToolGateway
         }
         /** @var array<string, mixed> $arguments */
         try {
+            // EVP-352: contact data the visitor wrote moves from the free text to its field before redaction erases it.
+            if (array_intersect_key($tool->schema()['properties'], ContactDetails::SCHEMA) !== []) {
+                $arguments = app(ContactDetails::class)->fromVisitor($context, $arguments, $tool->schema()['properties']);
+            }
             // Redact before the immutable proposal and idempotency hash: display, confirmation and storage agree.
             foreach (['notes', 'summary'] as $field) {
                 if (isset($arguments[$field])) {
