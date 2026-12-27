@@ -6,15 +6,15 @@ Esta preparación no publica código, concede acceso externo ni envía App Revie
 
 ## Provisión
 
-El comando `everprop:reviewer:prepare` muestra el plan por defecto. `--apply` crea exclusivamente el tenant `meta-review-staging`, marcado con `settings_json.meta_review=true`, y el usuario de acceso `meta-review@example.invalid`. El correo es un identificador ficticio para iniciar sesión; no se envía email. Usa el rol existente `TENANT_ADMIN` del tenant de revisión, nunca `SUPER_ADMIN`; no copia usuarios, teléfonos, canales, contactos ni mensajes internos. La IA y el copiloto se apagan al crear el tenant.
+El comando `everprop:reviewer:prepare` muestra el plan por defecto. `--apply` crea exclusivamente el tenant `meta-review` (EVP-356; antes `meta-review-staging`), marcado con `settings_json.meta_review=true`, y el usuario de acceso `meta-review@example.invalid`. El correo es un identificador ficticio para iniciar sesión; no se envía email. Usa el rol existente `TENANT_ADMIN` del tenant de revisión, nunca `SUPER_ADMIN`; no copia usuarios, teléfonos, canales, contactos ni mensajes internos. La IA y el copiloto se apagan al crear el tenant.
 
-Solo admite `RAILWAY_ENVIRONMENT_NAME=staging`, o `APP_ENV=testing` con base `bellomo_crm_test`/`bellomo_crm_evpNN_qa`. En pruebas se verifica el nombre real de conexión antes de consultar tenants. Un nombre de entorno configurado por un operador no sustituye el control de acceso a Railway.
+Desde EVP-356 la revisión se hace en producción. El comando solo corre donde el despliegue declara `staging` o `production` (`RAILWAY_ENVIRONMENT_NAME`, o `EVERPROP_DEPLOY_ENV` en el VPS), y el operador tiene que confirmarlo escribiendo el mismo nombre en `--deploy-env`. En pruebas admite `APP_ENV=testing` con base `bellomo_crm_test`/`bellomo_crm_evpNN_qa`, y verifica el nombre real de la conexión antes de consultar tenants. Nunca declarar un entorno que no es.
 
-Después de la revisión y el despliegue autorizados, un operador ejecuta en la API de staging:
+Después de la revisión y el despliegue autorizados, un operador ejecuta en la API de producción:
 
 ```sh
-php artisan everprop:reviewer:prepare
-php artisan everprop:reviewer:prepare --apply
+php artisan everprop:reviewer:prepare --deploy-env=production
+php artisan everprop:reviewer:prepare --deploy-env=production --apply
 ```
 
 El operador introduce una contraseña nueva de al menos 12 caracteres con letras y números en el prompt oculto. No pasar contraseñas como argumentos, variables de entorno, mensajes, logs ni informes. Si la terminal no puede ocultarla, aborta; no continúa con entrada visible. La cuenta se crea activa con hash mediante el modelo existente. La contraseña y su entrega privada requieren la autorización correspondiente; la preparación local no implica que se haya creado acceso remoto.
@@ -25,11 +25,11 @@ El comando no cambia un tenant sin el marcador de revisión ni revive/promueve u
 
 Asignar un hostname de revisión separado al panel antes de compartir el acceso. No hay un hostname público nuevo asignado durante esta preparación. Confirmar el dominio disponible con el responsable y configurar DNS/Railway cuando esté autorizado. No inventar una URL activa ni crear servicios de pago por conveniencia.
 
-1. Conservar los hosts actuales en `TENANT_HOST_MAP_JSON` y añadir únicamente el hostname de revisión → `meta-review-staging`.
+1. Conservar los hosts actuales en `TENANT_HOST_MAP_JSON` y añadir únicamente el hostname de revisión → `meta-review`.
 2. El panel y la API necesitan el mismo `TENANT_PANEL_SIGNING_KEY`, secreto de servidor almacenado en Railway. Si ya existe, conservarlo. Nunca `NEXT_PUBLIC_*`. El proxy existente firma host y timestamp; la API valida HMAC y el mapa exacto. Un host desconocido o una sesión de otro tenant falla cerrado.
 3. Añadir el origen HTTPS exacto de revisión a `CORS_ALLOWED_ORIGINS` y su host a `SANCTUM_STATEFUL_DOMAINS`; conservar los actuales. Mantener `TRUSTED_HOSTS` con los hosts exactos del entorno y los del transporte real. Sin comodines ni resolver local en staging.
 4. Mantener cookies seguras, `SESSION_DOMAIN` vacío para cookies por host y Redis compartido. El panel de revisión debe iniciar una sesión propia; no copiar cookies del panel interno.
-5. Instagram permite callbacks registrados adicionales. Conservar `META_INSTAGRAM_REDIRECT_URI` del piloto interno y añadir en `META_INSTAGRAM_REDIRECT_URIS_JSON` la clave `meta-review-staging` con la URI HTTPS exacta del nuevo panel y ruta `/integrations/instagram/callback`. Registrar también esa URI literal en Meta.
+5. Instagram permite callbacks registrados adicionales. Conservar `META_INSTAGRAM_REDIRECT_URI` del piloto interno y añadir en `META_INSTAGRAM_REDIRECT_URIS_JSON` la clave `meta-review` con la URI HTTPS exacta del nuevo panel y ruta `/integrations/instagram/callback`. Registrar también esa URI literal en Meta.
 
 El mapa nuevo se configura solo en servidor, por slug de tenant resuelto. El navegador no elige tenant ni redirect. La misma validación existente exige que el host del callback pertenezca al tenant, sin usuario, query ni fragmento. State guarda la URI elegida; si cambia antes del canje, el intento se rechaza antes de contactar a Meta. Los tenants sin override conservan el callback predeterminado; no se mueve Centu al tenant del revisor.
 
@@ -48,7 +48,12 @@ Cada permiso necesita descripción y grabación pertinentes; las capturas y las 
 
 La app principal sigue con cinco permisos mínimos en un borrador No enviada. Las instrucciones guardadas indican los pendientes. Antes de enviar: acceso dedicado comprobado, videos, cuestionario de datos, confirmación del proyecto/facturación Gemini por quien administra la clave y política pública autorizada que describa el uso real de Instagram/IA. La política configurada en Meta es la del sitio EverSys, no la página legal local de EverProp. No prometer una política de Google sin verificar el proyecto.
 
-Los campos específicos de desautorización/eliminación de Instagram siguen vacíos; existe una URL global de instrucciones de eliminación. No se comprobó que esos campos por sí solos sean un gate obligatorio actual. Registrar la mejora operativa por separado y no configurar endpoints inexistentes.
+Instagram Login pide dos URLs propias. Desde EVP-356 existen, una vez desplegadas en producción:
+
+- Desautorización: `https://api.everprop.app/api/v1/webhooks/meta/instagram/deauthorize`
+- Eliminación de datos: `https://api.everprop.app/api/v1/webhooks/meta/instagram/data-deletion`
+
+El detalle está en `docs/tickets/EVP-356-app-review-produccion.md`. Cargarlas en Meta solo después del despliegue y con autorización.
 
 ## Datos técnicos para preparar el cuestionario
 

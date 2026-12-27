@@ -6,6 +6,7 @@ use App\Console\Commands\RefreshIntegrationTokens;
 use App\Domain\Identity\Enums\Capability;
 use App\Domain\Identity\Services\AuthorizationService;
 use App\Domain\Integrations\Exceptions\OnboardingFailed;
+use App\Domain\Integrations\Notifications\IntegrationRevoked;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -114,7 +115,7 @@ final class InstagramOnboarding
             throw new OnboardingFailed('IDENTITY_FAILED', 'Meta no confirmó la identidad de la cuenta profesional. Volvé a conectar.', 502);
         }
 
-        return $this->withAccountLock($accountId, function () use ($tenant, $user, $accountId, $username, $token, $expires): array {
+        return $this->withAccountLock($accountId, function () use ($tenant, $user, $accountId, $appScopedId, $username, $token, $expires): array {
             // Global exclusivity check: the same Instagram account must never route messages to two tenants.
             $owner = DB::table('channel_accounts')->where('channel_type', 'INSTAGRAM_DM')->where('provider_account_id', $accountId)->first();
             if ($owner !== null && (int) $owner->tenant_id !== (int) $tenant->id) {
@@ -126,7 +127,7 @@ final class InstagramOnboarding
                 throw new OnboardingFailed('SUBSCRIPTION_FAILED', 'Meta no confirmó la recepción de mensajes. Volvé a conectar.', 502);
             }
 
-            return DB::transaction(function () use ($tenant, $user, $owner, $accountId, $username, $token, $expires): array {
+            return DB::transaction(function () use ($tenant, $user, $owner, $accountId, $appScopedId, $username, $token, $expires): array {
                 $this->activeActor($tenant->id, $user->id);
                 $now = now();
                 $integration = $owner === null ? null : DB::table('integration_connections')->where('tenant_id', $tenant->id)->where('id', $owner->integration_id)->lockForUpdate()->first();
@@ -141,13 +142,13 @@ final class InstagramOnboarding
                     $integrationId = (int) DB::table('integration_connections')->insertGetId($values + ['tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'provider' => 'META']);
                     DB::table('channel_accounts')->insert(['tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'integration_id' => $integrationId,
                         'channel_type' => 'INSTAGRAM_DM', 'provider_account_id' => $accountId, 'display_name' => 'Instagram '.$username,
-                        'metadata_json' => json_encode(['username' => $username], JSON_THROW_ON_ERROR), 'status' => 'ACTIVE']);
+                        'metadata_json' => json_encode(['username' => $username, 'app_scoped_id' => $appScopedId], JSON_THROW_ON_ERROR), 'status' => 'ACTIVE']);
                 } else {
                     $integrationId = (int) $integration->id;
                     DB::table('integration_connections')->where('tenant_id', $tenant->id)->where('id', $integrationId)->update($values);
                     $metadata = json_decode((string) $owner->metadata_json, true) ?? [];
                     DB::table('channel_accounts')->where('tenant_id', $tenant->id)->where('id', $owner->id)->update([
-                        'status' => 'ACTIVE', 'display_name' => 'Instagram '.$username, 'metadata_json' => json_encode(array_merge($metadata, ['username' => $username]), JSON_THROW_ON_ERROR),
+                        'status' => 'ACTIVE', 'display_name' => 'Instagram '.$username, 'metadata_json' => json_encode(array_merge($metadata, ['username' => $username, 'app_scoped_id' => $appScopedId]), JSON_THROW_ON_ERROR),
                     ]);
                 }
                 $this->tokens->store($tenant->id, $integrationId, $token, $expires);
@@ -212,6 +213,64 @@ final class InstagramOnboarding
                 return $this->connection($tenantId, $channel->id);
             });
         });
+    }
+
+    /**
+     * EVP-356: Meta's deauthorize and data-deletion callbacks. The signed request only names the Instagram user;
+     * the tenant always comes from our own channel mapping, never from the request. Both stop the channel and
+     * erase its credential; deletion also drops the account's username and IDs. Conversations stay with the tenant.
+     */
+    public function forget(string $instagramUserId, CarbonImmutable $issuedAt, bool $erase, ?string $confirmation = null): int
+    {
+        $handled = 0;
+        // Meta may send the professional account ID or the app-scoped one; a deletion also reaches channels already
+        // disconnected by a deauthorization, which kept the account ID in metadata.
+        $rows = DB::table('channel_accounts')->where('channel_type', 'INSTAGRAM_DM')
+            ->where(fn ($q) => $q->where('provider_account_id', $instagramUserId)
+                ->orWhereRaw("JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.app_scoped_id')) = ?", [$instagramUserId])
+                ->orWhereRaw("JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.disconnected_account_id')) = ?", [$instagramUserId]))
+            ->when(! $erase, fn ($q) => $q->where('provider_account_id', 'not like', 'disconnected:%'))
+            ->get(['id', 'tenant_id', 'integration_id', 'provider_account_id', 'metadata_json']);
+        foreach ($rows as $row) {
+            // Lock on the real account ID (kept in metadata once disconnected), the same key a reconnection takes.
+            $account = str_starts_with((string) $row->provider_account_id, 'disconnected:')
+                ? (string) (json_decode((string) $row->metadata_json, true)['disconnected_account_id'] ?? $row->provider_account_id) : (string) $row->provider_account_id;
+            // Waits a few seconds: Meta sends deauthorize and deletion almost together, and a connect may hold the lock.
+            $this->withAccountLock($account, fn (): array => DB::transaction(function () use ($row, $issuedAt, $erase, $confirmation, &$handled): array {
+                $tenantId = (int) $row->tenant_id;
+                $channel = DB::table('channel_accounts')->where('tenant_id', $tenantId)->where('id', $row->id)
+                    ->where('provider_account_id', $row->provider_account_id)->lockForUpdate()->first(['id', 'metadata_json']);
+                $integration = DB::table('integration_connections')->where('tenant_id', $tenantId)->where('id', $row->integration_id)
+                    ->lockForUpdate()->first(['id', 'public_id', 'status', 'provider', 'settings_json']);
+                $settings = $integration === null ? [] : (json_decode((string) $integration->settings_json, true) ?? []);
+                if ($channel === null || $integration === null || $integration->provider !== 'META' || ($settings['instagram_login'] ?? false) !== true) {
+                    return []; // Changed meanwhile, or not an Instagram Login connection: never cut a shared integration.
+                }
+                $active = ! str_starts_with((string) $row->provider_account_id, 'disconnected:');
+                if ($active && ! empty($settings['token_issued_at']) && CarbonImmutable::parse($settings['token_issued_at'])->greaterThan($issuedAt)) {
+                    return []; // Reconnected after Meta issued this request: a late or replayed callback must not undo it.
+                }
+                DB::table('integration_connections')->where('tenant_id', $tenantId)->where('id', $integration->id)
+                    ->update(['status' => 'REVOKED'] + IntegrationTokens::erased() + ($erase ? ['name' => 'Instagram (datos eliminados)'] : []));
+                DB::table('channel_accounts')->where('tenant_id', $tenantId)->where('id', $channel->id)->update([
+                    'metadata_json' => $erase ? null : json_encode(array_merge(json_decode((string) $channel->metadata_json, true) ?? [],
+                        ['disconnected_account_id' => (string) $row->provider_account_id]), JSON_THROW_ON_ERROR),
+                    'provider_account_id' => 'disconnected:'.$channel->id,
+                    'status' => 'DISCONNECTED',
+                ] + ($erase ? ['display_name' => 'Instagram (datos eliminados)'] : []));
+                DB::table('audit_logs')->insert(['tenant_id' => $tenantId, 'actor_type' => 'INTEGRATION', 'action_code' => $erase ? 'INSTAGRAM_DATA_DELETED' : 'INSTAGRAM_DEAUTHORIZED',
+                    'entity_type' => 'INTEGRATION_CONNECTION', 'entity_id' => $integration->id, 'occurred_at' => now(),
+                    'metadata_json' => $confirmation === null ? null : json_encode(['confirmation_code' => $confirmation], JSON_THROW_ON_ERROR)]);
+                if ($integration->status !== 'REVOKED') {
+                    IntegrationRevoked::sendFor($tenantId, (string) $integration->public_id, channel: 'instagram');
+                }
+                $handled++;
+
+                return [];
+            }), 5);
+        }
+
+        return $handled;
     }
 
     /** @return list<array<string, mixed>> */
@@ -302,11 +361,11 @@ final class InstagramOnboarding
 
     /** @param callable(): array<string, mixed> $operation
      * @return array<string, mixed> */
-    private function withAccountLock(string $accountId, callable $operation): array
+    private function withAccountLock(string $accountId, callable $operation, int $waitSeconds = 0): array
     {
         // Same global lock as connect-own: account ownership is exclusive across tenants and both entry points.
         $lock = 'ig-connect:'.substr(hash('sha256', DB::getDatabaseName().':'.$accountId), 0, 48);
-        if ((int) DB::selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lock])->acquired !== 1) {
+        if ((int) DB::selectOne('SELECT GET_LOCK(?, ?) AS acquired', [$lock, $waitSeconds])->acquired !== 1) {
             throw new OnboardingFailed('CONNECTION_BUSY', 'Hay otra conexión en curso. Volvé a intentarlo en unos segundos.', 409);
         }
         try {

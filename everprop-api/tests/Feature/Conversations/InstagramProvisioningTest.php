@@ -22,10 +22,12 @@ final class InstagramProvisioningTest extends TestCase
         $args = ['--tenant' => $a->slug, '--admin' => $admin->email, '--account' => '123456'];
         $token = str_repeat('test-only-', 5);
         Http::preventStrayRequests();
-        Http::fake(['graph.instagram.com/*' => Http::response(['data' => [['user_id' => '123456', 'username' => 'synthetic_business']]], 200)]);
+        Http::fake(['graph.instagram.com/*' => Http::response(['data' => [['id' => '987654321', 'user_id' => '123456', 'username' => 'synthetic_business']]], 200)]);
         $this->artisan('everprop:instagram:connect-own', $args)->expectsQuestion('Token de Instagram Login (no se muestra)', $token)->assertSuccessful();
         $channel = DB::table('channel_accounts')->where('tenant_id', $a->id)->where('provider_account_id', '123456')->first();
         $this->assertNotNull($channel);
+        // EVP-356: Meta's deauthorize/deletion callbacks may name the app-scoped ID.
+        $this->assertSame(['username' => 'synthetic_business', 'app_scoped_id' => '987654321'], json_decode($channel->metadata_json, true));
         $this->assertSame($token, app(IntegrationTokens::class)->forSending($a->id, $channel->integration_id));
         $stored = DB::table('integration_connections')->where('tenant_id', $a->id)->where('id', $channel->integration_id)->first();
         $this->assertNotSame($token, $stored->access_token_ciphertext);

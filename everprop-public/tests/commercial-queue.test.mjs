@@ -111,3 +111,22 @@ test('EVP-166: a freshly assigned lead is first in the queue even behind many ov
   assert.deepEqual(queue.slice(0, 2).map(x => x.lead.id), ['b-newest', 'a-older']);
   assert.equal(queue.filter(x => x.isOverdue).length, 40);
 });
+
+test('EVP-351: a lead with a contacted interest is no longer classified as uncontacted', () => {
+  const withContactedInterest = {
+    ...lead,
+    id: 'interest-contacted',
+    stage: 'new',
+    interests: [{ id: 'i1', status: 'contacted' }],
+  };
+  const withNewInterest = {
+    ...lead,
+    id: 'interest-new',
+    stage: 'new',
+    interests: [{ id: 'i2', status: 'new' }],
+  };
+  assert.equal(item(withContactedInterest, [], now).isNew, false);
+  assert.equal(item({ ...lead, stage: 'contacted' }, [], now).isNew, false);
+  assert.equal(item(withNewInterest, [], now).isNew, true);
+  assert.equal(groups([withContactedInterest, withNewInterest], [], now).new.length, 1);
+});

@@ -12,7 +12,7 @@ import { approveKnowledge, assignKnowledgeProject, createKnowledge, listKnowledg
 
 const WRITERS = ["TENANT_ADMIN", "SALES_MANAGER", "SUPER_ADMIN"];
 type DocumentView = KnowledgeDocument & { body?: string; topic?: string; kind?: string };
-type Pending = { action: "approve" | "revoke"; doc: DocumentView } | { action: "create" };
+type Pending = { action: "approve" | "revoke"; doc: DocumentView } | { action: "scope"; doc: DocumentView; scope: string } | { action: "create" };
 const emptyForm = { title: "", body: "", audience: "PUBLIC" as "PUBLIC" | "INTERNAL", validUntil: "", projectId: "" };
 /** EVP-261: a document's scope in one select: no project, general financing terms (every allowed project), or one project. */
 const GENERAL_FINANCING = "general-financing";
@@ -79,10 +79,11 @@ export function KnowledgeManager() {
         }
       } else {
         if (pending.action === "create") await createKnowledge({ title: form.title.trim(), body: form.body.trim(), audience: form.audience, valid_until: form.validUntil ? new Date(`${form.validUntil}T23:59:59`).toISOString() : undefined, ...scopeInput(form.projectId) });
+        else if (pending.action === "scope") await assignKnowledgeProject(pending.doc.id, scopeInput(pending.scope));
         else await (pending.action === "approve" ? approveKnowledge(pending.doc.id) : revokeKnowledge(pending.doc.id));
         await refresh();
       }
-      toast.success(pending.action === "create" ? "Borrador guardado. Revisalo antes de publicarlo." : pending.action === "approve" ? "Documento publicado." : "Documento archivado.");
+      toast.success(pending.action === "create" ? "Borrador guardado. Revisalo antes de publicarlo." : pending.action === "approve" ? "Documento publicado." : pending.action === "scope" ? "Proyecto actualizado. El documento volvió a borrador: publicalo de nuevo." : "Documento archivado.");
       if (pending.action === "create") { setForm(emptyForm); setEditing(false); }
       setPending(null);
     } catch { toast.error("No pudimos guardar el cambio. Revisá los datos y volvé a intentarlo."); }
@@ -92,8 +93,9 @@ export function KnowledgeManager() {
   /** EVP-261: a document's scope decides whether its financing terms may reach a visitor; a published one goes back to draft. */
   async function changeProject(doc: DocumentView, scope: string) {
     if (!canWrite || busy || isMockDataMode) return;
+    if (doc.status === "APPROVED") return setPending({ action: "scope", doc, scope });
     setBusy(true);
-    try { await assignKnowledgeProject(doc.id, scopeInput(scope)); await refresh(); toast.success(doc.status === "APPROVED" ? "Proyecto actualizado. El documento volvió a borrador: publicalo de nuevo." : "Proyecto del documento actualizado."); }
+    try { await assignKnowledgeProject(doc.id, scopeInput(scope)); await refresh(); toast.success("Proyecto del documento actualizado."); }
     catch { toast.error("No pudimos cambiar el proyecto. Volvé a intentarlo."); }
     finally { setBusy(false); }
   }
@@ -111,6 +113,7 @@ export function KnowledgeManager() {
 
   const live = docs.filter(isLive).length;
   const drafts = docs.filter(doc => doc.status === "DRAFT").length;
+  const scopeOptions = <><option value="">General (sin financiación)</option><option value={GENERAL_FINANCING}>Condiciones generales de financiación</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</>;
   return <section className="knowledge-view mx-auto flex w-full max-w-7xl flex-col gap-6 pb-6">
     {!isAdvisor && <Link href="/admin" className="knowledge-back"><ArrowLeft size={20} aria-hidden />Atrás</Link>}
     <header><div><h1>Conocimiento IA</h1><p>Lo que el asistente puede consultar para responder</p></div>
@@ -130,7 +133,7 @@ export function KnowledgeManager() {
           <div className="knowledge-form-row">
             <label>Quién puede consultarlo<select value={form.audience} onChange={event => setForm({ ...form, audience: event.target.value as "PUBLIC" | "INTERNAL" })}><option value="PUBLIC">Público</option><option value="INTERNAL">Solo el equipo</option></select></label>
             <label>Vigente hasta (opcional)<input type="date" value={form.validUntil} onChange={event => setForm({ ...form, validUntil: event.target.value })} /></label>
-            <label>Proyecto<select value={form.projectId} onChange={event => setForm({ ...form, projectId: event.target.value })}><option value="">General (sin financiación)</option><option value={GENERAL_FINANCING}>Condiciones generales de financiación</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
+            <label>Proyecto<select value={form.projectId} onChange={event => setForm({ ...form, projectId: event.target.value })}>{scopeOptions}</select></label>
           </div>
           <div className="knowledge-actions"><button type="submit" disabled={busy} className="inventory-cta knowledge-primary">Guardar borrador</button><button type="button" onClick={() => setEditing(false)}>Cerrar formulario</button></div>
         </form>}
@@ -144,7 +147,11 @@ export function KnowledgeManager() {
                 {doc.status === "DRAFT" && <button type="button" disabled={busy} className="inventory-cta knowledge-primary" onClick={() => setPending({ action: "approve", doc })}>Publicar</button>}
                 <button type="button" disabled={busy} onClick={() => setPending({ action: "revoke", doc })}>Archivar</button>
                 {projects.length > 0 && <label className="sr-only" htmlFor={`project-${doc.id}`}>Proyecto de {doc.title}</label>}
-                {projects.length > 0 && <select id={`project-${doc.id}`} disabled={busy} value={scopeOf(doc)} onChange={event => void changeProject(doc, event.target.value)}></select>}
+                {projects.length > 0 && <select id={`project-${doc.id}`} disabled={busy} value={scopeOf(doc)} onChange={event => void changeProject(doc, event.target.value)}>
+                  {/* A deleted project is out of the list: without its own option the select would show "General". */}
+                  {doc.project && !projects.some(project => project.id === doc.project?.id) && <option value={doc.project.id} disabled>{doc.project.name}</option>}
+                  {scopeOptions}
+                </select>}
               </div>}
             </div>
             <DocumentDetails doc={doc} />
@@ -163,8 +170,8 @@ export function KnowledgeManager() {
     </div>
     {canWrite && <Dialog open={Boolean(pending)} onOpenChange={open => { if (!open && !busy) setPending(null); }}>
       <DialogContent showCloseButton={false} className="knowledge-view knowledge-dialog admin-workspace sm:max-w-2xl">
-        <DialogTitle>{pending?.action === "create" ? "¿Guardar este borrador?" : pending?.action === "approve" ? "¿Publicar este documento?" : "¿Archivar este documento?"}</DialogTitle>
-        <DialogDescription className="knowledge-description">{pending?.action === "create" ? "El asistente no lo usará hasta que lo publiques." : pending?.action === "approve" ? "El asistente podrá consultarlo mientras esté vigente. Revisá los datos antes de continuar." : "El asistente dejará de usarlo de inmediato. El documento seguirá visible en el panel."}</DialogDescription>
+        <DialogTitle>{pending?.action === "create" ? "¿Guardar este borrador?" : pending?.action === "approve" ? "¿Publicar este documento?" : pending?.action === "scope" ? "¿Cambiar el proyecto de este documento?" : "¿Archivar este documento?"}</DialogTitle>
+        <DialogDescription className="knowledge-description">{pending?.action === "create" ? "El asistente no lo usará hasta que lo publiques." : pending?.action === "approve" ? "El asistente podrá consultarlo mientras esté vigente. Revisá los datos antes de continuar." : pending?.action === "scope" ? "Vuelve a borrador: el asistente deja de usarlo hasta que lo publiques de nuevo." : "El asistente dejará de usarlo de inmediato. El documento seguirá visible en el panel."}</DialogDescription>
         {pending?.action === "create" ? <><h3>{form.title}</h3><p className="knowledge-body">{form.body}</p><p>{form.audience === "PUBLIC" ? "Público" : "Solo el equipo"} · {form.validUntil ? `Vigente hasta ${dateLabel(`${form.validUntil}T23:59:59`)}` : "Sin fecha de vencimiento"}</p></> : pending && <><h3>{pending.doc.title}</h3><DocumentDetails doc={pending.doc} /></>}
         <div className="knowledge-actions"><button type="button" disabled={busy} onClick={() => setPending(null)}>Cancelar</button><button type="button" className="inventory-cta knowledge-primary" disabled={busy} onClick={() => void confirm()}>{busy ? "Guardando…" : "Confirmar"}</button></div>
       </DialogContent>

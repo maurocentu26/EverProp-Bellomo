@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CalendarCheck, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { isMockDataMode } from "@/lib/data-mode";
-import { loadEverpropVisits } from "@/lib/everprop-api";
+import { EverpropApiError, loadEverpropVisits } from "@/lib/everprop-api";
 import { listConversations } from "@/lib/conversations-api";
 import { useCurrentSession } from "@/hooks/use-current-session";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -38,10 +38,16 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
   const [metadataWarning, setMetadataWarning] = useState("");
   const [asOf, setAsOf] = useState(() => Date.now());
 
+  // Alerts reload the board on their own: an answer older than what is on screen is dropped.
+  const started = useRef(0);
+  const applied = useRef(0);
+
   const refresh = useCallback(async () => {
+    const run = ++started.current;
     try {
       const requested = await listVisitRequests("REQUESTED");
       if (conversationId) {
+        if (run < applied.current) return;
         setItems(requested.data);
       } else {
         const responses = await Promise.all([listVisitRequests("CONFIRMED"), listVisitRequests("DECLINED"), listVisitRequests("CANCELLED")]);
@@ -49,6 +55,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
         for (const item of rows) item.slots = [...item.slots].sort((a, b) => Date.parse(a.start_utc) - Date.parse(b.start_utc));
         if (!isMockDataMode) {
           const [visits, conversations] = await Promise.allSettled([loadEverpropVisits(), listConversations("all")]);
+          if (run < applied.current) return;
           for (const item of rows) {
             const visit = visits.status === "fulfilled" ? visits.value.find(v => v.id === item.visit_id) : undefined;
             const conversation = conversations.status === "fulfilled" ? conversations.value.data.find(c => c.id === item.conversation_id) : undefined;
@@ -71,19 +78,31 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
           }
           setMetadataWarning(visits.status === "rejected" || conversations.status === "rejected" ? "Algunos horarios o canales no se pudieron cargar. Usá Actualizar para reintentar." : "");
         }
+        if (run < applied.current) return;
         setItems(rows);
       }
+      applied.current = run;
       setError("");
       setAsOf(Date.now());
+      setLoading(false);
     } catch {
+      if (run !== started.current) return;
       setError("No se pudieron cargar las solicitudes. Usá Actualizar para reintentar.");
-    } finally {
       setLoading(false);
     }
   }, [conversationId]);
 
+  /** It is no longer pending even if the reload fails: showing it would invite a second answer the API ignores. */
+  function answered(id: string) {
+    applied.current = ++started.current;
+    setItems(current => current.filter(item => item.id !== id));
+  }
+
   useEffect(() => {
     void refresh();
+    const update = () => void refresh();
+    window.addEventListener("everprop_visit_requests_updated", update);
+    return () => window.removeEventListener("everprop_visit_requests_updated", update);
   }, [refresh]);
 
   function confirm(item: VisitRequest) {
@@ -101,11 +120,12 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
     setConfirming(true);
     try {
       await confirmVisitRequest(confirmation.item.id, confirmation.date);
+      answered(confirmation.item.id);
       setConfirmation(null);
       toast.success("Visita agendada. Avisale al cliente desde la conversación.");
       await refresh();
-    } catch {
-      setConfirmError("No se pudo confirmar. Revisá si ya se resolvió o si la fecha es pasada.");
+    } catch (reason) {
+      setConfirmError(reason instanceof EverpropApiError && reason.status === 409 ? reason.message : "No se pudo confirmar. Revisá si ya se resolvió o si la fecha es pasada.");
     } finally {
       setConfirming(false);
     }
@@ -116,6 +136,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
     if (!window.confirm("¿Rechazar esta solicitud? Avisale al cliente desde la conversación.")) return;
     try {
       await declineVisitRequest(item.id);
+      answered(item.id);
       await refresh();
     } catch {
       toast.error("No se pudo rechazar.");
@@ -130,6 +151,8 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
     (Date.parse(a.slots[0]?.start_utc) || Infinity) - (Date.parse(b.slots[0]?.start_utc) || Infinity));
   const confirmed = visibleItems.filter(item => item.status === "CONFIRMED" && !past.includes(item));
   const selected = tab === "past" ? past : confirmed;
+  // A failed reload keeps what was already on screen, open editor included.
+  const ready = !loading && (!error || items.length > 0);
   const scheduledLabel = (item: VisitRequest) => item.scheduled_at
     ? new Date(item.scheduled_at).toLocaleString("es-AR", { weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" })
     : "Horario acordado no disponible";
@@ -213,8 +236,8 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
         {error && <p role="alert" className="visit-alert">{error}</p>}
         {metadataWarning && <p role="status" className="visit-alert">{metadataWarning}</p>}
         {loading && <p role="status">Cargando solicitudes…</p>}
-        {!loading && !error && tab === "pending" && <ul className="visit-grid" aria-label="Solicitudes por confirmar">
-          {!pending.length && <li className="visit-empty"><CalendarCheck aria-hidden /><h2>No hay solicitudes pendientes</h2><p>Los nuevos pedidos del asistente aparecerán acá.</p></li>}
+        {ready && tab === "pending" && <ul className="visit-grid" aria-label="Solicitudes por confirmar">
+          {!pending.length && !error && <li className="visit-empty"><CalendarCheck aria-hidden /><h2>No hay solicitudes pendientes</h2><p>Los nuevos pedidos del asistente aparecerán acá.</p></li>}
           {pending.map((item, index) => <li key={item.id} className={`visit-card ${index === 0 ? "visit-featured" : "visit-pending"}`}>
             {index === 0 && <p>La más cercana</p>}
             <p className="visit-date">{item.slots[0] ? formatSlot(item.slots[0]) : "Fecha a coordinar"}</p>
@@ -230,7 +253,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
             <Link className="visit-conversation" href={`/admin/conversaciones?c=${item.conversation_id}`}>Ver conversación</Link>
           </li>)}
         </ul>}
-        {!loading && !error && <section className="visit-confirmed">
+        {ready && <section className="visit-confirmed">
           <header><h2>{tab === "past" ? "Solicitudes pasadas" : "Visitas confirmadas"}</h2><span>{selected.length}</span></header>
           <div className="visit-table" role="table" aria-label={tab === "past" ? "Solicitudes pasadas" : "Visitas confirmadas"}>
             <div className="visit-table-head" role="row">{["Día y hora", "Cliente", "Qué va a ver", "Estado", "Conversación"].map(label => <span role="columnheader" key={label}>{label}</span>)}</div>
@@ -242,7 +265,7 @@ export function VisitRequestsBoard({ conversationId, channelLabel }: { conversat
               <div role="cell">{item.conversation_id ? <Link className="mi-day-secondary" href={`/admin/conversaciones?c=${item.conversation_id}`}>Ver conversación</Link> : <Link className="mi-day-secondary" href="/admin/agenda">Ver en agenda</Link>}</div>
             </div>)}
           </div>
-          {!selected.length && <p className="visit-empty">{tab === "past" ? "No hay solicitudes pasadas." : "Todavía no hay visitas confirmadas."}</p>}
+          {!selected.length && !error && <p className="visit-empty">{tab === "past" ? "No hay solicitudes pasadas." : "Todavía no hay visitas confirmadas."}</p>}
         </section>}
       </>}
       {!readOnly && <Dialog open={Boolean(confirmation)} onOpenChange={open => { if (!open && !confirming) setConfirmation(null); }}>
