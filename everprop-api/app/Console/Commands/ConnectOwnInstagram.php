@@ -36,7 +36,7 @@ final class ConnectOwnInstagram extends Command
             return self::FAILURE;
         }
         try {
-            $response = Http::withToken($token)->timeout(10)->get('https://graph.instagram.com/'.config('services.meta.graph_version').'/me', ['fields' => 'user_id,username']);
+            $response = Http::withToken($token)->timeout(10)->get('https://graph.instagram.com/'.config('services.meta.graph_version').'/me', ['fields' => 'id,user_id,username']);
         } catch (ConnectionException) {
             $this->error('No se pudo validar la cuenta con Meta. No se guardó el token.');
 
@@ -64,13 +64,17 @@ final class ConnectOwnInstagram extends Command
                 $integration = (int) DB::table('integration_connections')->insertGetId([
                     'tenant_id' => $tenant->id, 'public_id' => (string) Str::uuid(), 'provider' => 'META', 'status' => 'ACTIVE',
                     'name' => mb_substr('Instagram '.$identity['username'], 0, 120), 'api_version' => config('services.meta.graph_version'),
-                    'settings_json' => json_encode(['instagram_login' => true], JSON_THROW_ON_ERROR),
+                    // token_issued_at (EVP-356): a deauthorize issued before this connection must not undo it.
+                    'settings_json' => json_encode(['instagram_login' => true, 'token_issued_at' => now()->toIso8601String()], JSON_THROW_ON_ERROR),
                 ]);
                 $tokens->store((int) $tenant->id, $integration, $token);
                 DB::table('channel_accounts')->insert([
                     'tenant_id' => $tenant->id, 'integration_id' => $integration, 'public_id' => (string) Str::uuid(),
                     'channel_type' => 'INSTAGRAM_DM', 'provider_account_id' => $account,
                     'display_name' => mb_substr('Instagram '.$identity['username'], 0, 120), 'status' => 'ACTIVE',
+                    // EVP-356: Meta's deauthorize/deletion callbacks may name the app-scoped ID instead of the account ID.
+                    'metadata_json' => json_encode(array_filter(['username' => $identity['username'],
+                        'app_scoped_id' => preg_match('/^\d{1,32}$/', (string) ($identity['id'] ?? '')) === 1 ? (string) $identity['id'] : null]), JSON_THROW_ON_ERROR),
                 ]);
                 DB::table('audit_logs')->insert([
                     'tenant_id' => $tenant->id, 'actor_type' => 'USER', 'actor_user_id' => $admin->id, 'action_code' => 'INSTAGRAM_CONNECTED',
