@@ -15,18 +15,23 @@ use LogicException;
 
 final class PrepareMetaReview extends Command
 {
-    protected $signature = 'everprop:reviewer:prepare {--apply : Crear el tenant y el revisor aislados; sin esta opción solo muestra el plan}';
+    protected $signature = 'everprop:reviewer:prepare
+        {--apply : Crear el tenant y el revisor aislados; sin esta opción solo muestra el plan}
+        {--deploy-env= : Confirmar el entorno donde corre (staging o production); debe coincidir con el declarado por el despliegue}';
 
-    protected $description = 'Preparar el acceso de revisión de Meta exclusivamente en staging o una base de pruebas';
+    protected $description = 'Preparar el acceso de revisión de Meta en un tenant aislado (staging, producción o una base de pruebas)';
 
-    private const SLUG = 'meta-review-staging';
+    private const SLUG = 'meta-review';
 
     private const EMAIL = 'meta-review@example.invalid';
 
     public function handle(): int
     {
-        if (! app()->environment('testing') && getenv('RAILWAY_ENVIRONMENT_NAME') !== 'staging') {
-            $this->error('Solo se permite Railway staging o una base de pruebas identificada.');
+        // EVP-356: the deployment declares its identity (RAILWAY_ENVIRONMENT_NAME, or EVERPROP_DEPLOY_ENV on the VPS)
+        // and the operator must type the same name, so a stray run on the wrong server stops before touching tenants.
+        $deployed = config('services.gemini.railway_environment');
+        if (! app()->environment('testing') && (! in_array($deployed, ['staging', 'production'], true) || $this->option('deploy-env') !== $deployed)) {
+            $this->error('Solo se permite en el staging o la producción declarados por el despliegue, confirmados con --deploy-env, o en una base de pruebas identificada.');
 
             return self::FAILURE;
         }

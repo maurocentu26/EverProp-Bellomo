@@ -26,6 +26,7 @@ use App\Domain\Identity\Http\Controllers\WebPushController;
 use App\Domain\Identity\Http\Middleware\TouchLastActive;
 use App\Domain\Identity\RotatorRoleBoundary;
 use App\Domain\Integrations\Http\Controllers\InstagramConnectionController;
+use App\Domain\Integrations\Http\Controllers\InstagramDataCallbackController;
 use App\Domain\Integrations\Http\Controllers\MessengerConnectionController;
 use App\Domain\Integrations\Http\Controllers\ReceiveWebhookController;
 use App\Domain\Integrations\Http\Controllers\WhatsAppConnectionController;
@@ -237,6 +238,11 @@ Route::middleware('throttle:meta-webhooks')->group(function (): void {
     Route::post('/webhooks/meta', [MetaWhatsAppWebhookController::class, 'receive']);
     Route::get('/webhooks/meta/instagram', [MetaWhatsAppWebhookController::class, 'verify'])->name('meta.instagram.verify');
     Route::post('/webhooks/meta/instagram', [MetaWhatsAppWebhookController::class, 'receive'])->name('meta.instagram.receive');
+    // EVP-356: Instagram Login deauthorize and data-deletion callbacks (signed_request, tenant from our own mapping).
+    Route::post('/webhooks/meta/instagram/deauthorize', [InstagramDataCallbackController::class, 'deauthorize'])->name('meta.instagram.deauthorize');
+    Route::post('/webhooks/meta/instagram/data-deletion', [InstagramDataCallbackController::class, 'delete'])->name('meta.instagram.data-deletion');
+    Route::get('/webhooks/meta/instagram/data-deletion/{code}', [InstagramDataCallbackController::class, 'status'])
+        ->where('code', '[a-f0-9]{16}-[a-f0-9]{16}')->name('meta.instagram.deletion-status');
     Route::get('/webhooks/meta/whatsapp', [MetaWhatsAppWebhookController::class, 'verify']);
     Route::post('/webhooks/meta/whatsapp', [MetaWhatsAppWebhookController::class, 'receive']);
 });

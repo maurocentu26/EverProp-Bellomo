@@ -140,6 +140,8 @@ final class InstagramOnboardingTest extends TestCase
         $this->postJson(self::BASE.'/connect', ['state' => $state, 'code' => 'synthetic-code'])->assertStatus(422)->assertJsonPath('error.code', 'INVALID_STATE');
         Http::assertSentCount(4);
         $this->assertDatabaseHas('audit_logs', ['tenant_id' => $tenant->id, 'action_code' => 'INSTAGRAM_CONNECTED']);
+        // EVP-356: kept so Meta's deauthorize/deletion callbacks, which may name the app-scoped ID, find the channel.
+        $this->assertSame('987654321', json_decode(DB::table('channel_accounts')->where('tenant_id', $tenant->id)->value('metadata_json'), true)['app_scoped_id']);
     }
 
     public function test_state_is_bound_to_actor_tenant_session_and_ttl(): void

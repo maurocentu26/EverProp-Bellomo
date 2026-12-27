@@ -30,7 +30,7 @@ final class PrepareMetaReviewTest extends TestCase
 
     private const PASSWORD = 'SyntheticReviewPassword123';
 
-    private const SLUG = 'meta-review-staging';
+    private const SLUG = 'meta-review';
 
     private const EMAIL = 'meta-review@example.invalid';
 
@@ -149,19 +149,23 @@ final class PrepareMetaReviewTest extends TestCase
         $this->assertDatabaseMissing('tenants', ['slug' => self::SLUG]);
     }
 
-    public function test_production_and_unidentified_environments_are_rejected(): void
+    public function test_deployed_environments_need_a_declared_identity_and_the_same_explicit_confirmation(): void
     {
-        $previous = getenv('RAILWAY_ENVIRONMENT_NAME');
         $this->app['env'] = 'production';
-        putenv('RAILWAY_ENVIRONMENT_NAME=production');
         try {
-            $this->artisan('everprop:reviewer:prepare', ['--apply' => true])->assertFailed();
-            putenv('RAILWAY_ENVIRONMENT_NAME');
-            $this->artisan('everprop:reviewer:prepare', ['--apply' => true])->assertFailed();
+            foreach ([[null, 'production'], ['local', 'local'], ['production', null], ['production', 'staging'], ['staging', 'production']] as [$declared, $confirmed]) {
+                config(['services.gemini.railway_environment' => $declared]);
+                $this->artisan('everprop:reviewer:prepare', ['--apply' => true, '--deploy-env' => $confirmed])->assertFailed();
+            }
             $this->assertDatabaseMissing('tenants', ['slug' => self::SLUG]);
+            foreach (['production', 'staging'] as $environment) {
+                config(['services.gemini.railway_environment' => $environment]);
+                $this->artisan('everprop:reviewer:prepare', ['--deploy-env' => $environment])->assertSuccessful();
+            }
+            $this->assertDatabaseMissing('tenants', ['slug' => self::SLUG]);
+            Http::assertNothingSent();
         } finally {
             $this->app['env'] = 'testing';
-            putenv($previous === false ? 'RAILWAY_ENVIRONMENT_NAME' : 'RAILWAY_ENVIRONMENT_NAME='.$previous);
         }
     }
 
