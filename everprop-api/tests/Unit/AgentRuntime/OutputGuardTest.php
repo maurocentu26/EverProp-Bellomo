@@ -807,6 +807,110 @@ final class OutputGuardTest extends TestCase
         $this->assertSame($expected, (new OutputGuard)->check($reply, [], $knowledge, visitorMessages: $visitor, financingAllowed: true));
     }
 
+    /** EVP-358: true project surfaces the guard discarded in staging (28/12/2026), each one a handoff on the first question. */
+    public function test_project_surfaces_pass_in_any_wording_and_never_for_another_project(): void
+    {
+        $row = fn (string $project, string $category, ?string $min, ?string $max): array => ['project' => $project, 'city' => 'San Salvador de Jujuy',
+            'neighborhood' => null, 'category' => $category, 'area_m2_min' => $min, 'area_m2_max' => $max, 'summary_only' => true];
+        $facts = [
+            ['code' => '7-12', 'city' => 'San Salvador de Jujuy', 'neighborhood' => null, 'project' => 'Valle Verde', 'category' => 'LOT'],
+            $row('Valle Verde', 'LOT', '300.00', '412.50'), $row('Rincones de San Pedrito', 'LOT', '200.00', '210.00'),
+            $row('Rincones de San Pedrito 2', 'LOT', '250.00', '500.00'), $row('Loteo San Pablo', 'LOT', '280.00', '350.00'),
+            $row('Loteo Palpalá', 'LOT', '260.00', '270.00'), $row('Galería Norte 1', 'LOCAL', '12.00', '30.00'), $row('Colinas', 'LOT', null, null),
+        ];
+        $check = fn (string $reply, string $asked = 'loteos en alto comedero'): array => (new OutputGuard)->check($reply, [], [], visitorMessages: [$asked],
+            facts: $facts, inventoryChecked: true, locations: ['San Salvador de Jujuy', 'Palpalá', 'Alto Comedero']);
+
+        foreach ([
+            'Valle Verde tiene lotes de entre 300 y 412,5 m².',
+            'En Valle Verde los lotes van desde 300 m² hasta 412,5 m².',
+            'En Valle Verde los lotes arrancan en 300 metros cuadrados.',
+            'Valle Verde, con lotes a partir de 300 m².',
+            'Hay lotes de 300 a 412,5 m² en Valle Verde.',
+            'Tenemos lotes en Valle Verde (de 300 a 412,5 m²) y en Rincones de San Pedrito 2 (de 250 a 500 m²).',
+            'En San Pablo hay lotes de 280 a 350 m².',
+            'Galeria Norte 1 cuenta con locales de 12 a 30 m².',
+            'Los lotes de Valle Verde van de 300 a 412,5 m², ideales para construir.',
+            'Valle Verde tiene lotes de 300 a 412,5 m² en San Salvador de Jujuy.',
+            "Tenemos estos loteos:\n- Valle Verde: de 300 a 412,5 m²\n- Loteo San Pablo: desde 280 m²",
+            'Valle Verde queda en San Salvador de Jujuy. Los lotes van de 300 a 412,5 m².',
+        ] as $reply) {
+            $this->assertSame([], $check($reply), $reply);
+        }
+        // A place in the project's address backs a location and nothing else.
+        $at = fn (string $reply, array $places): array => (new OutputGuard)->check($reply, [], [], visitorMessages: ['loteos en alto comedero'],
+            facts: $facts, inventoryChecked: true, locations: ['Alto Comedero', 'El Jardín', 'Ruta 9'], addressPlaces: $places);
+        $said = 'En Alto Comedero tenemos Valle Verde, con lotes de 300 a 412,5 m².';
+        $this->assertSame([], $at($said, ['Alto Comedero']));
+        $this->assertContains('UNSUPPORTED_LOCATION', $at($said, []));
+        $this->assertContains('UNSUPPORTED_AMENITY', $at('Valle Verde tiene jardín.', ['El Jardín']));
+        $this->assertContains('UNSUPPORTED_FACT', $at('Valle Verde tiene 9 plazas.', ['Ruta 9']));
+        // The number of the project's own name is not a surface, even right after being asked about metres.
+        $this->assertSame([], $check('En Rincones de San Pedrito 2 hay lotes. ¿Te cuento más?', '¿de cuántos metros son?'));
+
+        foreach ([
+            'Valle Verde tiene lotes de entre 300 y 500 m².' => 'maximum of another project',
+            'En Valle Verde los lotes van desde 280 m² hasta 412,5 m².' => 'minimum of another project',
+            'En Valle Verde los lotes arrancan en 412,5 m².' => 'maximum said as minimum',
+            'Rincones de San Pedrito tiene lotes de 250 a 500 m².' => 'the longer name is another project',
+            'Valle Verde y Loteo San Pablo tienen lotes de 300 a 412,5 m².' => 'both must back it',
+            'Mirador y Valle Verde tienen lotes de 300 a 412,5 m².' => 'a project nobody returned',
+            'Valle Verde, y también Mirador, con lotes de 300 a 412,5 m².' => 'a project nobody returned after it',
+            'Valle Verde es lindo. Mirador tiene lotes de 300 a 412,5 m².' => 'never carried to another name',
+            'Colinas tiene lotes de 300 a 412,5 m².' => 'project without surfaces',
+            'En Palpalá hay lotes desde 260 m².' => 'a city is not the project named after it',
+            'Valle Verde es un loteo lindo. En Palpalá los lotes van de 300 a 412,5 m².' => 'the city may be the other project',
+            'Valle Verde es un loteo lindo. También tenemos lotes en Palpalá de 300 a 412,5 m².' => 'the city may be the other project',
+            'En Valle Verde y en Palpalá hay lotes de 300 a 412,5 m².' => 'the city may be the other project',
+            'Valle Verde es un loteo lindo. En San Salvador de Jujuy los lotes van de 300 a 412,5 m².' => 'the place may be of another project',
+            'Valle Verde es un loteo lindo. También tenemos lotes en San Salvador de Jujuy de 300 a 412,5 m².' => 'the place may be of another project',
+            'Valle Verde tiene locales de 300 a 412,5 m².' => 'another category',
+            'Valle Verde es un loteo de 300 m².' => 'not the size of the project',
+            'Valle Verde tiene 300 m².' => 'not the size of the project',
+            'En Valle Verde el lote mide 300 m².' => 'a single unit',
+            'Todos los lotes de Valle Verde son de 300 m².' => 'not every lot',
+            'Hay lotes de 300 a 412,5 m².' => 'no project',
+            'Valle Verde tiene lotes de 300 a 412,5 m² y 3 dormitorios.' => 'another invented fact',
+            // Security review of EVP-358: each of these passed the first version.
+            'Por Galería Norte 1.200.000 es lo que piden.' => 'an amount that starts with the name',
+            'Escribinos por Galería Norte 1 3884123456.' => 'a phone after the name',
+            'Escribinos por Galería Norte 1 388 412 3456.' => 'a spaced phone after the name',
+            'En Rincones de San Pedrito 2.500 m² es la superficie de cada lote.' => 'a surface that starts with the name',
+            'En Rincones de San Pedrito 2 dormitorios tiene cada casa.' => 'the number of the name counts something else',
+            'Los lotes de Valle Verde empiezan en 412,5 m².' => 'maximum said as minimum',
+            'Los lotes de Valle Verde arrancan recién en 412,5 m².' => 'maximum said as minimum',
+            'Los lotes más grandes de Valle Verde son de 300 m².' => 'superlative',
+            'Los lotes más chicos de Valle Verde son de 412,5 m².' => 'superlative',
+            'En Valle Verde los lotes no superan los 300 m².' => 'negation',
+            'Valle Verde tiene lotes de más de 412,5 m².' => 'comparison',
+            'Valle Verde tiene lotes de menos de 300 m².' => 'comparison',
+            'Los lotes de Valle Verde son de 300 m².' => 'not every lot',
+            'Valle Verde tiene únicamente lotes de 300 m².' => 'not every lot',
+            'En Valle Verde no hay lotes de 300 m².' => 'negation',
+            'En Valle Verde no hay lotes de 300 a 412,5 m².' => 'negation',
+            'Colinas, al lado de Valle Verde, tiene lotes de 300 a 412,5 m².' => 'said of the other project',
+            'Tanto en Colinas como en Valle Verde hay lotes de 300 a 412,5 m².' => 'said of both',
+            'Valle Verde tiene lotes de 300 a 412,5 m², igual que Colinas.' => 'said of both',
+            'Valle Verde tiene lotes de 300 a 412,5 m² y Colinas también.' => 'said of both',
+            'Mirador, junto a Valle Verde, tiene lotes de 300 a 412,5 m².' => 'a project nobody returned',
+            'Mirador, Valle Verde tienen lotes de 300 a 412,5 m².' => 'a project nobody returned',
+            'Valle Verde queda en San Salvador de Jujuy. Los lotes van de 300 a 412,5 m² en Mirador.' => 'a project nobody returned',
+            'Valle Verde tiene lotes de 300 a 412,5 hectáreas.' => 'another unit',
+            'Valle Verde tiene lotes a 300 mts del centro.' => 'a distance',
+            'En Valle Verde hay galpones desde 300 m².' => 'another noun',
+            'Hay galpones en Valle Verde desde 300 m².' => 'another noun',
+            'Valle Verde tiene una plaza desde 300 m².' => 'another noun',
+        ] as $reply => $why) {
+            $this->assertContains('UNSUPPORTED_FACT', $check($reply), $why.': '.$reply);
+        }
+        // A project whose lots all have the same surface may say it plainly; a project named only with a number is no name.
+        $same = [$row('Mirador', 'LOT', '300.00', '300.00'), $row('2', 'LOT', '300.00', '400.00')];
+        $this->assertSame([], (new OutputGuard)->check('En Mirador hay lotes de 300 m².', [], [], facts: $same, inventoryChecked: true));
+        $this->assertContains('UNSUPPORTED_FACT', (new OutputGuard)->check('Tiene 7 plazas y 2 dormitorios.', [], [], facts: $same, inventoryChecked: true));
+        $this->assertContains('UNSUPPORTED_AMOUNT', $check('Valle Verde tiene lotes de 300 a 412,5 m² desde USD 25.000.'));
+        $this->assertContains('UNSUPPORTED_AVAILABILITY', $check('En Valle Verde hay lotes disponibles de 300 a 412,5 m².'));
+    }
+
     public function test_project_surface_accepts_only_its_reported_bounds(): void
     {
         $facts = [
