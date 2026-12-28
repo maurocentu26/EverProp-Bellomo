@@ -54,9 +54,11 @@ import {
 } from "@/lib/admin-storage";
 import {
   createInterestForProperty,
+  createLeadInterest,
   getInterestAssetIds,
   getInterestPendingFields,
   normalizeLeadInterests,
+  projectInterestCategory,
   syncLeadWithInterests,
 } from "@/lib/lead-interests";
 import { useAuth } from "@/lib/auth-context";
@@ -90,6 +92,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import VisitManager from "@/components/admin/VisitManager";
 import FinancingCalculator from "@/components/admin/FinancingCalculator";
 import { LeadInterestEditor } from "@/components/admin/LeadInterestEditor";
+import { LeadProjectSuggestion } from "@/components/admin/LeadProjectSuggestion";
 import { LeadProfileEditor } from "@/components/admin/LeadProfileEditor";
 import { LeadAdvisorEditor } from "@/components/admin/LeadAdvisorEditor";
 import { LeadFollowUpEditor } from "@/components/admin/LeadFollowUpEditor";
@@ -369,10 +372,10 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
     router.push("/admin/leads");
   }
 
-  async function handleSaveInterest(nextInterest: LeadInterest) {
+  async function handleSaveInterest(nextInterest: LeadInterest): Promise<boolean> {
     if (!lead || nextInterest.companyId !== lead.companyId) {
       toast.error("El interés no pertenece a la empresa activa.");
-      return;
+      return false;
     }
     const nextInterests = interestEditor?.mode === "edit"
       ? interests.map((interest) => interest.id === nextInterest.id ? nextInterest : interest)
@@ -382,7 +385,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
     const targetPropertyId = nextInterest.unitId || nextInterest.propertyId || null;
     if (!isMockDataMode && !nextInterest.projectId && !targetPropertyId) {
       toast.error("Seleccioná un proyecto para guardar el interés.");
-      return;
+      return false;
     }
     if (!isMockDataMode) {
       try {
@@ -401,7 +404,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
         }
       } catch (err: any) {
         toast.error(err instanceof Error ? err.message : "No se pudo guardar el interés.");
-        return;
+        return false;
       }
     }
 
@@ -416,6 +419,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
     }
     setInterestEditor(null);
     toast.success(interestEditor?.mode === "edit" ? "Interés actualizado" : "Interés agregado");
+    return true;
   }
 
   async function handleDeleteInterest() {
@@ -1107,6 +1111,17 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
 
             <LeadPortfolioPanel lead={lead} agentName={assignedAgent?.name} followUps={leadFollowUpItems} onRenew={() => setFollowUpEditorOpen(true)} onBadge={setPortfolioBadge} addRef={addToPortfolio} onAddState={setPortfolioAdd} />
           </div>
+
+          {!isMockDataMode && !readOnlyProfile && interests.length === 0 && (
+            <LeadProjectSuggestion
+              key={`${lead.id}:${lead.name}`}
+              leadId={lead.id}
+              onAssign={(projectId) => handleSaveInterest(createLeadInterest(lead.companyId, {
+                projectId,
+                category: projectInterestCategory(allProjects.find((project) => project.id === projectId)),
+              }))}
+            />
+          )}
 
           <div
             role="tablist"

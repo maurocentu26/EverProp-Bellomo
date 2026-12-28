@@ -106,6 +106,10 @@ final class BackfillLeadInterestsFromName extends Command
         if ($projectId === null) {
             return [$id, $name, $match['project'], $name, $match['ambiguous'] ? 'AMBIGUO' : 'SIN_COINCIDENCIA'];
         }
+        // EVP-336: un asesor ya respondió que ese no es el proyecto de interés.
+        if ($interests->projectSuggestionDismissed($tenantId, $leadId)) {
+            return [$id, $name, $match['project'], $name, 'AMBIGUO'];
+        }
         // El nombre del contacto es compartido por todas sus oportunidades. La ficha no indica a cuál correspondía el texto.
         if ($maskedName !== $name || DB::table('leads')->where('tenant_id', $tenantId)->where('contact_id', $lead->contact_id)
             ->where('id', '<>', $leadId)->whereNull('deleted_at')->exists()) {

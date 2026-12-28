@@ -49,14 +49,51 @@ final class LeadInterestController extends Controller
         abort_unless($user instanceof User && (new LeadAccessPolicy)->viewAny($user, $tenantId) && $user->role() !== RoleCode::READ_ONLY, 403);
         $name = (string) $request->validate(['name' => 'required|string|max:200'])['name'];
 
+        return response()->json(['data' => $this->projectsMentioned($user, $name)]);
+    }
+
+    /**
+     * EVP-336: projects the name of an existing lead mentions. Empty once someone answered "No" or the lead ever had an
+     * interest or a linked unit, removed ones included, so a rejected project never comes back.
+     */
+    public function leadProjectSuggestions(Request $request, string $leadPublicId): JsonResponse
+    {
+        [$tenantId, $actor, $lead] = $this->writableLead($request, $leadPublicId);
+        $ofLead = ['tenant_id' => $tenantId, 'lead_id' => $lead->id];
+        $settled = $this->interests->projectSuggestionDismissed($tenantId, (int) $lead->id)
+            || DB::table('lead_interests')->where($ofLead)->exists() || DB::table('lead_properties')->where($ofLead)->exists();
+        // Same name the sheet shows: the lead title stands in for a contact without one.
+        $name = fn (): string => (string) (DB::table('contacts')->where('tenant_id', $tenantId)->where('id', $lead->contact_id)->value('display_name') ?: $lead->title);
+
+        return response()->json(['data' => $settled ? [] : $this->projectsMentioned($actor, $name())]);
+    }
+
+    /** EVP-336: "No" in the lead sheet. The audit entry is the record itself: it hides the suggestion for every user. */
+    public function dismissProjectSuggestions(Request $request, string $leadPublicId): JsonResponse
+    {
+        [$tenantId, $actor, $lead] = $this->writableLead($request, $leadPublicId);
+        if (! $this->interests->projectSuggestionDismissed($tenantId, (int) $lead->id)) {
+            DB::table('audit_logs')->insert([
+                'tenant_id' => $tenantId, 'actor_type' => 'USER', 'actor_user_id' => $actor->id,
+                'action_code' => LeadInterests::SUGGESTION_DISMISSED, 'entity_type' => 'LEAD', 'entity_id' => $lead->id,
+                'occurred_at' => Carbon::now('UTC'),
+            ]);
+        }
+
+        return response()->json(['status' => 'ok']);
+    }
+
+    /** @return list<array{project_id: string, project_name: string, proposed_name: string}> */
+    private function projectsMentioned(User $user, string $name): array
+    {
         $projects = $this->inventoryAccess->scopeProjects(Project::query(), $user)->orderBy('projects.id')
             ->get(['projects.id', 'projects.public_id', 'projects.name']);
         $publicIds = $projects->pluck('public_id', 'id');
 
-        return response()->json(['data' => array_map(static fn (array $candidate): array => [
+        return array_map(static fn (array $candidate): array => [
             'project_id' => $publicIds[$candidate['projectId']], 'project_name' => $candidate['project'],
             'proposed_name' => $candidate['proposedName'],
-        ], (new LeadNameProjectMatcher($projects))->candidates($name))]);
+        ], (new LeadNameProjectMatcher($projects))->candidates($name));
     }
 
     public function store(Request $request, string $leadPublicId): JsonResponse

@@ -53,6 +53,7 @@ import {
   attachEverpropLeadProperty,
   createEverpropLead,
   createEverpropLeadInterest,
+  dismissEverpropLeadProjectSuggestions,
   loadEverpropCatalog,
   loadEverpropLeadById,
   loadEverpropLeadNameProjectSuggestions,
@@ -61,7 +62,7 @@ import {
   LEAD_VERSION_CONFLICT_MESSAGE,
   updateEverpropLead,
 } from "@/lib/everprop-api";
-import { createLeadInterest, isProjectUnit } from "@/lib/lead-interests";
+import { createLeadInterest, isProjectUnit, projectInterestCategory } from "@/lib/lead-interests";
 import { cleanProfile, mapApiProfile, profileHasData, validateProfile, type LeadExtendedProfile } from "@/lib/lead-extended-profile";
 import { LeadExtendedProfileSection } from "@/components/admin/LeadExtendedProfileSection";
 import { createNotification } from "@/lib/notifications";
@@ -484,8 +485,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
     : null;
 
   const applyNameSuggestion = (item: LeadNameProjectSuggestion) => {
-    const type = allProjects.find((project) => project.id === item.projectId)?.type;
-    const category: AssetCategory | null = type === "land_development" ? "loteo" : type === "building" ? "edificio" : type === "commercial" ? "comercial" : null;
+    const category = projectInterestCategory(allProjects.find((project) => project.id === item.projectId));
     if (category) setSelectedCategory(category);
     handleProjectSelect(item.projectId);
     if (stripProjectFromName && item.proposedName.trim().length >= 2) {
@@ -707,6 +707,9 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
             operation: "SALE",
             category: selectedCategory || null,
           });
+        } else if (!created.duplicate && dismissedName.current && dismissedName.current === nextLead.name.trim()) {
+          // EVP-336: "No" here also counts in the lead sheet. If it fails, the sheet just asks once more.
+          await dismissEverpropLeadProjectSuggestions(created.id).catch(() => undefined);
         }
         if (created.duplicate) {
           // EVP-232: say whose portfolio protects this client before opening the existing lead.

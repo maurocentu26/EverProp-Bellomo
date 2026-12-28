@@ -823,10 +823,20 @@ export type LeadNameProjectSuggestion = { projectId: string; projectName: string
 
 /** EVP-336: projects the typed lead name mentions, for the advisor to confirm. POST keeps the name out of URLs. */
 export async function loadEverpropLeadNameProjectSuggestions(name: string): Promise<LeadNameProjectSuggestion[]> {
-  const response = await apiFetch<{ data: Array<{ project_id: string; project_name: string; proposed_name: string }> }>(
-    "/api/v1/admin/lead-name-project-suggestions",
-    { method: "POST", body: JSON.stringify({ name }) },
-  );
+  return fetchProjectSuggestions("/api/v1/admin/lead-name-project-suggestions", { method: "POST", body: JSON.stringify({ name }) });
+}
+
+/** EVP-336: same suggestion for an existing lead; empty once it was dismissed or the lead ever had an interest. */
+export async function loadEverpropLeadProjectSuggestions(leadPublicId: string): Promise<LeadNameProjectSuggestion[]> {
+  return fetchProjectSuggestions(`/api/v1/admin/leads/${leadPublicId}/project-suggestions`);
+}
+
+export async function dismissEverpropLeadProjectSuggestions(leadPublicId: string): Promise<void> {
+  await apiFetch(`/api/v1/admin/leads/${leadPublicId}/project-suggestions`, { method: "DELETE" });
+}
+
+async function fetchProjectSuggestions(path: string, init?: RequestInit): Promise<LeadNameProjectSuggestion[]> {
+  const response = await apiFetch<{ data: Array<{ project_id: string; project_name: string; proposed_name: string }> }>(path, init);
   return response.data.map((item) => ({ projectId: item.project_id, projectName: item.project_name, proposedName: item.proposed_name }));
 }
 

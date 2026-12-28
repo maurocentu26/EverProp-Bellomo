@@ -13,6 +13,15 @@ use Illuminate\Support\Str;
  */
 final class LeadInterests
 {
+    public const SUGGESTION_DISMISSED = 'LEAD_PROJECT_SUGGESTION_DISMISSED';
+
+    /** EVP-336: someone answered "No" to the project this lead's name mentions; the audit entry is the record itself. */
+    public function projectSuggestionDismissed(int $tenantId, int $leadId): bool
+    {
+        return DB::table('audit_logs')->where('tenant_id', $tenantId)->where('entity_type', 'LEAD')->where('entity_id', $leadId)
+            ->where('action_code', self::SUGGESTION_DISMISSED)->exists();
+    }
+
     /** @param array<string, mixed> $attributes Validated references and interest fields. */
     public function create(int $tenantId, int $leadId, array $attributes): int
     {

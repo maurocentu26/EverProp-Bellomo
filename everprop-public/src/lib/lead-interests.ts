@@ -3,6 +3,7 @@ import {
   type Lead,
   type LeadInterest,
   type LeadInterestCategory,
+  type Project,
   type Property,
 } from "@/data/admin-sample";
 
@@ -26,6 +27,10 @@ function unique(values: Array<string | undefined>) {
 
 function findProperty(properties: Property[], id: string | undefined) {
   return id ? properties.find((property) => property.id === id) : undefined;
+}
+
+export function projectInterestCategory(project: Project | undefined): LeadInterestCategory | undefined {
+  return project ? ({ land_development: "loteo", building: "edificio", commercial: "comercial" } as const)[project.type] : undefined;
 }
 
 export function isProjectUnit(property: Property | undefined) {
