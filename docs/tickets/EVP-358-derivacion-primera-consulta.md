@@ -42,6 +42,7 @@ Stack Docker aislado (`everprop-evp358`, MySQL 8.4 y Redis propios), 28/12/2026,
 - Aislamiento: el test nuevo falla si se quita el filtro de tenant y visibilidad de `addressPlaces`, y pasa con el código real.
 - Revisión `llm-security-reviewer`: tres pasadas. Las dos primeras bloquearon (superficies invertidas o de otro proyecto, montos y teléfonos pegados al nombre, argumento de búsqueda usado como evidencia); sus casos quedaron como tests. La tercera aprobó con observaciones; su hallazgo medio se corrigió después y no tuvo una cuarta pasada.
 - Revisión `tenant-isolation-reviewer`: sin fuga entre inmobiliarias. Sus dos hallazgos medios (proyectos homónimos u ocultos, y tests faltantes) se corrigieron después de la revisión.
+- El primer CI del PR #324 falló en `composer audit`, antes de los tests, por un aviso publicado ese mismo día (`league/commonmark` < 2.12.0, GHSA-5gh6-chcf-gvwv). Se actualizó solo ese paquete a 2.12.0; pasan los tests de correos y avisos, los del guard y PHPStan.
 
 ## 5. Pendientes y riesgos
 
