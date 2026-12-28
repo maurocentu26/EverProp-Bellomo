@@ -911,6 +911,55 @@ final class OutputGuardTest extends TestCase
         $this->assertContains('UNSUPPORTED_AVAILABILITY', $check('En Valle Verde hay lotes disponibles de 300 a 412,5 m².'));
     }
 
+    /** EVP-358: how gemini-3.1-flash-lite lists several projects, with staging's names and surfaces. */
+    public function test_lists_of_several_projects_pass_and_their_figures_stay_with_each_one(): void
+    {
+        $row = fn (string $project, string $min, string $max, string $place): array => ['project' => $project, 'city' => 'SAN SALVADOR DE JUJUY',
+            'neighborhood' => $place, 'category' => 'LOT', 'area_m2_min' => $min, 'area_m2_max' => $max, 'summary_only' => true];
+        $facts = [$row('Valle Verde', '300.00', '412.00', 'ALTO COMEDERO'), $row('La Arbolada 1', '296.00', '1129.36', 'SGTO CABRAL - ALTO COMEDERO'),
+            $row('Los Cardinales', '296.00', '577.85', 'SGTO CABRAL - ALTO COMEDERO')];
+        $check = fn (string $reply): array => (new OutputGuard)->check($reply, [], [], visitorMessages: ['loteos en alto comedero'], facts: $facts,
+            inventoryChecked: true, locations: ['SAN SALVADOR DE JUJUY', 'ALTO COMEDERO', 'SGTO CABRAL - ALTO COMEDERO', 'EL CARMEN']);
+
+        foreach ([
+            'En la zona de Alto Comedero tenemos los siguientes loteos: Valle Verde, con lotes de 300 a 412 m²; La Arbolada 1, con lotes de 296 a 1129,36 m²; y Los Cardinales, con lotes de 296 a 577,85 m².',
+            'También hay opciones en La Arbolada 1, con lotes de 296 a 1.129,36 m², y en Los Cardinales, con lotes de 296 a 577,85 m².',
+            'El proyecto La Arbolada 1 dispone de lotes de 296 a 1129,36 m², mientras que Valle Verde ofrece terrenos de 300 a 412 m².',
+            'En la zona de Sargento Cabral y Alto Comedero, La Arbolada 1 tiene lotes de 296 a 1129,36 m² y Los Cardinales tiene lotes de 296 a 577,85 m².',
+            'Tenemos tres proyectos en Alto Comedero: Valle Verde, La Arbolada 1 y Los Cardinales.',
+            'En el catálogo figuran lotes en Valle Verde (de 300 a 412 m²), La Arbolada 1 (de 296 a 1129,36 m²) y Los Cardinales (de 296 a 577,85 m²). ¿De cuál querés que te cuente más?',
+        ] as $reply) {
+            $this->assertSame([], $check($reply), $reply);
+        }
+        foreach ([
+            'Tenemos los siguientes loteos: Valle Verde, con lotes de 296 a 577,85 m²; y Los Cardinales, con lotes de 300 a 412 m².' => 'swapped',
+            'La Arbolada 1 dispone de lotes de 296 a 1129,36 m², mientras que Mirador ofrece terrenos de 300 a 412 m².' => 'a project nobody returned',
+            'Tenemos cinco proyectos en Alto Comedero: Valle Verde, La Arbolada 1 y Los Cardinales.' => 'another count',
+            'Tenemos tres lotes: Valle Verde, La Arbolada 1 y Los Cardinales.' => 'a count of units (EVP-200)',
+            'Tenemos solo tres proyectos: Valle Verde, La Arbolada 1 y Los Cardinales.' => 'nothing says there are no more',
+            'Hay tres proyectos por manzana: Valle Verde, La Arbolada 1 y Los Cardinales.' => 'the number counts something else',
+            'Tenemos 3 proyectos nuevos.' => 'a count with no names',
+            'Valle Verde dispone de lotes de 300 a 1.412 m².' => 'another maximum',
+            // Security review of the second part of EVP-358.
+            'En Sargento Cabral, Valle Verde tiene lotes de 300 a 412 m².' => 'the place of another project',
+            'Valle Verde ofrece lotes de 300 a 412 m², y en Sargento Cabral van de 300 a 412 m².' => 'the figure said of another place',
+            'Valle Verde ofrece lotes de 300 a 412 m², mientras que en San Salvador de Jujuy hay lotes de 300 a 412 m².' => 'the figure said of another place',
+            'Tenemos únicamente tres proyectos: Valle Verde, La Arbolada 1 y Los Cardinales.' => 'nothing says there are no more',
+            'En total tenemos tres proyectos: Valle Verde, La Arbolada 1 y Los Cardinales.' => 'nothing says there are no more',
+            'Hoy tenemos dos proyectos: Valle Verde y Los Cardinales.' => 'the search returned three',
+            'Hay 3 barrios: Valle Verde, Mirador, Los Cardinales y La Arbolada 1.' => 'a project nobody returned',
+            'Hay 1 lote en La Arbolada 1.' => 'the number of the name counts units (EVP-200)',
+            'Valle Verde ofrece lotes comerciales de 300 a 412 m².' => 'a use the catalogue does not say',
+        ] as $reply => $why) {
+            $this->assertContains('UNSUPPORTED_FACT', $check($reply), $why.': '.$reply);
+        }
+
+        $names = ['Valle Verde', 'Loteo San Pablo', 'Galería Norte 1', 'Galería Norte 10'];
+        $this->assertSame(['Loteo San Pablo', 'Valle Verde'], (new OutputGuard)->namedProjects('¿Y en San Pablo o valle verde?', $names));
+        $this->assertSame(['Galería Norte 10'], (new OutputGuard)->namedProjects('contame de galeria norte 10', $names));
+        $this->assertSame([], (new OutputGuard)->namedProjects('un valle muy verde', $names));
+    }
+
     public function test_project_surface_accepts_only_its_reported_bounds(): void
     {
         $facts = [
