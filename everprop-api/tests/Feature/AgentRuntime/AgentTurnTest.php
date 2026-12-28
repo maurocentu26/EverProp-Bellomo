@@ -2576,9 +2576,9 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('AI_ACTIVE', $this->state($f3)->control_state);
     }
 
-    public function test_discarded_catalog_reply_becomes_the_servers_overview_once_and_never_for_other_violations(): void
+    public function test_discarded_catalog_reply_becomes_the_servers_overview_and_never_for_other_violations(): void
     {
-        $overview = '/^En el catálogo figuran .+\. ¿De cuál querés que te cuente más\?$/u';
+        $overview = '/^En el catálogo figuran .+\. ¿(?:De cuál querés que te cuente más|Qué más querés saber)\?$/u';
         $search = ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']);
 
         // The first question of a visitor never ends in a handoff because the model wrote an unbacked figure.
@@ -2595,7 +2595,7 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
         $this->assertStringNotContainsString('Barrio Ajeno', $reply, 'another tenant');
 
-        // Twice in a row the overview would not be answering: a person takes it.
+        // The same overview twice would not be answering: a person takes it.
         $this->llm([$search, ScriptedLlm::text('Son lotes de 888 m².')]);
         $this->visitorSays($f, '¿y cuánto miden?');
         $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
@@ -2682,6 +2682,117 @@ final class AgentTurnTest extends TestCase
         $this->assertSame('WAITING_HUMAN', $this->state($i)->control_state);
     }
 
+    /** EVP-358: "¿y de qué tamaño son?" answered from the conversation, without searching, is read again from the catalogue. */
+    public function test_a_follow_up_answered_without_searching_is_checked_against_the_live_catalogue(): void
+    {
+        $lots = function (array $f, string $name, string $publicId, bool $visible = true): int {
+            $tenantId = (int) DB::table('properties')->where('public_id', $publicId)->value('tenant_id');
+            $id = (int) DB::table('projects')->insertGetId(['tenant_id' => $tenantId, 'public_id' => (string) Str::uuid(), 'name' => $name,
+                'project_type' => 'LAND_DEVELOPMENT', 'status' => 'UNDER_CONSTRUCTION', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+            DB::table('project_landing')->insert(['tenant_id' => $tenantId, 'project_id' => $id, 'slug' => 'evp358-'.$id, 'is_visible' => $visible, 'content' => '{}']);
+            DB::table('properties')->where('public_id', $publicId)->update(['project_id' => $id, 'category' => 'LOT', 'operation' => 'SALE', 'area_m2' => '300.00']);
+
+            return $id;
+        };
+        $bigger = fn (array $f): int => DB::table('properties')->where('public_id', $f['no_price'])->update([
+            'project_id' => DB::table('properties')->where('public_id', $f['priced'])->value('project_id'), 'category' => 'LOT', 'operation' => 'SALE', 'area_m2' => '412.50']);
+        $search = ScriptedLlm::tool('buscar_propiedades', ['project' => 'Valle Sintético']);
+
+        $f = $this->fixture();
+        $lots($f, 'Valle Sintético', $f['priced']);
+        $bigger($f);
+        $llm = $this->llm([$search, ScriptedLlm::text('Valle Sintético cuenta con lotes de 300 a 412,5 m².')]);
+        $this->visitorSays($f, 'contame de Valle Sintético');
+        $this->assertSame('Valle Sintético cuenta con lotes de 300 a 412,5 m².', last($this->visible($f)));
+        $seen = (string) json_encode($llm->calls[1]['messages'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('412,5', $seen);
+        $this->assertStringNotContainsString('300.00', $seen, 'the model copies what it reads');
+
+        // The reply names the project: the same text goes out, with one model call.
+        $llm = $this->llm([ScriptedLlm::text('Los lotes de Valle Sintético van de 300 a 412,5 m².')]);
+        $this->visitorSays($f, 'y de que tamaño son los lotes?');
+        $this->assertSame('Los lotes de Valle Sintético van de 300 a 412,5 m².', last($this->visible($f)), json_encode($this->trace($f), JSON_THROW_ON_ERROR));
+        $this->assertCount(1, $llm->calls);
+        $this->assertSame(['CATALOG_LOOKUP'], $this->trace($f)['adjusted']);
+        $this->assertSame([], $this->trace($f)['guard']);
+
+        // It does not name it, or the figure is wrong: the server says it, about the project of the previous reply.
+        $this->llm([ScriptedLlm::text('Los lotes son de 777 m².')]);
+        $this->visitorSays($f, '¿seguro?');
+        $this->assertSame('En el catálogo figuran lotes en Valle Sintético (de 300 a 412,5 m²). ¿Qué más querés saber?', last($this->visible($f)));
+        $this->assertSame(['CATALOG_LOOKUP', 'CATALOG_OVERVIEW'], $this->trace($f)['adjusted']);
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        // The same answer twice is no answer: a person takes it.
+        $this->llm([ScriptedLlm::text('Los lotes son de 888 m².')]);
+        $this->visitorSays($f, 'no entiendo');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+
+        // Read live: a surface that changed since the previous reply is not repeated.
+        $g = $this->fixture();
+        $lots($g, 'Valle Sintético', $g['priced']);
+        $bigger($g);
+        $this->llm([$search, ScriptedLlm::text('Valle Sintético cuenta con lotes de 300 a 412,5 m².')]);
+        $this->visitorSays($g, 'contame de Valle Sintético');
+        DB::table('properties')->where('public_id', $g['no_price'])->update(['area_m2' => '350.00']);
+        $this->llm([ScriptedLlm::text('Los lotes de Valle Sintético van de 300 a 412,5 m².')]);
+        $this->visitorSays($g, 'y de que tamaño son los lotes?');
+        $this->assertStringContainsString('(de 300 a 350 m²)', last($this->visible($g)));
+
+        // Never a hidden project nor another tenant's, and any other violation still hands off.
+        foreach ([['Oculto Sintético', 'priced', false], ['Ajeno Sintético', 'foreign', true]] as [$name, $which, $visible]) {
+            $h = $this->fixture();
+            $lots($h, $name, $h[$which], $visible);
+            $this->llm([ScriptedLlm::text("Los lotes de {$name} van desde 300 m².")]);
+            $this->visitorSays($h, "que tamaño tienen los lotes de {$name}?");
+            $this->assertSame('WAITING_HUMAN', $this->state($h)->control_state, $name);
+            $this->assertStringNotContainsString($name, last($this->visible($h)));
+            $this->assertSame(['UNSUPPORTED_FACT'], $this->trace($h)['guard'], $name);
+            $this->assertNotContains('CATALOG_LOOKUP', $this->trace($h)['adjusted'] ?? [], $name);
+        }
+        // Nor the surfaces of a project of the same name: another tenant's, or a hidden one of this tenant.
+        foreach (['foreign' => true, 'sold' => false] as $which => $visible) {
+            $h = $this->fixture();
+            $lots($h, 'Valle Sintético', $h['priced']);
+            $bigger($h);
+            $lots($h, 'Valle Sintético', $h[$which], $visible);
+            DB::table('properties')->where('public_id', $h[$which])->update(['area_m2' => '900.00', 'status' => 'AVAILABLE']);
+            $this->llm([ScriptedLlm::text('Los lotes de Valle Sintético van de 300 a 900 m².')]);
+            $this->visitorSays($h, 'y los lotes de Valle Sintético?');
+            $this->assertSame('En el catálogo figuran lotes en Valle Sintético (de 300 a 412,5 m²). ¿Qué más querés saber?', last($this->visible($h)), $which);
+        }
+        // Nor, on the web, a project that has no landing.
+        $h = $this->fixture();
+        DB::table('project_landing')->where('project_id', $lots($h, 'Valle Sintético', $h['priced']))->delete();
+        $this->llm([ScriptedLlm::text('Los lotes de Valle Sintético van desde 300 m².')]);
+        $this->visitorSays($h, 'y los lotes de Valle Sintético?');
+        $this->assertSame('WAITING_HUMAN', $this->state($h)->control_state);
+        $this->assertNotContains('CATALOG_LOOKUP', $this->trace($h)['adjusted'] ?? []);
+        // "Te paso con un asesor" without the tool: nobody was told, so it keeps handing off; an offer is no promise.
+        foreach (['Los lotes de Valle Sintético son desde 300 m². Te paso con un asesor.', 'Le aviso a un asesor. Los lotes de Valle Sintético van desde 300 m².',
+            'Los lotes de Valle Sintético van desde 300 m². Un asesor te va a llamar.', 'Los lotes de Valle Sintético van desde 300 m² y cuestan USD 25.000.', 'Quedan lotes disponibles en Valle Sintético desde 300 m².'] as $blocked) {
+            $i = $this->fixture();
+            $lots($i, 'Valle Sintético', $i['priced']);
+            $this->llm([ScriptedLlm::text($blocked)]);
+            $this->visitorSays($i, 'y los lotes de Valle Sintético?');
+            $this->assertSame('WAITING_HUMAN', $this->state($i)->control_state, $blocked);
+        }
+        // Two overviews in a row at most, even when each one is about another project.
+        $m = $this->fixture();
+        $lots($m, 'Valle Sintético', $m['priced']);
+        $lots($m, 'Loma Sintética', $m['no_price']);
+        foreach (['Valle Sintético' => 'AI_ACTIVE', 'Loma Sintética' => 'AI_ACTIVE', 'Valle Sintético ' => 'WAITING_HUMAN'] as $name => $state) {
+            $this->llm([ScriptedLlm::text('Los lotes de '.trim($name).' son de 777 m².')]);
+            $this->visitorSays($m, 'y los lotes de '.trim($name).'?');
+            $this->assertSame($state, $this->state($m)->control_state, $name.json_encode($this->trace($m), JSON_THROW_ON_ERROR));
+        }
+        $offer = 'En Valle Sintético hay lotes desde 300 m². ¿Querés que un asesor te contacte?';
+        $j = $this->fixture();
+        $lots($j, 'Valle Sintético', $j['priced']);
+        $this->llm([ScriptedLlm::text($offer)]);
+        $this->visitorSays($j, 'y los lotes de Valle Sintético?');
+        $this->assertSame($offer, last($this->visible($j)), json_encode($this->trace($j), JSON_THROW_ON_ERROR));
+    }
+
     public function test_open_catalog_inquiry_shows_all_projects_and_zones_without_unit_codes_and_passes_output_guard(): void
     {
         $f = $this->fixture();
@@ -2745,8 +2856,8 @@ final class AgentTurnTest extends TestCase
                 $this->assertSame(['Huasi Sintético'], array_values(array_unique(array_column($data['items'], 'project'))));
                 $this->assertSame(['Colinas Sintético', 'Huasi Sintético', 'Yala'], array_column($data['projects'], 'project'));
                 $this->assertContains('Alto Padilla', array_column($data['zones'], 'neighborhood'));
-                $this->assertSame('300.00', $data['projects'][0]['area_m2_min']);
-                $this->assertSame('412.00', $data['projects'][0]['area_m2_max']);
+                $this->assertSame('300', $data['projects'][0]['area_m2_min']);
+                $this->assertSame('412', $data['projects'][0]['area_m2_max']);
                 $this->assertStringNotContainsString('73-AP1-', json_encode($data, JSON_THROW_ON_ERROR));
 
                 return ScriptedLlm::text($reply)($request);
