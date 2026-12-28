@@ -170,4 +170,4 @@ Evento y auditoría `CONVERSATION_REOPENED` se escriben junto a la transición: 
 
 **Búsqueda.** `KnowledgeService::search()` suma `financing: bool` a cada fragmento. Vale `true` si el documento está marcado `financing_general` o su proyecto vivo tiene el permiso. También suma `project_id` (id interno), para que el coordinador use solo fuentes de proyectos autorizados y, en el chat web, visibles.
 
-**Respaldo en la salida.** `OutputGuard::check(..., financingAllowed, financingKnowledge)`: con el permiso encendido, solo `financingKnowledge` respalda montos y términos comerciales. El precio y la disponibilidad de una unidad siguen bloqueados (EVP-200).
+**Respaldo en la salida.** `OutputGuard::check(..., financingAllowed, financingKnowledge)`: con el permiso encendido, solo `financingKnowledge` respalda montos y términos comerciales. El precio y la disponibilidad de una unidad siguen bloqueados (EVP-200). `addressPlaces` (EVP-358) son los lugares del tenant que figuran como parte completa de la dirección guardada de un proyecto devuelto en el turno: respaldan solo una ubicación.
