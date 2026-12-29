@@ -799,6 +799,12 @@ html[data-panel-text-size="grande"] .mi-day { --day-text: var(--panel-body); }
 .lead-rail-heading { font-size: var(--panel-h3); font-weight: 700; color: var(--panel-ink-primary); }
 .lead-meta-label { font-size: var(--panel-meta); }
 .lead-essential-body { font-size: var(--panel-body-sm); }
+.leads-workspace .lead-essential-body > section { border-radius: 0; }
+.lead-contact-row { display: flex; align-items: center; gap: 12px; min-height: var(--panel-icon-btn-size); }
+/* EVP-362: etiqueta sobre valor. Hasta dos columnas; baja a una si no entran 7.5em. */
+.lead-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7.5em, 50% - 16px)), 1fr)); gap: 12px 16px; }
+.lead-facts dt { font-size: var(--panel-meta); color: var(--panel-ink-secondary); }
+.lead-facts dd { font-weight: 700; color: var(--panel-ink-primary); }
 .lead-icon-action {
   display: inline-flex;
   align-items: center;

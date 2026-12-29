@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/** EVP-360: reels of the landing's promotion pop-up. */
+/** EVP-360: videos and images of the landing's promotion pop-up. */
 final class LandingPromotionTest extends TestCase
 {
     use DatabaseTransactions;
@@ -56,10 +56,10 @@ final class LandingPromotionTest extends TestCase
         return $url;
     }
 
-    /** @return array{project_public_id: string, video_url: string, is_active: bool} */
+    /** @return array{project_public_id: string, media_url: string, is_active: bool} */
     private function reel(object $project, string $url, bool $active = true): array
     {
-        return ['project_public_id' => $project->public_id, 'video_url' => $url, 'is_active' => $active];
+        return ['project_public_id' => $project->public_id, 'media_url' => $url, 'is_active' => $active];
     }
 
     public function test_list_is_saved_whole_in_order_and_only_active_visible_reels_are_public(): void
@@ -73,7 +73,7 @@ final class LandingPromotionTest extends TestCase
         $this->putJson(self::ADMIN, ['promotions' => [$this->reel($b, $videoB), $this->reel($hidden, $videoHidden), $this->reel($a, $videoA)]])
             ->assertOk()->assertJsonCount(3, 'data')->assertJsonPath('data.0', [
                 'project_public_id' => $b->public_id, 'project_name' => 'Web loteo-b', 'project_visible' => true,
-                'video_url' => $videoB, 'is_active' => true,
+                'media_url' => $videoB, 'media_type' => 'video', 'is_active' => true,
             ])->assertJsonPath('data.1.project_visible', false);
         $public = $this->getJson(self::PUBLIC)->assertOk()->assertExactJson(['schema_version' => '1.0', 'data' => [
             ['project_slug' => 'loteo-b', 'video_url' => $videoB], ['project_slug' => 'loteo-a', 'video_url' => $videoA],
@@ -89,24 +89,38 @@ final class LandingPromotionTest extends TestCase
         $this->putJson(self::ADMIN, ['promotions' => []])->assertOk()->assertExactJson(['data' => []]);
     }
 
+    public function test_images_share_the_list_with_videos_and_are_published_apart(): void
+    {
+        $tenant = $this->identity();
+        [$a, $b] = [$this->project($tenant, 'loteo-a'), $this->project($tenant, 'loteo-b')];
+        [$image, $video] = [$this->asset($a, 'placa.webp', 'image/webp'), $this->asset($b, 'b.mp4')];
+
+        $this->putJson(self::ADMIN, ['promotions' => [$this->reel($a, $image), $this->reel($b, $video)]])->assertOk()
+            ->assertJsonPath('data.0.media_type', 'image')->assertJsonPath('data.0.media_url', $image)->assertJsonPath('data.1.media_type', 'video');
+        $this->getJson(self::PUBLIC)->assertOk()->assertExactJson(['schema_version' => '1.0', 'data' => [
+            ['project_slug' => 'loteo-a', 'image_url' => $image], ['project_slug' => 'loteo-b', 'video_url' => $video],
+        ]]);
+        $this->deleteJson('/api/v1/admin/projects/'.$a->public_id.'/landing/media', ['url' => $image])->assertUnprocessable()->assertJsonValidationErrors('url');
+    }
+
     public function test_more_than_three_and_invalid_reels_change_nothing(): void
     {
         $tenant = $this->identity();
         $project = $this->project($tenant, 'loteo-a');
         $other = $this->project($tenant, 'loteo-b');
         $urls = array_map(fn (int $n): string => $this->asset($project, "reel-{$n}.mp4"), [1, 2, 3, 4]);
-        $image = $this->asset($project, 'foto.jpg', 'image/jpeg');
+        $pdf = $this->asset($project, 'plano.pdf', 'application/pdf');
         $this->putJson(self::ADMIN, ['promotions' => [$this->reel($project, $urls[0])]])->assertOk();
 
         $this->putJson(self::ADMIN, ['promotions' => array_map(fn (string $url): array => $this->reel($project, $url), $urls)])
             ->assertUnprocessable()->assertJsonValidationErrors(['promotions' => 'hasta 3']);
         $this->putJson(self::ADMIN, ['promotions' => [$this->reel($project, $urls[0]), $this->reel($project, $urls[0])]])
-            ->assertUnprocessable()->assertJsonValidationErrors('promotions.0.video_url');
-        foreach ([$this->reel($project, $image), $this->reel($other, $urls[1]), $this->reel($project, ProjectLanding::ASSET_PREFIX.'no-registrado.mp4')] as $bad) {
-            $this->putJson(self::ADMIN, ['promotions' => [$bad]])->assertUnprocessable()->assertJsonValidationErrors('promotions.0.video_url');
+            ->assertUnprocessable()->assertJsonValidationErrors('promotions.0.media_url');
+        foreach ([$this->reel($project, $pdf), $this->reel($other, $urls[1]), $this->reel($project, ProjectLanding::ASSET_PREFIX.'no-registrado.mp4')] as $bad) {
+            $this->putJson(self::ADMIN, ['promotions' => [$bad]])->assertUnprocessable()->assertJsonValidationErrors('promotions.0.media_url');
         }
         $this->putJson(self::ADMIN, [])->assertUnprocessable()->assertJsonValidationErrors('promotions');
-        $this->getJson(self::ADMIN)->assertJsonCount(1, 'data')->assertJsonPath('data.0.video_url', $urls[0]);
+        $this->getJson(self::ADMIN)->assertJsonCount(1, 'data')->assertJsonPath('data.0.media_url', $urls[0]);
 
         // The database holds the limit too.
         $this->expectException(QueryException::class);
@@ -149,7 +163,7 @@ final class LandingPromotionTest extends TestCase
             'visibility_mode' => 'SCOPED', 'can_manage_inventory' => true, 'can_manage_prices' => false, 'can_view_prices' => true]);
         DB::table('user_inventory_scopes')->insert(['tenant_id' => $tenant->id, 'user_id' => auth()->id(), 'scope_type' => 'PROJECT',
             'project_id' => $a->id, 'can_view' => true, 'can_edit' => true]);
-        $this->getJson(self::ADMIN)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.video_url', $videoA);
+        $this->getJson(self::ADMIN)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.media_url', $videoA);
         $this->putJson(self::ADMIN, ['promotions' => [$this->reel($a, $videoA)]])->assertForbidden();
         $this->assertSame(2, DB::table('landing_promotions')->where('tenant_id', $tenant->id)->count());
 

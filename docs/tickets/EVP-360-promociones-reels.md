@@ -51,3 +51,15 @@ Stack Docker aislado `everprop-evp360`, con baseline y todos los forwards import
 - **Solo MP4:** un `.mov` directo del iPhone se rechaza con un mensaje; el reel descargado de Instagram ya es MP4.
 - Quitar una promoción no borra el archivo de R2: queda en los archivos del proyecto.
 - `scripts/copy-staging-catalog.ps1` no copia promociones. Si la base local tiene alguna, la copia se cancela sin cambiar nada, igual que con las demás FK.
+
+## 6. Placas (imágenes) en la misma sección
+Rama `ticket/EVP-360-placas`, desde `develop` (`3e636b9d`).
+
+- **Pedido:** que Promociones acepte también placas verticales (1080 × 1920 recomendado, se ajustan a otra medida), en el mismo emergente y con el mismo botón al proyecto.
+- **Sin cambio de esquema:** la promoción ya apunta a un archivo aprobado de `project_landing_assets`, que guarda su `mime_type`. El máximo sigue siendo 3, sumando videos y placas.
+- **API:** `PUT /admin/web/promotions` acepta un MP4 o una imagen del proyecto; un PDF se rechaza. En las rutas de administración `video_url` pasa a `media_url`, y la respuesta suma `media_type` (`video` o `image`). El panel es el único consumidor.
+- **Lectura pública:** los videos siguen como `{ project_slug, video_url }`; las placas salen como `{ project_slug, image_url }`.
+- **Panel:** el mismo formulario acepta MP4 de hasta 100 MB o JPEG, PNG o WebP de hasta 15 MB.
+- **Orden de despliegue:** la API y el panel se publican juntos. La landing publicada antes de este cambio rechaza la lista entera si trae una placa, así que hay que actualizarla **antes** de cargar la primera.
+- **Verificación:** suite de la API: 692 unitarias y 885 Feature aprobadas, 2 omitidas y ninguna falla; PHPStan y Pint sin errores. Panel: 353 de 354 tests (el mismo `exceljs` faltante). Navegador, con API simulada: alta de placa vertical y cuadrada, rechazo de otro formato, orden y límite de 3 mezclando video, en escritorio y celular.
+- **No probado:** la subida real de una imagen desde esta pantalla a R2.

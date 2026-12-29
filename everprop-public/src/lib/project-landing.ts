@@ -182,8 +182,10 @@ const materialRule: UploadRule = {
   types: ["image/jpeg", "image/png", "image/webp", "image/avif", "application/pdf"], maxMb: 15,
   error: "Elegí una imagen JPEG, PNG, WebP, AVIF o un PDF de hasta 15 MB.", timeoutMs: 120_000,
 };
-/** EVP-360: videos de Promociones. El enlace de subida de la API vence a los 15 minutos. */
-export const reelRule: UploadRule = { types: ["video/mp4"], maxMb: 100, error: "Elegí un video MP4 de hasta 100 MB.", timeoutMs: 840_000 };
+/** EVP-360: videos y placas de Promociones. El enlace de subida de la API vence a los 15 minutos. */
+const promotionError = "Elegí un video MP4 de hasta 100 MB o una imagen JPEG, PNG o WebP de hasta 15 MB.";
+export const reelRule: UploadRule = { types: ["video/mp4"], maxMb: 100, error: promotionError, timeoutMs: 840_000 };
+export const placaRule: UploadRule = { types: ["image/jpeg", "image/png", "image/webp"], maxMb: 15, error: promotionError, timeoutMs: 120_000 };
 
 export async function uploadLandingAsset(projectId: string, file: File, rule: UploadRule = materialRule) {
   if (!rule.types.includes(file.type) || file.size < 1 || file.size > rule.maxMb * 1024 * 1024) throw new Error(rule.error);

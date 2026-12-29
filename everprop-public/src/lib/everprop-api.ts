@@ -660,11 +660,15 @@ export function mapLead(apiLead: ApiLead): Lead {
         updatedAt: apiLead.updated_at || new Date().toISOString(),
       }));
 
+  const origin = ({ WHATSAPP: "WhatsApp", WEB_FORM: "Web / Formulario", PORTAL: "Portal", REFERRAL: "Referido", INSTAGRAM: "Instagram", INSTAGRAM_DM: "Instagram", FACEBOOK_MESSENGER: "Messenger", WEB_CHAT: "Chat web", MANUAL: "Carga manual" } as Record<string, string>)[apiLead.source_channel || "WEB_FORM"] || apiLead.source_channel || "Web / Formulario";
+
   return {
     id: apiLead.id,
     companyId: "c1",
     name: cleanText(apiLead.name),
-    origin: ({ WHATSAPP: "WhatsApp", WEB_FORM: "Web / Formulario", PORTAL: "Portal", REFERRAL: "Referido", INSTAGRAM: "Instagram", INSTAGRAM_DM: "Instagram", FACEBOOK_MESSENGER: "Messenger", WEB_CHAT: "Chat web", MANUAL: "Carga manual" } as Record<string, string>)[apiLead.source_channel || "WEB_FORM"] || apiLead.source_channel || "Web / Formulario",
+    origin,
+    // Locked when the label cannot be sent back as the stored code: INSTAGRAM_DM reads "Instagram", which would save INSTAGRAM.
+    originLocked: Boolean(apiLead.source_channel) && leadOriginCode(origin) !== apiLead.source_channel,
     propertyIds,
     budget: apiLead.budget ?? undefined,
     currency: apiLead.currency,
@@ -714,7 +718,8 @@ export async function loadEverpropLeadsPage(page: number): Promise<Lead[]> {
   return response.data.map(mapLead);
 }
 
-const leadOriginCode = (origin: string) => ({ "WhatsApp": "WHATSAPP", "Web / Formulario": "WEB_FORM", "Web": "WEB_FORM", "Portal Inmobiliario": "PORTAL", "Portal": "PORTAL", "Referido": "REFERRAL", "Instagram": "INSTAGRAM", "Carga manual": "MANUAL" } as Record<string, string>)[origin] || "WEB_FORM";
+/** Codes a person can choose; undefined for a label without one, so an edit never invents an origin (EVP-314). */
+const leadOriginCode = (origin: string): string | undefined => ({ "WhatsApp": "WHATSAPP", "Web / Formulario": "WEB_FORM", "Web": "WEB_FORM", "Portal Inmobiliario": "PORTAL", "Portal": "PORTAL", "Referido": "REFERRAL", "Instagram": "INSTAGRAM", "Carga manual": "MANUAL" } as Record<string, string>)[origin];
 
 /** EVP-235: request fields of a discard (type-only import keeps this module free of runtime dependencies). */
 const lostReasonFields = (reason: DiscardReason) => ({ lost_reason: reason.code, lost_reason_detail: reason.code === "OTHER" ? reason.detail.trim() : null });
@@ -743,7 +748,7 @@ export async function createEverpropLead(data: {
     headers: data.idempotencyKey ? { "Idempotency-Key": data.idempotencyKey } : undefined,
     body: JSON.stringify({
       name: data.name,
-      source_channel: data.origin ? leadOriginCode(data.origin) : undefined,
+      source_channel: data.origin ? leadOriginCode(data.origin) || "WEB_FORM" : undefined,
       email: data.email || null,
       phone: data.phone || null,
       stage: data.stage || "NEW",

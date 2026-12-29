@@ -26,7 +26,8 @@ export function LeadProfileEditor({ lead, onClose, onSave }: LeadProfileEditorPr
   const [name, setName] = useState(lead.name);
   const [phone, setPhone] = useState(lead.phone ?? "");
   const [email, setEmail] = useState(lead.email ?? "");
-  const [origin, setOrigin] = useState(lead.origin);
+  // EVP-314: null until the user picks one, so an untouched origin follows the lead if it is reloaded after a conflict.
+  const [origin, setOrigin] = useState<string | null>(null);
   const [stage, setStage] = useState<Lead["stage"]>(lead.stage);
   const [notes, setNotes] = useState(lead.notes ?? "");
   const origins = DEFAULT_ORIGINS.includes(lead.origin) ? DEFAULT_ORIGINS : [lead.origin, ...DEFAULT_ORIGINS];
@@ -38,7 +39,7 @@ export function LeadProfileEditor({ lead, onClose, onSave }: LeadProfileEditorPr
       name: name.trim(),
       phone: phone.trim() || undefined,
       email: email.trim() || undefined,
-      origin,
+      origin: origin ?? lead.origin,
       stage,
       notes: notes.trim() || undefined,
       lastActivity: new Date().toISOString(),
@@ -100,12 +101,14 @@ export function LeadProfileEditor({ lead, onClose, onSave }: LeadProfileEditorPr
             <label className="block text-xs font-semibold text-slate-700">
               Origen
               <select
-                value={origin}
+                value={origin ?? lead.origin}
+                disabled={lead.originLocked}
                 onChange={(event) => setOrigin(event.target.value)}
-                className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-500"
+                className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-500 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
               >
                 {origins.map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
+              {lead.originLocked && <span className="mt-1 block font-normal text-slate-500">Lo registró el canal por el que ingresó.</span>}
             </label>
 
             <label className="block text-xs font-semibold text-slate-700">

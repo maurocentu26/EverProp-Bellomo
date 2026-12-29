@@ -489,7 +489,7 @@ final class ProjectLanding
             ->where('url', $url);
         // EVP-360: a reel of the promotion pop-up, even a paused one, keeps its file.
         if (DB::table('landing_promotions')->where('tenant_id', $project->tenant_id)->whereIn('asset_id', (clone $asset)->select('id'))->exists()) {
-            throw ValidationException::withMessages(['url' => 'No podés eliminar un video que está en Promociones. Quitalo primero de esa sección.']);
+            throw ValidationException::withMessages(['url' => 'No podés eliminar un archivo que está en Promociones. Quitalo primero de esa sección.']);
         }
 
         return (bool) $asset->delete();

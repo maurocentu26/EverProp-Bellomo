@@ -1,7 +1,7 @@
 import { apiFetch } from "@/lib/everprop-api";
-import { reelRule, uploadLandingAsset, type LandingAsset } from "@/lib/project-landing";
+import { placaRule, reelRule, uploadLandingAsset, type LandingAsset } from "@/lib/project-landing";
 
-// EVP-360: reels del emergente de la landing. La lista es corta y ordenada: siempre se guarda entera.
+// EVP-360: videos y placas (imágenes) del emergente de la landing. La lista es corta y ordenada: siempre se guarda entera.
 export const MAX_PROMOTIONS = 3;
 
 export type Promotion = {
@@ -9,10 +9,11 @@ export type Promotion = {
   project_name: string;
   /** false si el proyecto está oculto o eliminado: la landing no muestra su promoción. */
   project_visible: boolean;
-  video_url: string;
+  media_url: string;
+  media_type: "video" | "image";
   is_active: boolean;
 };
-export type PromotionInput = Pick<Promotion, "project_public_id" | "video_url" | "is_active">;
+export type PromotionInput = Pick<Promotion, "project_public_id" | "media_url" | "is_active">;
 
 const path = "/api/v1/admin/web/promotions";
 
@@ -21,13 +22,13 @@ export async function loadPromotions(signal?: AbortSignal) {
 }
 
 export async function savePromotions(promotions: PromotionInput[]) {
-  const body = { promotions: promotions.map(({ project_public_id, video_url, is_active }) => ({ project_public_id, video_url, is_active })) };
+  const body = { promotions: promotions.map(({ project_public_id, media_url, is_active }) => ({ project_public_id, media_url, is_active })) };
   return (await apiFetch<{ data: Promotion[] }>(path, { method: "PUT", body: JSON.stringify(body) })).data;
 }
 
-/** Sube el video a Cloudflare R2 y lo registra en el proyecto. Devuelve su URL pública. */
-export async function uploadReel(projectId: string, file: File) {
-  const { projectId: target, ...payload } = await uploadLandingAsset(projectId, file, reelRule);
+/** Sube el video o la placa a Cloudflare R2 y lo registra en el proyecto. Devuelve su URL pública. */
+export async function uploadPromotion(projectId: string, file: File) {
+  const { projectId: target, ...payload } = await uploadLandingAsset(projectId, file, file.type.startsWith("image/") ? placaRule : reelRule);
   const { data } = await apiFetch<{ data: LandingAsset }>(`/api/v1/admin/projects/${target}/landing/media/confirm`,
     { method: "POST", body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000) });
   return data.url;

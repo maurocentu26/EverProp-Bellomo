@@ -212,6 +212,69 @@ test('EVP-262 editing a lead keeps the name editable and saves the new trimmed n
   assert.equal(update[2].name, 'Nombre Nuevo');
 });
 
+test('EVP-314 the edit form sends the origin only when it changed and locks the ones set by a channel', async () => {
+  const saveWith = async (lead, values) => {
+    const view = formView({ props: { isEditing: true, initialLead: lead } });
+    view.setValues(values);
+    view.submit();
+    await view.button('Confirmar y guardar').props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    return view.calls.find(call => call[0] === 'update')[2];
+  };
+  const instagram = { ...editingLead(null), origin: 'Instagram', originLocked: true };
+  const untouched = await saveWith(instagram, { origin: 'Instagram', phone: '3415550199' });
+  assert.equal(untouched.phone, '3415550199');
+  assert.equal('origin' in untouched, false);
+  assert.equal((await saveWith({ ...editingLead(null), originLocked: false }, { origin: 'Referido' })).origin, 'Referido');
+
+  const select = lead => {
+    const view = formView({ props: { isEditing: true, initialLead: lead } });
+    const field = view.find(view.render(), node => node.type === 'Controller' && node.props.name === 'origin');
+    const node = view.find(field.props.render({ field: { name: 'origin', value: lead.origin }, fieldState: { invalid: false } }), item => item.type === 'select');
+    return { disabled: node.props.disabled, options: node.props.children.map(option => option.props.value) };
+  };
+  const messenger = select({ ...editingLead(null), origin: 'Messenger', originLocked: true });
+  assert.equal(messenger.disabled, true);
+  assert.equal(messenger.options[0], 'Messenger');
+  const manual = select(editingLead(null));
+  assert.ok(!manual.disabled);
+  assert.equal(manual.options.filter(option => option === 'WhatsApp').length, 1);
+});
+
+test('EVP-314 the quick editor keeps an untouched origin, reports a picked one and the detail view sends it', () => {
+  const editor = lead => {
+    const state = [], saved = [];
+    let cursor = 0;
+    const jsx = (type, props) => ({ type, props });
+    const components = new Proxy({}, { get: (_, key) => key });
+    const dependencies = {
+      react: { useState: initial => { const index = cursor++; if (!(index in state)) state[index] = initial; return [state[index], value => { state[index] = value; }]; } },
+      'react/jsx-runtime': { jsx, jsxs: jsx },
+    };
+    const context = { exports: {}, Date, require: name => dependencies[name] || components };
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/components/admin/LeadProfileEditor.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, context);
+    const find = (node, predicate) => { if (!node || typeof node !== 'object') return; if (!Array.isArray(node) && predicate(node)) return node; for (const child of Array.isArray(node) ? node : [node.props?.children]) { const found = find(child, predicate); if (found) return found; } };
+    const render = (current = lead) => { cursor = 0; return context.exports.LeadProfileEditor({ lead: current, onClose: () => {}, onSave: next => saved.push(next) }); };
+    return { saved, select: current => find(render(current), node => node.type === 'select'), submit: current => find(render(current), node => node.type === 'form').props.onSubmit({ preventDefault: () => {} }) };
+  };
+  const messenger = editor({ ...editingLead(null), origin: 'Messenger', originLocked: true });
+  assert.equal(messenger.select().props.disabled, true);
+  assert.equal(messenger.select().props.value, 'Messenger');
+  messenger.submit();
+  assert.equal(messenger.saved[0].origin, 'Messenger');
+
+  const manual = editor(editingLead(null));
+  assert.ok(!manual.select().props.disabled);
+  // Reloaded after a version conflict: an untouched origin follows the lead, so it is not sent back over someone else's change.
+  assert.equal(manual.select({ ...editingLead(null), origin: 'Portal' }).props.value, 'Portal');
+  manual.select().props.onChange({ target: { value: 'Referido' } });
+  manual.submit();
+  assert.equal(manual.saved[0].origin, 'Referido');
+
+  const detail = fs.readFileSync(new URL('../src/components/admin/LeadDetailView.tsx', import.meta.url), 'utf8');
+  assert.ok(detail.includes('...(nextLead.origin !== lead?.origin ? { origin: nextLead.origin } : {}),'));
+});
+
 test('EVP-262 the lead form locks the DNI only when the lead already has one stored', () => {
   const section = lead => {
     const view = formView({ props: { isEditing: true, initialLead: lead } });

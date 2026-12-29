@@ -82,6 +82,7 @@ import {
   cancelEverpropVisit,
 } from "@/lib/everprop-api";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -149,6 +150,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
   const [followUps, setFollowUps] = useState<LeadFollowUp[]>([]);
   const [activeSection, setActiveSection] = useState<LeadDetailSection>("activity");
   const [railOpen, setRailOpen] = useState(false);
+  const isMobile = useIsMobile();
   const [advisorEditorOpen, setAdvisorEditorOpen] = useState(false);
   const [followUpEditorOpen, setFollowUpEditorOpen] = useState(openFollowUp);
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
@@ -287,6 +289,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
           name: nextLead.name,
           email: nextLead.email,
           phone: nextLead.phone,
+          ...(nextLead.origin !== lead?.origin ? { origin: nextLead.origin } : {}),
           ...(nextLead.stage !== lead?.stage ? { stage: stageApiMap[nextLead.stage] || "NEW" } : {}),
           notes: nextLead.notes,
           version: nextLead.version,
@@ -714,35 +717,94 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
     lead.priority ||
     "Sin informar";
 
+  const entryDate = lead.createdAt ? new Date(lead.createdAt) : undefined;
+  const entryDay = entryDate?.toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", year: "numeric" });
+  const entryTime = entryDate?.toLocaleTimeString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
   const essentialInfoContent = (
     <div className="lead-essential-body space-y-4">
       <section aria-labelledby="lead-rail-contact">
         <h2 id="lead-rail-contact" className="lead-rail-heading">Contacto</h2>
-        <ul className="mt-2 space-y-1.5 text-slate-700 dark:text-slate-300">
-          <li className="flex items-center gap-2">
-            <Phone className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
+        <ul className="mt-1">
+          <li>
             {lead.phone ? (
-              <a href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`} className="font-medium hover:text-blue-700 dark:hover:text-blue-400">
+              <a href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`} className="lead-contact-row font-semibold text-slate-900 hover:text-blue-700 dark:text-slate-100 dark:hover:text-blue-400">
+                <Phone className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
                 {lead.phone}
               </a>
             ) : (
-              <span className="text-slate-500 dark:text-slate-400">Teléfono sin informar</span>
+              <p className="lead-contact-row text-slate-500 dark:text-slate-400">
+                <Phone className="size-4 shrink-0 text-slate-400" aria-hidden="true" /> Teléfono sin informar
+              </p>
             )}
           </li>
-          <li className="flex items-center gap-2">
-            <Mail className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
+          <li>
             {lead.email ? (
-              <a href={`mailto:${lead.email}`} className="lead-email min-w-0 font-medium hover:text-blue-700 dark:hover:text-blue-400">
-                {lead.email}
+              <a href={`mailto:${lead.email}`} className="lead-contact-row lead-email font-semibold text-slate-900 hover:text-blue-700 dark:text-slate-100 dark:hover:text-blue-400">
+                <Mail className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
+                <span className="min-w-0">{lead.email}</span>
               </a>
             ) : (
-              <span className="text-slate-500 dark:text-slate-400">Email sin informar</span>
+              <p className="lead-contact-row text-slate-500 dark:text-slate-400">
+                <Mail className="size-4 shrink-0 text-slate-400" aria-hidden="true" /> Email sin informar
+              </p>
             )}
           </li>
         </ul>
       </section>
 
-      <section aria-labelledby="lead-rail-interests" className="border-t border-slate-100 pt-4 dark:border-slate-800">
+      <section aria-labelledby="lead-rail-entry" className="border-t border-slate-200 pt-4 dark:border-slate-800">
+        <h2 id="lead-rail-entry" className="lead-rail-heading">Ingreso</h2>
+        <dl className="lead-facts mt-2">
+          {entryDate && (
+            <div>
+              <dt>Fecha y hora</dt>
+              <dd><time dateTime={lead.createdAt}>{entryDay}, {entryTime}</time></dd>
+            </div>
+          )}
+          <div>
+            <dt>Origen</dt>
+            <dd>{lead.origin}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="lead-rail-management" className="border-t border-slate-200 pt-4 dark:border-slate-800">
+        <h2 id="lead-rail-management" className="lead-rail-heading">Gestión</h2>
+        <dl className="lead-facts mt-2">
+          <div className="col-span-full">
+            <dt>Asesor</dt>
+            <dd className="flex min-w-0 items-center justify-between gap-2">
+              <span className="min-w-0 truncate">{assignedAgent?.name ?? "Sin asignar"}</span>
+              {canAssign && (
+                <button
+                  type="button"
+                  aria-label={lead.agentId ? "Cambiar asesor" : "Asignar asesor"}
+                  title={lead.agentId ? "Cambiar asesor" : "Asignar asesor"}
+                  onClick={() => { setRailOpen(false); setAdvisorEditorOpen(true); }}
+                  className="lead-icon-action -my-2 shrink-0 text-blue-700 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40"
+                >
+                  {lead.agentId ? (
+                    <RefreshCw className="size-4" aria-hidden="true" />
+                  ) : (
+                    <UserPlus className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Presupuesto</dt>
+            <dd>{lead.budget != null ? formatMoney(lead.budget, lead.currency) : "Sin informar"}</dd>
+          </div>
+          <div>
+            <dt>Prioridad</dt>
+            <dd>{priorityLabel}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="lead-rail-interests" className="border-t border-slate-200 pt-4 dark:border-slate-800">
         <div className="flex items-center justify-between gap-2">
           <h2 id="lead-rail-interests" className="lead-rail-heading">
             Activos de interés{interests.length > 0 ? ` (${interests.length})` : ""}
@@ -784,12 +846,14 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
                     className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
                   >
                     <p className="truncate font-bold text-slate-900 dark:text-slate-100">{primaryLabel}</p>
-                    {unitLabel && <p className="truncate text-slate-600 dark:text-slate-300">{unitLabel}</p>}
-                    {stageLabel && (
-                      <span className="mt-1 inline-flex rounded-full bg-slate-200/70 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700/70 dark:text-slate-200">
-                        {stageLabel}
-                      </span>
-                    )}
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600 dark:text-slate-300">
+                      {unitLabel && <span className="min-w-0 truncate">{unitLabel}</span>}
+                      {stageLabel && (
+                        <span className="lead-meta-label rounded-full bg-slate-200/70 px-2 py-0.5 font-semibold text-slate-700 dark:bg-slate-700/70 dark:text-slate-200">
+                          {stageLabel}
+                        </span>
+                      )}
+                    </span>
                   </button>
                   {targetAssetId && (
                     <Link
@@ -808,49 +872,8 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
         )}
       </section>
 
-      <section aria-labelledby="lead-rail-management" className="border-t border-slate-100 pt-4 dark:border-slate-800">
-        <h2 id="lead-rail-management" className="lead-rail-heading">Gestión</h2>
-        <dl className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
-          <div className="flex min-h-11 items-center justify-between gap-3 py-1.5">
-            <dt className="font-semibold text-slate-500 dark:text-slate-400">Asesor</dt>
-            <dd className="flex min-w-0 items-center gap-1.5 text-right font-bold text-slate-900 dark:text-slate-100">
-              <span className="min-w-0 truncate">{assignedAgent?.name ?? "Sin asignar"}</span>
-              {canAssign && (
-                <button
-                  type="button"
-                  aria-label={lead.agentId ? "Cambiar asesor" : "Asignar asesor"}
-                  title={lead.agentId ? "Cambiar asesor" : "Asignar asesor"}
-                  onClick={() => { setRailOpen(false); setAdvisorEditorOpen(true); }}
-                  className="lead-icon-action text-blue-700 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40"
-                >
-                  {lead.agentId ? (
-                    <RefreshCw className="size-4" aria-hidden="true" />
-                  ) : (
-                    <UserPlus className="size-4" aria-hidden="true" />
-                  )}
-                </button>
-              )}
-            </dd>
-          </div>
-          <div className="flex items-center justify-between gap-3 py-2.5">
-            <dt className="font-semibold text-slate-500 dark:text-slate-400">Presupuesto</dt>
-            <dd className="text-right font-bold text-slate-900 dark:text-slate-100">
-              {lead.budget != null ? formatMoney(lead.budget, lead.currency) : "Sin informar"}
-            </dd>
-          </div>
-          <div className="flex items-center justify-between gap-3 py-2.5">
-            <dt className="font-semibold text-slate-500 dark:text-slate-400">Prioridad</dt>
-            <dd className="text-right font-bold text-slate-900 dark:text-slate-100">{priorityLabel}</dd>
-          </div>
-          <div className="flex items-center justify-between gap-3 py-2.5">
-            <dt className="font-semibold text-slate-500 dark:text-slate-400">Origen</dt>
-            <dd className="text-right font-bold text-slate-900 dark:text-slate-100">{lead.origin}</dd>
-          </div>
-        </dl>
-      </section>
-
       {lead.notes && (
-        <section aria-labelledby="lead-rail-notes" className="border-t border-slate-100 pt-4 dark:border-slate-800">
+        <section aria-labelledby="lead-rail-notes" className="border-t border-slate-200 pt-4 dark:border-slate-800">
           <h2 id="lead-rail-notes" className="lead-rail-heading flex items-center gap-1.5">
             <StickyNote className="size-4 shrink-0" aria-hidden="true" /> Notas generales
           </h2>
@@ -858,7 +881,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
         </section>
       )}
 
-      <section role="status" className="border-t border-slate-100 pt-4 dark:border-slate-800">
+      <section role="status" className="border-t border-slate-200 pt-4 dark:border-slate-800">
         {generalPendingData.length > 0 ? (
           <>
             <div className="flex items-center justify-between gap-2">
@@ -936,6 +959,9 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
             </p>
           )}
           <LeadPortfolioBadge badge={portfolioBadge} />
+          <p className="lead-meta-label basis-full text-slate-600 dark:text-slate-300">
+            {entryDate ? <>Ingresó el <time dateTime={lead.createdAt}>{entryDay} a las {entryTime}</time> · {lead.origin}</> : <>Origen: {lead.origin}</>}
+          </p>
         </div>
 
         {/* En móvil esta botonera pasa a una barra fija abajo (admin-design.css) */}
@@ -1047,12 +1073,12 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
           </div>
         </aside>
 
-        {/* Sheet mobile/tablet con los mismos datos esenciales, siempre a un toque */}
+        {/* Mismos datos cuando la columna no entra: panel lateral en escritorio, hoja inferior en celular y tablet */}
         <Sheet open={railOpen} onOpenChange={setRailOpen}>
           <SheetContent
             id="lead-essential-sheet"
-            side="bottom"
-            className="admin-workspace mi-day lead-essential-sheet max-h-[82dvh] rounded-t-2xl border-t border-slate-200 bg-white p-0 dark:border-slate-800 dark:bg-slate-900"
+            side={isMobile ? "bottom" : "right"}
+            className="admin-workspace mi-day lead-essential-sheet gap-0 border-slate-200 bg-white p-0 data-[side=bottom]:mx-auto data-[side=bottom]:max-h-[82dvh] data-[side=bottom]:max-w-xl data-[side=bottom]:rounded-t-2xl data-[side=right]:sm:max-w-md dark:border-slate-800 dark:bg-slate-900"
           >
             <SheetHeader className="border-b border-slate-200 px-4 py-3.5 pr-14 dark:border-slate-800">
               <SheetTitle className="truncate font-bold text-slate-950 dark:text-slate-100">{lead.name}</SheetTitle>
@@ -1222,7 +1248,6 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
                 errors={profileErrors}
                 disabled={readOnlyProfile || savingClientProfile}
                 showSensitive={!readOnlyProfile}
-                createdAt={lead.createdAt}
                 lockDocumentNumber={/\d/.test(mapApiProfile(lead.profile).personal.documentNumber)}
               />
             </section>

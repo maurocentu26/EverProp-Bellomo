@@ -55,6 +55,29 @@ final class TodayVisitsTest extends TestCase
         $this->assertDatabaseHas('leads', ['public_id' => $id, 'assigned_user_id' => $advisor->id, 'source_channel' => 'REFERRAL']);
     }
 
+    public function test_editing_a_lead_keeps_its_channel_origin_and_a_null_origin_is_rejected(): void
+    {
+        [$tenant, $advisor, $lead] = $this->fixture();
+        [, , $foreignLead] = $this->fixture();
+        $path = '/api/v1/admin/leads/'.DB::table('leads')->where('id', $lead)->value('public_id');
+        $origin = fn (): string => (string) DB::table('leads')->where('id', $lead)->value('source_channel');
+        $this->actingAs($advisor)->withHeaders(['X-Everprop-Tenant' => $tenant->public_id, 'Origin' => 'http://localhost:5173']);
+        foreach (['INSTAGRAM_DM', 'FACEBOOK_MESSENGER', 'WEB_CHAT'] as $channel) {
+            DB::table('leads')->where('id', $lead)->update(['source_channel' => $channel]);
+            $this->putJson($path, ['name' => "QA $channel", 'phone' => '11 5555-0114'])->assertOk();
+            $this->assertSame($channel, $origin());
+            foreach ([null, '', 'UNKNOWN'] as $invalid) {
+                $this->putJson($path, ['name' => 'QA rejected', 'source_channel' => $invalid])
+                    ->assertUnprocessable()->assertJsonValidationErrors('source_channel');
+            }
+            $this->assertSame($channel, $origin());
+            $this->getJson($path)->assertOk()->assertJsonPath('data.source_channel', $channel)->assertJsonPath('data.name', "QA $channel");
+        }
+        $foreign = DB::table('leads')->where('id', $foreignLead)->value('public_id');
+        $this->putJson("/api/v1/admin/leads/$foreign", ['source_channel' => 'REFERRAL'])->assertNotFound();
+        $this->assertDatabaseHas('leads', ['id' => $foreignLead, 'source_channel' => 'WEB_FORM']);
+    }
+
     public function test_interest_mutations_require_lead_ownership_and_write_role(): void
     {
         [$tenant, $advisor, $lead] = $this->fixture();
