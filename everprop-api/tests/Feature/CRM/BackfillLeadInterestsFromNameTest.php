@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\CRM;
 
+use App\Domain\CRM\Services\LeadInterests;
 use App\Domain\Tenancy\Models\Tenant;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -86,6 +87,28 @@ final class BackfillLeadInterestsFromNameTest extends TestCase
         $this->assertSame(5, DB::table('lead_interests')->where('tenant_id', $tenant->id)->count());
         $this->assertSame(5, DB::table('audit_logs')->where('tenant_id', $tenant->id)->count());
         $this->assertDatabaseHas('leads', ['id' => $new->id, 'version' => 2]);
+    }
+
+    public function test_apply_respects_a_suggestion_an_advisor_dismissed_in_the_lead_sheet(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $this->project($tenant, 'La Arbolada 2');
+        $named = $this->lead($tenant, 'Mauro La Arbolada 2');
+        $projectOnly = $this->lead($tenant, 'La Arbolada 2');
+        foreach ([$named, $projectOnly] as $lead) {
+            DB::table('audit_logs')->insert([
+                'tenant_id' => $tenant->id, 'actor_type' => 'SYSTEM', 'action_code' => LeadInterests::SUGGESTION_DISMISSED,
+                'entity_type' => 'LEAD', 'entity_id' => $lead->id, 'occurred_at' => now(),
+            ]);
+        }
+
+        $rows = $this->runCommand($tenant, apply: true, extra: ['--delete-uncleanable-without-followup' => true]);
+
+        $this->assertSame('AMBIGUO', $rows[$named->public_id][3]);
+        $this->assertSame('AMBIGUO', $rows[$projectOnly->public_id][3]);
+        $this->assertDatabaseMissing('lead_interests', ['tenant_id' => $tenant->id]);
+        $this->assertDatabaseHas('contacts', ['id' => $named->contact_id, 'display_name' => 'Mauro La Arbolada 2']);
+        $this->assertDatabaseHas('leads', ['id' => $projectOnly->id, 'deleted_at' => null]);
     }
 
     public function test_apply_stores_the_first_word_separately_from_the_clean_full_name(): void

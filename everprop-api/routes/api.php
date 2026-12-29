@@ -130,6 +130,8 @@ Route::middleware(['tenant', 'auth:sanctum', TouchLastActive::class])->group(fun
         Route::post('/leads/{lead}/properties', [AdminLeadController::class, 'attachProperty'])->name('leads.properties.attach');
         Route::patch('/leads/{lead}/properties/{property}', [AdminLeadController::class, 'updateProperty'])->name('leads.properties.update');
         Route::delete('/leads/{lead}/properties/{property}', [AdminLeadController::class, 'detachProperty'])->name('leads.properties.detach');
+        Route::get('/leads/{lead}/project-suggestions', [LeadInterestController::class, 'leadProjectSuggestions']);
+        Route::delete('/leads/{lead}/project-suggestions', [LeadInterestController::class, 'dismissProjectSuggestions']);
         Route::post('/leads/{lead}/interests', [LeadInterestController::class, 'store'])->name('leads.interests.store');
         Route::patch('/leads/{lead}/interests/{interest}', [LeadInterestController::class, 'update'])->name('leads.interests.update');
         Route::delete('/leads/{lead}/interests/{interest}', [LeadInterestController::class, 'destroy'])->name('leads.interests.destroy');

@@ -32,7 +32,7 @@ type LeadInterestEditorProps = {
   properties: Property[];
   companyId: string;
   onClose: () => void;
-  onSave: (interest: LeadInterest) => void | Promise<void>;
+  onSave: (interest: LeadInterest) => void | Promise<unknown>;
 };
 
 type DraftInterest = {
