@@ -99,6 +99,8 @@ export class EverpropApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly errors?: Record<string, string[]>,
+    /** Stable `error.code` from the API (e.g. PERMISSIONS_REQUIRED), for screens that explain the cause in their own words. */
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "EverpropApiError";
@@ -155,7 +157,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}) {
   if (response.status === 204) return null as T;
 
   const payload = (await response.json().catch(() => null)) as
-    | { message?: string; error?: { message?: string }; errors?: Record<string, string[]> }
+    | { message?: string; error?: { message?: string; code?: string }; errors?: Record<string, string[]> }
     | null;
 
   if (!response.ok) {
@@ -164,6 +166,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}) {
       validationMessage || payload?.error?.message || payload?.message || `La API respondió ${response.status}.`,
       response.status,
       payload?.errors,
+      typeof payload?.error?.code === "string" ? payload.error.code : undefined,
     );
   }
 

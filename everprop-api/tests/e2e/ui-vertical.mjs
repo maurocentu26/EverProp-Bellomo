@@ -153,7 +153,7 @@ try {
   const restoredResponse = await restored;
   const restoredHeaders = await restoredResponse.request().allHeaders();
   check("U12", "callback conserva sesión sin filtrar código/state en Referer", restoredResponse.status() === 200 && restoredHeaders.referer === `${new URL(PANEL).origin}/`);
-  await pp.getByRole("link", { name: "Volver a Ajustes" }).click();
+  await pp.getByRole("link", { name: "Volver a Configuración" }).click();
   await pp.getByRole("heading", { name: "Configuración", exact: true }).waitFor();
   check("U13", "volver del callback no redirige al login", new URL(pp.url()).pathname === "/admin/settings");
 } catch (error) {

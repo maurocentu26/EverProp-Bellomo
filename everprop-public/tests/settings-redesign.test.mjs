@@ -10,7 +10,7 @@ const text = tree => tree == null ? '' : typeof tree === 'string' || typeof tree
 const button = (tree, label) => nodes(tree).find(n => n.type === 'button' && text(n) === label);
 const settle = async () => { for(let i=0;i<20;i++) await Promise.resolve(); };
 function component(name, { mock=true, role='TENANT_ADMIN', forbidden=false, fail=false }={}) {
- const state=[], refs=[], effects=[], calls=[]; let cursor=0, refCursor=0;
+ const state=[], refs=[], effects=[], calls=[]; let cursor=0, refCursor=0, channelUi;
  class ApiError extends Error { constructor(status) { super('private-secret VAPID endpoint tenant'); this.status=status; } }
  const data = name==='AiSettings' ? {mode:'COPILOT',ai_enabled:false,copilot_enabled:true,channels:{WEB_CHAT:'COPILOT',INSTAGRAM_DM:'COPILOT',FACEBOOK_MESSENGER:'COPILOT',WHATSAPP:'COPILOT'},ai_available:true,copilot_available:true} : name==='BusinessHoursSettings' ? { business_hours:null,away_message:null,holidays:[],timezone:'America/Argentina/Buenos_Aires',summary:null,open_now:true } : { enabled:false,app_id:'private-secret',config_id:'private-secret',graph_version:'private-secret',connections:[{id:'private-id',display_phone_number:'private-secret',status:'ACTIVE'}] };
  const jsx=(type,props)=>typeof type==='function'?type(props):({type,props});
@@ -21,6 +21,9 @@ function component(name, { mock=true, role='TENANT_ADMIN', forbidden=false, fail
   if(module==='@/lib/data-mode')return {isMockDataMode:mock};
   if(module==='@/hooks/use-current-session')return {useCurrentSession:()=>({user:{apiRole:role}})};
   if(module==='./SettingsConfirmation')return {SettingsConfirmation:confirmation};
+  if(module==='./ChannelUi')return channelUi??=(()=>{const ctx={exports:{},require:context.require};vm.runInNewContext(compile('../src/components/admin/ChannelUi.tsx'),ctx);return ctx.exports;})();
+  if(module==='lucide-react')return new Proxy({}, {get:()=>()=>null});
+  if(module==='@/lib/channel-ai-modes')return {useChannelAiMode:()=>undefined,publishAiSettings(){}};
   if(module==='@/lib/everprop-api')return {EverpropApiError:ApiError,async apiFetch(path,options){calls.push({path,options});if(forbidden)throw new ApiError(403);if(fail)throw new ApiError(500);return {data:options?.body?{...data,...JSON.parse(options.body)}:data};}};
   return new Proxy({}, {get:(_,key)=>key});
  }};
@@ -62,7 +65,7 @@ test('EVP-78 WhatsApp disconnect confirms and sensitive response fields never re
 });
 test('EVP-78 mock samples stay local and connection opening also confirms',async()=>{
  for(const name of ['AiSettings','BusinessHoursSettings','WhatsAppConnect']){const p=component(name);p.render();await p.load();assert.ok(text(p.render()).length>50);assert.equal(p.calls.length,0);}
- const p=component('WhatsAppConnect');p.render();await p.load();button(p.render(),'Conectar WhatsApp').props.onClick();assert.match(text(p.render()),/¿Conectar WhatsApp\?/);button(p.render(),'Confirmar').props.onClick();assert.equal(p.calls.length,0);
+ const p=component('WhatsAppConnect');p.render();await p.load();button(p.render(),'Conectar otro número').props.onClick();assert.match(text(p.render()),/¿Conectar WhatsApp\?/);button(p.render(),'Confirmar').props.onClick();assert.equal(p.calls.length,0);
 });
 test('EVP-78 failures use simple copy, with no provider error or credentials',async()=>{
  for(const name of ['AiSettings','BusinessHoursSettings','WhatsAppConnect']){const p=component(name,{mock:false,fail:true});p.render();await p.load();assert.match(text(p.render()),/No pudimos/);assert.doesNotMatch(text(p.render()),/private-secret|VAPID|endpoint|tenant|API/);}
@@ -83,9 +86,14 @@ test('EVP-321 SaaS settings separates categories, adds channel logos/icons and i
  const css = read('../src/app/admin-catalog.css');
  assert.match(page, /aria-label="Buscar configuraciones"/);
  assert.match(page, /aria-label="Secciones de configuración"/);
- assert.match(page, /function InstagramLogo/);
- assert.match(page, /function WhatsAppLogo/);
- assert.match(page, /function MessengerLogo/);
+ // EVP-361: the channel logos moved to ChannelUi, shared with the cards and the Meta callback pages.
+ const channelUi = read('../src/components/admin/ChannelUi.tsx');
+ assert.match(page, /import \{[^}]*InstagramLogo[^}]*\} from "@\/components\/admin\/ChannelUi"/);
+ assert.match(channelUi, /function InstagramLogo/);
+ assert.match(channelUi, /function WhatsAppLogo/);
+ assert.match(channelUi, /function MessengerLogo/);
+ assert.match(page, /id: "webchat"/);
+ assert.match(page, /<article key=\{item\.id\} id=\{item\.id\}/);
  assert.match(page, /id: "general"[\s\S]*id: "channels"[\s\S]*id: "operations"/);
  assert.match(css, /\.settings-saas-layout \{/);
  assert.match(css, /\.settings-icon-instagram \{/);

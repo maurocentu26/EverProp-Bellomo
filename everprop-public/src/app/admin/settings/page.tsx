@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Bell,
   Bot,
@@ -23,6 +23,8 @@ import { PushPreferences } from "@/components/admin/PushPreferences";
 import { WhatsAppConnect } from "@/components/admin/WhatsAppConnect";
 import { InstagramConnect } from "@/components/admin/InstagramConnect";
 import { MessengerConnect } from "@/components/admin/MessengerConnect";
+import { WebChatStatus } from "@/components/admin/WebChatStatus";
+import { ChannelLogo, InstagramLogo, MessengerLogo, WhatsAppLogo } from "@/components/admin/ChannelUi";
 import { AiSettings } from "@/components/admin/AiSettings";
 import { BusinessHoursSettings } from "@/components/admin/BusinessHoursSettings";
 import { PortfolioSettings } from "@/components/admin/PortfolioSettings";
@@ -48,34 +50,6 @@ function normalizeSearch(value: string): string {
     .trim();
 }
 
-function InstagramLogo() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" />
-      <circle cx="12" cy="12" r="4.2" />
-      <circle cx="17.6" cy="6.4" r="1.1" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-function WhatsAppLogo() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20.5 11.7a8.5 8.5 0 0 1-12.5 7.5L3.5 20.5l1.4-4.3a8.5 8.5 0 1 1 15.6-4.5Z" />
-      <path d="M9.3 8.8c.2-.4.4-.4.7-.4h.5c.2 0 .4.1.5.4l.7 1.7c.1.2.1.5-.1.7l-.5.6c-.1.1-.2.3-.1.5.4.8 1.2 1.6 2 2 .2.1.4 0 .5-.1l.6-.5c.2-.2.5-.2.7-.1l1.7.7c.3.1.4.3.4.5v.5c0 .3 0 .5-.4.7-.5.3-1.4.5-2.6.1-1.6-.5-3.4-2.1-4.2-3.7-.7-1.4-.5-2.5-.1-3.1Z" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-function MessengerLogo() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 3C6.8 3 2.8 6.8 2.8 11.6c0 2.7 1.3 5.1 3.4 6.7V21l2.8-1.5c.9.3 2 .4 3 .4 5.2 0 9.2-3.8 9.2-8.3C21.2 6.8 17.2 3 12 3Z" />
-      <path d="m7.8 13.7 3-3.2 2.1 1.7 3.2-2.2-3 3.3-2.1-1.7-3.2 2.1Z" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
 const CATEGORIES: Array<{
   id: SettingsCategoryId;
   label: string;
@@ -84,7 +58,7 @@ const CATEGORIES: Array<{
 }> = [
   { id: "all", label: "Todas", description: "Vista completa de tu espacio de trabajo", icon: LayoutGrid },
   { id: "general", label: "General", description: "Cuenta, apariencia, lectura y avisos", icon: SlidersHorizontal },
-  { id: "channels", label: "Canales", description: "WhatsApp, Instagram y Messenger", icon: Plug },
+  { id: "channels", label: "Canales", description: "WhatsApp, Instagram, Messenger y chat web", icon: Plug },
   { id: "operations", label: "Operación e IA", description: "Asistente, horarios y cartera", icon: Sparkles },
 ];
 
@@ -197,6 +171,16 @@ export default function SettingsPage() {
         content: <MessengerConnect />,
       },
       {
+        id: "webchat",
+        category: "channels",
+        title: "Chat web",
+        subtitle: "Chat de la web de la inmobiliaria conectado a la bandeja.",
+        keywords: "chat web widget sitio pagina landing asistente mensajes",
+        icon: <ChannelLogo channel="webchat" />,
+        iconTone: "settings-icon-blue",
+        content: <WebChatStatus />,
+      },
+      {
         id: "ai",
         category: "operations",
         title: "Inteligencia artificial",
@@ -229,6 +213,20 @@ export default function SettingsPage() {
     ],
     [user?.email, user?.name],
   );
+
+  // EVP-361: «#instagram» (back from Meta) or «#ai» (from a channel card) shows that card even if a filter hid it.
+  useEffect(() => {
+    function reveal() {
+      const id = decodeURIComponent(window.location.hash.slice(1));
+      if (!id) return;
+      setQuery("");
+      setActiveCategory("all");
+      requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
+    }
+    const frame = requestAnimationFrame(reveal);
+    window.addEventListener("hashchange", reveal);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("hashchange", reveal); };
+  }, []);
 
   const normalizedQuery = normalizeSearch(query);
 
@@ -346,13 +344,13 @@ export default function SettingsPage() {
 
                   <div className="settings-saas-cards">
                     {group.items.map((item) => (
-                      <article key={item.id} className="settings-saas-card">
+                      <article key={item.id} id={item.id} className="settings-saas-card" aria-labelledby={`settings-card-${item.id}`}>
                         <div className="settings-saas-card-head">
                           <span className={`settings-saas-icon ${item.iconTone}`} aria-hidden="true">
                             {item.icon}
                           </span>
                           <div className="min-w-0">
-                            <h3 className="font-semibold">{item.title}</h3>
+                            <h3 id={`settings-card-${item.id}`} className="font-semibold">{item.title}</h3>
                             <p className="text-muted-foreground">{item.subtitle}</p>
                           </div>
                         </div>
