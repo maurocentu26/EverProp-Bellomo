@@ -5,12 +5,13 @@ import Link from "next/link";
 import { ArrowDown, ArrowLeft, ArrowUp, Clapperboard, Pause, Play, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/everprop-api";
-import { loadPromotions, MAX_PROMOTIONS, movePromotion, savePromotions, uploadReel, type Promotion, type PromotionInput } from "@/lib/landing-promotions";
+import { loadPromotions, MAX_PROMOTIONS, movePromotion, savePromotions, uploadPromotion, type Promotion, type PromotionInput } from "@/lib/landing-promotions";
 import type { ProjectOption } from "@/lib/project-landing";
 
-// EVP-360: hasta tres reels para el emergente de la web. Cada acción se guarda al momento; no hay borrador.
+// EVP-360: hasta tres videos o placas para el emergente de la web. Cada acción se guarda al momento; no hay borrador.
 
 const fieldClass = "min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:outline-2 focus:outline-blue-600 disabled:bg-slate-100";
+const mediaClass = "aspect-[9/16] max-h-[26rem] w-full bg-slate-950 object-contain";
 const message = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback;
 
 export default function WebPromotions() {
@@ -56,8 +57,8 @@ export default function WebPromotions() {
 
   async function add() {
     if (!file || !projectId || full) return;
-    const added = await run("Subiendo el video. Puede demorar unos minutos: no cierres esta página.", "Promoción publicada en la web.",
-      async () => [...list, { project_public_id: projectId, video_url: await uploadReel(projectId, file), is_active: true }]);
+    const added = await run("Subiendo el archivo. Puede demorar unos minutos: no cierres esta página.", "Promoción publicada en la web.",
+      async () => [...list, { project_public_id: projectId, media_url: await uploadPromotion(projectId, file), is_active: true }]);
     if (added) { setFile(null); setProjectId(""); setInputKey((n) => n + 1); }
   }
 
@@ -67,7 +68,7 @@ export default function WebPromotions() {
         <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Módulo web
       </Link>
       <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900"><Clapperboard className="h-6 w-6 text-blue-700" aria-hidden="true" /> Promociones</h1>
-      <p className="text-sm text-slate-600">Videos que aparecen al entrar a la web, en formato reel. Hasta {MAX_PROMOTIONS}, cada uno con un botón que lleva a su proyecto.</p>
+      <p className="text-sm text-slate-600">Videos y placas que aparecen al entrar a la web, en formato vertical. Hasta {MAX_PROMOTIONS} en total, cada uno con un botón que lleva a su proyecto.</p>
     </header>
 
     {error && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
@@ -90,11 +91,11 @@ export default function WebPromotions() {
               </select>
             </label>
             {projects.length === 0 && <p className="text-sm text-slate-600">No hay proyectos publicados en la web que puedas elegir.</p>}
-            <label className="flex flex-col gap-1 text-sm font-medium text-slate-900">Video
-              <input key={inputKey} required type="file" accept="video/mp4" disabled={!!busy} className={`${fieldClass} py-2`}
+            <label className="flex flex-col gap-1 text-sm font-medium text-slate-900">Video o placa
+              <input key={inputKey} required type="file" accept="video/mp4,image/jpeg,image/png,image/webp" disabled={!!busy} className={`${fieldClass} py-2`}
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
             </label>
-            <p className="text-sm text-slate-600">MP4 vertical, ideal 1080 × 1920 (9:16), de hasta 100 MB. Con otra medida también funciona: el video se ve completo, con bandas en los bordes.</p>
+            <p className="text-sm text-slate-600">Formato vertical, ideal 1080 × 1920 (9:16). Video MP4 de hasta 100 MB, o placa JPEG, PNG o WebP de hasta 15 MB. Con otra medida también funciona: se ve completo, con bandas en los bordes.</p>
             <Button type="submit" size="lg" className="w-full" disabled={!!busy || !file || !projectId}><Upload aria-hidden="true" /> Subir y publicar</Button>
           </>}
       </form>
@@ -103,8 +104,10 @@ export default function WebPromotions() {
         <h2 id="promociones-cargadas" className="text-base font-bold text-slate-900">Promociones cargadas ({list.length} de {MAX_PROMOTIONS})</h2>
         {list.length === 0 && <p className="rounded-xl border border-dashed border-slate-300 py-12 text-center text-sm text-slate-500">Todavía no hay promociones. Mientras no haya ninguna, la web no muestra el emergente.</p>}
         <ol className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {list.map((item, index) => <li key={item.video_url} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <video src={item.video_url} controls playsInline preload="metadata" aria-label={`Video de ${item.project_name}`} className="aspect-[9/16] max-h-[26rem] w-full bg-slate-950 object-contain" />
+          {list.map((item, index) => <li key={item.media_url} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {item.media_type === "image"
+              ? <img src={item.media_url} alt={`Placa de ${item.project_name}`} loading="lazy" className={mediaClass} />
+              : <video src={item.media_url} controls playsInline preload="metadata" aria-label={`Video de ${item.project_name}`} className={mediaClass} />}
             <div className="space-y-2 p-3">
               <div>
                 <h3 className="font-medium text-slate-900">{item.project_name}</h3>

@@ -13,7 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-/** EVP-360: the reels of the landing's promotion pop-up. The list is small and ordered, so it is saved whole. */
+/** EVP-360: the vertical videos and images of the landing's promotion pop-up. The list is small and ordered, so it is saved whole. */
 final class LandingPromotionController extends InventoryController
 {
     public const MAX_PROMOTIONS = 3; // Same limit as ck_landing_promotions_position.
@@ -40,9 +40,9 @@ final class LandingPromotionController extends InventoryController
         $items = $request->validate([
             'tenant_id' => ['prohibited'],
             'promotions' => ['present', 'array', 'list', 'max:'.self::MAX_PROMOTIONS],
-            'promotions.*' => ['required', 'array:project_public_id,video_url,is_active'],
+            'promotions.*' => ['required', 'array:project_public_id,media_url,is_active'],
             'promotions.*.project_public_id' => ['required', 'uuid'],
-            'promotions.*.video_url' => ['required', 'string', 'max:2048', 'distinct'],
+            'promotions.*.media_url' => ['required', 'string', 'max:2048', 'distinct'],
             'promotions.*.is_active' => ['required', 'boolean'],
         ], ['promotions.max' => 'Podés tener hasta '.self::MAX_PROMOTIONS.' promociones.'])['promotions'];
 
@@ -63,9 +63,10 @@ final class LandingPromotionController extends InventoryController
             foreach ($items as $index => $item) {
                 $project = $chosen->get($item['project_public_id']);
                 $assetId = $project === null ? null : DB::table('project_landing_assets')->where('tenant_id', $tenantId)
-                    ->where('project_id', $project->id)->where('url', $item['video_url'])->where('mime_type', 'video/mp4')->value('id');
+                    ->where('project_id', $project->id)->where('url', $item['media_url'])
+                    ->where(fn (Builder $type) => $type->where('mime_type', 'video/mp4')->orWhere('mime_type', 'like', 'image/%'))->value('id');
                 if ($assetId === null) {
-                    throw ValidationException::withMessages(["promotions.{$index}.video_url" => 'Seleccioná un video aprobado de este proyecto.']);
+                    throw ValidationException::withMessages(["promotions.{$index}.media_url" => 'Seleccioná un video o una imagen aprobados de este proyecto.']);
                 }
                 $rows[] = ['tenant_id' => $tenantId, 'asset_id' => $assetId, 'position' => $index + 1,
                     'is_active' => (bool) $item['is_active'], 'updated_at' => now()];
@@ -77,14 +78,14 @@ final class LandingPromotionController extends InventoryController
         return $this->listFor($user);
     }
 
-    /** Only active reels of projects the landing shows: hiding a project also hides its promotion. */
+    /** Only active promotions of projects the landing shows: hiding a project also hides its promotion. */
     public function snapshot(): JsonResponse
     {
         $rows = $this->promotions()->where('r.is_active', true)->where('l.is_visible', true)
-            ->whereNull('p.deleted_at')->get(['a.url', 'l.slug']);
+            ->whereNull('p.deleted_at')->get(['a.url', 'a.mime_type', 'l.slug']);
 
         return response()->json(['schema_version' => '1.0', 'data' => $rows->map(static fn ($row): array => [
-            'project_slug' => $row->slug, 'video_url' => $row->url,
+            'project_slug' => $row->slug, self::mediaType($row->mime_type).'_url' => $row->url,
         ])])->header('Cache-Control', 'no-store');
     }
 
@@ -92,15 +93,22 @@ final class LandingPromotionController extends InventoryController
     {
         $rows = $this->promotions()
             ->whereIn('p.id', $this->access->scopeProjects(Project::withTrashed(), $user)->select('projects.id'))
-            ->get(['a.url', 'r.is_active', 'p.public_id', 'p.name', 'p.deleted_at', 'l.is_visible', 'l.content']);
+            ->get(['a.url', 'a.mime_type', 'r.is_active', 'p.public_id', 'p.name', 'p.deleted_at', 'l.is_visible', 'l.content']);
 
         return response()->json(['data' => $rows->map(static fn ($row): array => [
             'project_public_id' => $row->public_id,
             'project_name' => ($row->content !== null ? json_decode($row->content, true, flags: JSON_THROW_ON_ERROR)['name'] ?? null : null) ?: $row->name,
             'project_visible' => (bool) $row->is_visible && $row->deleted_at === null,
-            'video_url' => $row->url,
+            'media_url' => $row->url,
+            'media_type' => self::mediaType($row->mime_type),
             'is_active' => (bool) $row->is_active,
         ])])->header('Cache-Control', 'private, no-store');
+    }
+
+    /** @return 'video'|'image' */
+    private static function mediaType(string $mimeType): string
+    {
+        return $mimeType === 'video/mp4' ? 'video' : 'image';
     }
 
     private function promotions(): Builder
