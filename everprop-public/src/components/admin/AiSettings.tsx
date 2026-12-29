@@ -5,6 +5,7 @@ import { apiFetch, EverpropApiError } from "@/lib/everprop-api";
 
 import { isMockDataMode } from "@/lib/data-mode";
 import { useCurrentSession } from "@/hooks/use-current-session";
+import { publishAiSettings } from "@/lib/channel-ai-modes";
 import { SettingsConfirmation } from "./SettingsConfirmation";
 
 type Mode = "AUTONOMOUS" | "COPILOT" | "DISABLED";
@@ -53,6 +54,9 @@ export function AiSettings() {
       });
     return () => { alive = false; };
   }, [mockWriter]);
+
+  // EVP-361: the channel cards show each channel's mode read-only; keep them in step with what is loaded and saved here.
+  useEffect(() => { if (settings) publishAiSettings(settings); }, [settings]);
 
   const modeOf = (channel: Channel) => settings?.channels?.[channel] ?? settings?.mode;
 

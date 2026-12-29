@@ -11,7 +11,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(
 
 function mount(name, { forbidden = false, callback = '', fail = false } = {}) {
   const state = [], refs = [], effects = [], calls = [], locations = [], history = [];
-  let cursor = 0, refCursor = 0;
+  let cursor = 0, refCursor = 0, channelUi;
   const jsx = (type, props) => typeof type === 'function' ? type(props) : { type, props };
   class ApiError extends Error { constructor() { super('private provider details'); this.status = 403; } }
   const data = { enabled: true, connections: [{ id: 'synthetic-connection', username: 'synthetic_business', display_name: 'Instagram synthetic_business', status: 'ACTIVE', token_status: 'UNKNOWN', expires_at: null }] };
@@ -28,6 +28,9 @@ function mount(name, { forbidden = false, callback = '', fail = false } = {}) {
       calls.push({ path, options }); if (forbidden || fail) throw new ApiError();
       return { data: path.endsWith('/authorize') ? { authorization_url: 'https://www.instagram.com/oauth/authorize?state=synthetic' } : path.endsWith('/connect') ? data.connections[0] : data };
     } };
+    if (module === './ChannelUi') return channelUi ??= (() => { const ctx = { exports: {}, require: context.require }; vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../src/components/admin/ChannelUi.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, ctx); return ctx.exports; })();
+    if (module === 'lucide-react') return new Proxy({}, { get: () => () => null });
+    if (module === '@/lib/channel-ai-modes') return { useChannelAiMode: () => undefined, publishAiSettings() {} };
     throw new Error(module);
   } };
   const source = fs.readFileSync(new URL(`../src/components/admin/${name}.tsx`, import.meta.url), 'utf8');
@@ -43,9 +46,9 @@ test('IG identity is visible and unknown expiry requests reconnection', async ()
 });
 test('IG connection requires confirmation; cancel never authorizes', async () => {
   const p = mount('InstagramConnect'); p.render(); await p.load();
-  button(p.render(), 'Conectar Instagram').props.onClick();
+  button(p.render(), 'Reconectar').props.onClick();
   assert.equal(p.calls.length, 1); button(p.render(), 'Cancelar').props.onClick(); assert.equal(p.calls.length, 1);
-  button(p.render(), 'Conectar Instagram').props.onClick(); await button(p.render(), 'Confirmar').props.onClick(); await settle();
+  button(p.render(), 'Reconectar').props.onClick(); await button(p.render(), 'Confirmar').props.onClick(); await settle();
   assert.equal(p.calls[1].options.method, 'POST'); assert.equal(p.locations.length, 1);
 });
 test('IG forbidden config exposes no action or provider details', async () => {
@@ -56,7 +59,9 @@ test('IG forbidden config exposes no action or provider details', async () => {
 test('IG callback removes the code from the address and consumes it only once', async () => {
   const p = mount('InstagramCallback', { callback: '?code=synthetic-code&state=synthetic-state' });
   p.render(); const firstEffect = p.effects[0]; await p.load(); firstEffect(); await settle();
-  assert.equal(p.calls.length, 1); assert.equal(JSON.parse(p.calls[0].options.body).code, 'synthetic-code');
+  // EVP-361: one read-only lookup (to tell «conectada» from «reconectada») may precede it; the code is sent once, only to /connect.
+  const withCode = p.calls.filter(call => JSON.stringify(call).includes('synthetic-code'));
+  assert.equal(withCode.length, 1); assert.ok(withCode[0].path.endsWith('/connect')); assert.equal(JSON.parse(withCode[0].options.body).code, 'synthetic-code');
   assert.equal(p.history[0][2], '/integrations/instagram/callback');
   assert.match(text(p.render()), /@synthetic_business/); assert.doesNotMatch(text(p.render()), /synthetic-code|synthetic-state/);
 });
