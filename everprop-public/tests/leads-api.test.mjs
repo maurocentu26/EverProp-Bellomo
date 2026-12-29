@@ -124,6 +124,22 @@ test('EVP-134: editors send the loaded version and a 409 is recognized as a vers
  assert.equal(api.isLeadVersionConflict(new Error('x')), false);
 });
 
+test('EVP-314: channel origins are shown and locked, and an edit never turns an unknown origin into WEB_FORM', async () => {
+ let body;
+ const api = client((url, init) => { body = JSON.parse(init.body); return {status: 'updated', version: 2}; });
+ const origin = (source_channel) => { const lead = api.mapLead({id: 'l', name: 'Ana', source_channel}); return [lead.origin, lead.originLocked]; };
+ assert.deepEqual(origin('INSTAGRAM_DM'), ['Instagram', true]);
+ assert.deepEqual(origin('FACEBOOK_MESSENGER'), ['Messenger', true]);
+ assert.deepEqual(origin('WEB_CHAT'), ['Chat web', true]);
+ for (const code of ['WHATSAPP', 'WEB_FORM', 'PORTAL', 'REFERRAL', 'INSTAGRAM', 'MANUAL']) assert.equal(origin(code)[1], false, code);
+ assert.deepEqual(origin(undefined), ['Web / Formulario', false]);
+
+ await api.updateEverpropLead('l', {name: 'Ana', origin: 'Messenger'});
+ assert.deepEqual(body, {name: 'Ana'});
+ await api.updateEverpropLead('l', {origin: 'Referido'});
+ assert.deepEqual(body, {source_channel: 'REFERRAL'});
+});
+
 test('EVP-301: mapLead maps multiple apiLead.interests including project-only interests and CRUD endpoints work', async () => {
  const calls = [];
  const api = client((url, init) => {

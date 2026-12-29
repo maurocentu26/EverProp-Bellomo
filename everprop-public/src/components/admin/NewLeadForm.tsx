@@ -277,17 +277,9 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
 
   useEffect(() => {
     if (activeLead) {
-      const originValue = ORIGINS.includes(activeLead.origin)
-        ? activeLead.origin
-        : activeLead.origin?.toLowerCase().includes("web")
-        ? "Web"
-        : activeLead.origin?.toLowerCase().includes("whatsapp")
-        ? "WhatsApp"
-        : "Web";
-
       form.reset({
         name: activeLead.name || "",
-        origin: originValue,
+        origin: activeLead.origin || "Web",
         email: activeLead.email || "",
         phone: activeLead.phone || "",
         stage: activeLead.stage || "new",
@@ -605,7 +597,7 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
           };
           await updateEverpropLead(activeLead.id, {
             name: updatedLead.name,
-            origin: updatedLead.origin,
+            ...(updatedLead.origin !== activeLead.origin ? { origin: updatedLead.origin } : {}),
             email: updatedLead.email,
             phone: updatedLead.phone,
             ...(updatedLead.stage !== activeLead.stage ? { stage: stageApiMap[updatedLead.stage] || "NEW" } : {}),
@@ -956,11 +948,14 @@ export function NewLeadForm({ companyId = "c1", leadId, initialLead, isEditing =
                         <select
                           {...field}
                           id="lead-origin"
+                          disabled={activeLead?.originLocked}
+                          aria-describedby={activeLead?.originLocked ? "lead-origin-hint" : undefined}
                           aria-invalid={fieldState.invalid}
-                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                         >
-                          {ORIGINS.map((origin) => <option key={origin} value={origin}>{origin}</option>)}
+                          {[...new Set([...(activeLead?.origin ? [activeLead.origin] : []), ...ORIGINS])].map((origin) => <option key={origin} value={origin}>{origin}</option>)}
                         </select>
+                        {activeLead?.originLocked && <p id="lead-origin-hint" className="text-xs text-slate-500 dark:text-slate-400">Lo registró el canal por el que ingresó.</p>}
                         {fieldState.invalid && <FieldError errors={[fieldState.error]} className="text-xs font-medium text-rose-600" />}
                       </Field>
                     )}
