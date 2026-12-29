@@ -149,6 +149,8 @@ final class ProductionCheck extends Command
                 $checks['Schema: project landing drafts'] = Schema::hasColumns('project_landing', ['draft_content', 'draft_updated_at', 'draft_updated_by', 'published_version'])
                     && Schema::hasTable('project_landing_versions')
                     && DB::table('schema_versions')->where('version', '2026-12-22.001')->exists();
+                $checks['Schema: landing promotions'] = Schema::hasColumns('landing_promotions', ['asset_id', 'position', 'is_active'])
+                    && DB::table('schema_versions')->where('version', '2026-12-29.001')->exists();
             } catch (Throwable) {
                 $checks['Database and Redis connections'] = false;
             }
