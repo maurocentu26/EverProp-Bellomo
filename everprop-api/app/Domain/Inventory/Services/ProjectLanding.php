@@ -483,10 +483,15 @@ final class ProjectLanding
             ]);
         }
 
-        return (bool) DB::table('project_landing_assets')
+        $asset = DB::table('project_landing_assets')
             ->where('tenant_id', $project->tenant_id)
             ->where('project_id', $project->id)
-            ->where('url', $url)
-            ->delete();
+            ->where('url', $url);
+        // EVP-360: a reel of the promotion pop-up, even a paused one, keeps its file.
+        if (DB::table('landing_promotions')->where('tenant_id', $project->tenant_id)->whereIn('asset_id', (clone $asset)->select('id'))->exists()) {
+            throw ValidationException::withMessages(['url' => 'No podés eliminar un video que está en Promociones. Quitalo primero de esa sección.']);
+        }
+
+        return (bool) $asset->delete();
     }
 }

@@ -177,16 +177,22 @@ export async function restoreVersion(projectId: string, versionNo: number): Prom
   return { legacy: false, draft: result.draft, meta: result.meta };
 }
 
-export async function uploadLandingAsset(projectId: string, file: File) {
-  if (!["image/jpeg", "image/png", "image/webp", "image/avif", "application/pdf"].includes(file.type) || file.size < 1 || file.size > 15 * 1024 * 1024) {
-    throw new Error("Elegí una imagen JPEG, PNG, WebP, AVIF o un PDF de hasta 15 MB.");
-  }
+type UploadRule = { types: string[]; maxMb: number; error: string; timeoutMs: number };
+const materialRule: UploadRule = {
+  types: ["image/jpeg", "image/png", "image/webp", "image/avif", "application/pdf"], maxMb: 15,
+  error: "Elegí una imagen JPEG, PNG, WebP, AVIF o un PDF de hasta 15 MB.", timeoutMs: 120_000,
+};
+/** EVP-360: videos de Promociones. El enlace de subida de la API vence a los 15 minutos. */
+export const reelRule: UploadRule = { types: ["video/mp4"], maxMb: 100, error: "Elegí un video MP4 de hasta 100 MB.", timeoutMs: 840_000 };
+
+export async function uploadLandingAsset(projectId: string, file: File, rule: UploadRule = materialRule) {
+  if (!rule.types.includes(file.type) || file.size < 1 || file.size > rule.maxMb * 1024 * 1024) throw new Error(rule.error);
   const { data: ticket } = await apiFetch<{ data: { upload_url: string; public_url: string; upload_token: string; headers: Record<string, string | string[]> } }>(`/api/v1/admin/projects/${projectId}/landing/media/upload-url`, { method: "POST", body: JSON.stringify({ filename: file.name, mime_type: file.type, file_size: file.size }) });
   const headers = new Headers();
   Object.entries(ticket.headers).forEach(([key, value]) => { if (!["host", "content-length"].includes(key.toLowerCase())) headers.set(key, Array.isArray(value) ? value.join(", ") : value); });
   let response: Response;
   try {
-    response = await fetch(ticket.upload_url, { method: "PUT", headers, body: file, credentials: "omit", signal: AbortSignal.timeout(120_000) });
+    response = await fetch(ticket.upload_url, { method: "PUT", headers, body: file, credentials: "omit", signal: AbortSignal.timeout(rule.timeoutMs) });
   } catch {
     throw new Error("No se pudo enviar el archivo a R2. Revisá tu conexión y la configuración CORS del almacenamiento.");
   }
