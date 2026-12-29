@@ -132,6 +132,9 @@ test('EVP-319: ficha de lead responsive con Container Queries, info esencial fij
   // Info esencial siempre visible en desktop (incluye activos de interés) y en Bottom Sheet siempre al alcance en mobile
   assert.match(leadDetail, /id="lead-rail-interests"/);
   assert.match(leadDetail, /id="lead-essential-sheet"/);
+  // EVP-362: en escritorio es un panel lateral; la hoja inferior queda para celular y tablet, con ancho acotado
+  assert.match(leadDetail, /side=\{isMobile \? "bottom" : "right"\}/);
+  assert.match(leadDetail, /data-\[side=bottom\]:max-w-xl/);
   assert.match(leadDetail, /className="lead-essential-trigger/);
 
   // Tabs en una sola fila con scroll horizontal + scroll-snap entre apartados en mobile (con fallback)
