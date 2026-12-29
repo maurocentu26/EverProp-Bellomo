@@ -3,6 +3,7 @@
 namespace App\Domain\Conversations\Services;
 
 use App\Domain\Conversations\Data\InboundMessage;
+use App\Domain\Conversations\Jobs\FetchMetaContactProfile;
 use App\Domain\Conversations\Support\DroppedMetaEvents;
 use App\Domain\CRM\Services\ContactIdentityResolver;
 use App\Domain\Integrations\Services\IntegrationTokens;
@@ -246,7 +247,7 @@ final class MetaWebhookProcessor
         ?string $eventKind,
         ?string $replyToMid,
     ): void {
-        $this->inbound->accept(new InboundMessage(
+        $result = $this->inbound->accept(new InboundMessage(
             tenantId: (int) $channel->tenant_id,
             channelAccountId: (int) $channel->id,
             identityChannelType: $identityType,
@@ -265,6 +266,11 @@ final class MetaWebhookProcessor
                 'reply_to_mid' => $replyToMid,
             ]),
         ));
+        // EVP-359: the person wrote to the channel, so Meta lets us read their profile name. The message is stored:
+        // a failure here only leaves the contact without a name, never fails or replays the receipt.
+        if (! $result['replayed']) {
+            rescue(fn () => FetchMetaContactProfile::dispatchIfNeeded((int) $channel->tenant_id, (int) $channel->id, $identityType, $senderId));
+        }
     }
 
     /**
