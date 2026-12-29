@@ -25,7 +25,7 @@ final class LandingPromotionTest extends TestCase
     private function identity(string $role = 'TENANT_ADMIN', ?Tenant $tenant = null): Tenant
     {
         // The router keeps each controller, and its tenant, between the requests of one test.
-        foreach (Route::getRoutes() as $route) {
+        foreach (Route::getRoutes()->getRoutes() as $route) {
             $route->flushController();
         }
         $tenant ??= Tenant::factory()->create();

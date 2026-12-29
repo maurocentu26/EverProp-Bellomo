@@ -1,6 +1,6 @@
 # EVP-360 — Módulo web: sección Promociones (reels del emergente de la landing)
 
-Rama `ticket/EVP-360-promociones-reels` · sin commits (cambios locales, pendientes de revisión) · fecha 2026-12-29 · autor: Claude con Mauro Centurión
+Rama `ticket/EVP-360-promociones-reels` · commit `93127db6`, con `develop` integrado (PR #327, `nette/utils` 4.1.7) · fecha 2026-12-29 · autor: Claude con Mauro Centurión
 
 ## 1. Qué pedía el ticket
 Que Bellomo pueda cargar desde el panel los videos del emergente de la web:
@@ -36,9 +36,9 @@ La parte de la landing (el emergente) va en el repositorio `bellomo-landing`.
 ## 4. Cómo se verificó
 Stack Docker aislado `everprop-evp360`, con baseline y todos los forwards importados con `scripts/import-schema.ps1`.
 - `php artisan everprop:schema:verify`: todo PASS (73, 67 y 165), en desarrollo y testing. El forward se volvió a aplicar y terminó con código 0.
-- Suite completa de la API (`php artisan test`): **1570 passed, 2 skipped (13103 assertions)**.
+- Suite completa de la API (`php artisan test`): **1576 passed, 2 skipped (13146 assertions)**, con `develop` integrado.
 - Tests nuevos, `tests/Feature/Inventory/LandingPromotionTest.php` (5): orden, pausa y proyectos ocultos o eliminados; máximo de 3 y videos inválidos; aislamiento entre tenants; permisos sobre todos los proyectos involucrados; bloqueo al borrar un video en uso.
-- Pint sin problemas y PHPStan (nivel 6) `[OK] No errors` sobre los archivos tocados.
+- Pint sin problemas y PHPStan (nivel 6) `[OK] No errors`, ambos sobre todo el proyecto. `composer audit --locked` sin avisos.
 - Panel: 352 de 353 tests. `statistics-excel-export` no corre porque falta `exceljs` en el `node_modules` local; por lo mismo `tsc` solo marca `statistics-excel-export.ts`. ESLint sin errores.
 - Navegador, con una API simulada: alta, límite de 3, orden, pausa, baja y rechazo de otro formato, en escritorio y celular.
 - El aislamiento entre tenants se revisó a mano y con tests; no se usó el agente `tenant-isolation-reviewer`.
