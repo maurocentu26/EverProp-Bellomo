@@ -3440,6 +3440,215 @@
                 }
             }
         },
+        "/api/v1/public/landing/promotions": {
+            "get": {
+                "tags": [
+                    "Public inventory"
+                ],
+                "summary": "EVP-360: active reels of the landing's promotion pop-up, in order",
+                "description": "Only reels of projects visible in the landing. Throttle 120/min.",
+                "responses": {
+                    "200": {
+                        "description": "Maximum 3, Cache-Control: no-store",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "schema_version",
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "schema_version": {
+                                            "const": "1.0"
+                                        },
+                                        "data": {
+                                            "type": "array",
+                                            "maxItems": 3,
+                                            "items": {
+                                                "type": "object",
+                                                "required": [
+                                                    "project_slug",
+                                                    "video_url"
+                                                ],
+                                                "properties": {
+                                                    "project_slug": {
+                                                        "type": "string"
+                                                    },
+                                                    "video_url": {
+                                                        "type": "string"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/web/promotions": {
+            "get": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "summary": "EVP-360: reels of the promotion pop-up, active or paused, of the projects the user can view",
+                "responses": {
+                    "200": {
+                        "description": "Cache-Control: private, no-store",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "maxItems": 3,
+                                            "items": {
+                                                "type": "object",
+                                                "required": [
+                                                    "project_public_id",
+                                                    "video_url",
+                                                    "is_active"
+                                                ],
+                                                "properties": {
+                                                    "project_public_id": {
+                                                        "type": "string",
+                                                        "format": "uuid"
+                                                    },
+                                                    "video_url": {
+                                                        "type": "string",
+                                                        "maxLength": 2048,
+                                                        "description": "Approved video/mp4 asset of that project"
+                                                    },
+                                                    "is_active": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "project_name": {
+                                                        "type": "string"
+                                                    },
+                                                    "project_visible": {
+                                                        "type": "boolean"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "tags": [
+                    "Admin inventory"
+                ],
+                "summary": "EVP-360: replace the whole list; the array order is the order in the pop-up",
+                "description": "Requires publish on every project involved, including those of the reels being removed. Videos are uploaded with /admin/projects/{project}/landing/media/upload-url and confirm. Throttle 30/min.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "promotions"
+                                ],
+                                "properties": {
+                                    "promotions": {
+                                        "type": "array",
+                                        "maxItems": 3,
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "project_public_id",
+                                                "video_url",
+                                                "is_active"
+                                            ],
+                                            "properties": {
+                                                "project_public_id": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                },
+                                                "video_url": {
+                                                    "type": "string",
+                                                    "maxLength": 2048,
+                                                    "description": "Approved video/mp4 asset of that project"
+                                                },
+                                                "is_active": {
+                                                    "type": "boolean"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Saved list",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "maxItems": 3,
+                                            "items": {
+                                                "type": "object",
+                                                "required": [
+                                                    "project_public_id",
+                                                    "video_url",
+                                                    "is_active"
+                                                ],
+                                                "properties": {
+                                                    "project_public_id": {
+                                                        "type": "string",
+                                                        "format": "uuid"
+                                                    },
+                                                    "video_url": {
+                                                        "type": "string",
+                                                        "maxLength": 2048,
+                                                        "description": "Approved video/mp4 asset of that project"
+                                                    },
+                                                    "is_active": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "project_name": {
+                                                        "type": "string"
+                                                    },
+                                                    "project_visible": {
+                                                        "type": "boolean"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Missing publish on a project involved"
+                    },
+                    "422": {
+                        "description": "More than 3 reels, a repeated video, or a video that is not an approved mp4 of that project"
+                    }
+                }
+            }
+        },
         "/api/v1/public/landing/preview": {
             "get": {
                 "tags": [

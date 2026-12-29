@@ -2553,7 +2553,9 @@ final class AgentTurnTest extends TestCase
         ]);
         $this->visitorSays($f2, '¿Qué lotes tienen en Los Arenales?');
         $this->assertSame(['UNSUPPORTED_LOCATION'], $this->trace($f2)['guard']);
-        $this->assertSame('WAITING_HUMAN', $this->state($f2)->control_state);
+        // EVP-358: the reply is discarded, and the server answers with what the search did return.
+        $this->assertStringNotContainsString('Alto Padilla', last($this->visible($f2)));
+        $this->assertSame('AI_ACTIVE', $this->state($f2)->control_state);
 
         // Empty search rule: prompt instructs not claiming non-existence, and an honest abstention passes OutputGuard.
         $f3 = $this->fixture();
@@ -2572,6 +2574,223 @@ final class AgentTurnTest extends TestCase
         $this->assertSame(['¿Tienen lotes en Loteo Mirador?', $abstain], $this->visible($f3));
         $this->assertSame([], $this->trace($f3)['guard']);
         $this->assertSame('AI_ACTIVE', $this->state($f3)->control_state);
+    }
+
+    public function test_discarded_catalog_reply_becomes_the_servers_overview_and_never_for_other_violations(): void
+    {
+        $overview = '/^En el catálogo figuran .+\. ¿(?:De cuál querés que te cuente más|Qué más querés saber)\?$/u';
+        $search = ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']);
+
+        // The first question of a visitor never ends in a handoff because the model wrote an unbacked figure.
+        $f = $this->fixture();
+        DB::table('properties')->where('public_id', $f['foreign'])->update(['neighborhood' => 'Barrio Ajeno']);
+        $this->llm([$search, ScriptedLlm::text('Tenemos lotes de 777 m² para vos.')]);
+        $this->visitorSays($f, 'loteos en alto comedero');
+        $reply = last($this->visible($f));
+        $this->assertMatchesRegularExpression($overview, $reply);
+        $this->assertStringNotContainsString('777', $reply);
+        $this->assertStringNotContainsString('disponible', $reply);
+        $this->assertSame(['UNSUPPORTED_FACT'], $this->trace($f)['guard'], 'the discarded reply stays on record');
+        $this->assertSame(['CATALOG_OVERVIEW'], $this->trace($f)['adjusted']);
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        $this->assertStringNotContainsString('Barrio Ajeno', $reply, 'another tenant');
+
+        // The same overview twice would not be answering: a person takes it.
+        $this->llm([$search, ScriptedLlm::text('Son lotes de 888 m².')]);
+        $this->visitorSays($f, '¿y cuánto miden?');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+
+        foreach (['Tenemos lotes de 777 m² desde USD 25.000.', 'Quedan lotes disponibles de 777 m².', 'Tenemos lotes de 777 m² en 36 cuotas.',
+            'Tenemos lotes de 777 m² y ya registré tu interés.'] as $blocked) {
+            $g = $this->fixture();
+            $this->llm([$search, ScriptedLlm::text($blocked)]);
+            $this->visitorSays($g, 'loteos en alto comedero');
+            $this->assertSame('WAITING_HUMAN', $this->state($g)->control_state, $blocked);
+            $this->assertStringNotContainsString('777', last($this->visible($g)));
+        }
+
+        // The place that found the project by its address backs the reply; another place of the tenant does not.
+        $j = $this->fixture();
+        $tenantId = (int) $j['tenant']->id;
+        $project = (int) DB::table('projects')->insertGetId(['tenant_id' => $tenantId, 'public_id' => (string) Str::uuid(), 'name' => 'Loteo Sintético',
+            'project_type' => 'LAND_DEVELOPMENT', 'status' => 'UNDER_CONSTRUCTION', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy', 'address' => 'Barrio Sargento Cabral / Alto Comedero']);
+        DB::table('project_landing')->insert(['tenant_id' => $tenantId, 'project_id' => $project, 'slug' => 'evp358-'.$project, 'is_visible' => true, 'content' => '{}']);
+        DB::table('properties')->where('public_id', $j['priced'])->update(['project_id' => $project, 'area_m2' => '300.00']);
+        DB::table('properties')->where('public_id', $j['sold'])->update(['neighborhood' => 'Alto Comedero']); // known place, not in the results
+        $said = 'En Alto Comedero tenemos el Loteo Sintético, con lotes desde 300 m².';
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', ['location' => 'Alto Comedero', 'category' => 'LOT']), ScriptedLlm::text($said)]);
+        $this->visitorSays($j, 'info sobre loteos');
+        $this->assertSame($said, last($this->visible($j)), json_encode($this->trace($j), JSON_THROW_ON_ERROR));
+        // A street, a route or a distance named after the place does not put the project there.
+        // Nor does a project of the same name: another tenant's, a hidden one, or a visible one that makes the name ambiguous.
+        $twin = fn (int $owner, bool $visible): int => tap((int) DB::table('projects')->insertGetId(['tenant_id' => $owner, 'public_id' => (string) Str::uuid(),
+            'name' => 'Loteo Sintético', 'project_type' => 'LAND_DEVELOPMENT', 'status' => 'UNDER_CONSTRUCTION', 'city' => 'San Salvador de Jujuy',
+            'province' => 'Jujuy', 'address' => 'Barrio Sargento Cabral / Alto Comedero']), fn (int $id) => DB::table('project_landing')->insert(['tenant_id' => $owner,
+                'project_id' => $id, 'slug' => 'evp358-'.$id, 'is_visible' => $visible, 'content' => '{}']));
+        $foreignTenant = (int) DB::table('properties')->where('public_id', $j['foreign'])->value('tenant_id');
+        $this->assertNotSame($tenantId, $foreignTenant);
+        foreach ([[$foreignTenant, true, 'Centro'], [$tenantId, false, 'Centro'], [$tenantId, true, 'Barrio Sargento Cabral / Alto Comedero']] as [$owner, $visible, $own]) {
+            DB::table('projects')->where('id', $project)->update(['address' => $own]);
+            $id = $twin($owner, $visible);
+            $this->llm([ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']), ScriptedLlm::text($said)]);
+            $k = $j;
+            unset($k['token']); // a new conversation each time
+            $this->visitorSays($k, 'info sobre loteos');
+            $this->assertSame(['UNSUPPORTED_LOCATION'], $this->trace($k)['guard'], $owner.' '.json_encode($visible));
+            if ($own === 'Centro') { // and a twin this channel cannot show does not count: the visible one keeps its own address
+                DB::table('projects')->where('id', $project)->update(['address' => 'Barrio Sargento Cabral / Alto Comedero']);
+                $this->llm([ScriptedLlm::tool('buscar_propiedades', ['category' => 'LOT']), ScriptedLlm::text($said)]);
+                $k = $j;
+                unset($k['token']);
+                $this->visitorSays($k, 'info sobre loteos');
+                $this->assertSame([], $this->trace($k)['guard'] ?? [], $owner.' '.json_encode($visible));
+            }
+            DB::table('project_landing')->where('project_id', $id)->delete();
+            DB::table('projects')->where('id', $id)->delete();
+        }
+
+        // The server's overview never names a hidden project nor another tenant's.
+        $o = $this->fixture();
+        foreach ([[$o['priced'], 'Loteo Visible', true], [$o['no_price'], 'Loteo Oculto', false], [$o['foreign'], 'Loteo Ajeno', true]] as [$publicId, $name, $visible]) {
+            $id = $twin($owner = (int) DB::table('properties')->where('public_id', $publicId)->value('tenant_id'), $visible);
+            DB::table('projects')->where('id', $id)->update(['name' => $name]);
+            DB::table('properties')->where('public_id', $publicId)->where('tenant_id', $owner)->update(['project_id' => $id]);
+        }
+        $this->llm([$search, ScriptedLlm::text('Tenemos lotes de 777 m² para vos.')]);
+        $this->visitorSays($o, 'info sobre loteos');
+        $this->assertStringContainsString('Loteo Visible', last($this->visible($o)));
+        $this->assertStringNotContainsString('Oculto', last($this->visible($o)));
+        $this->assertStringNotContainsString('Ajeno', last($this->visible($o)));
+
+        foreach (['Av. Alto Comedero, Centro', 'Alto Comedero 320', 'Camino a Alto Comedero', 'Cercanías Alto Comedero', 'Calle Alto Comedero N° 5'] as $address) {
+            DB::table('projects')->where('id', $project)->update(['address' => $address]);
+            $this->llm([ScriptedLlm::tool('buscar_propiedades', ['location' => 'Alto Comedero', 'category' => 'LOT']), ScriptedLlm::text($said)]);
+            $k = $j;
+            unset($k['token']);
+            $this->visitorSays($k, 'info sobre loteos');
+            $this->assertSame(['UNSUPPORTED_LOCATION'], $this->trace($k)['guard'], $address);
+        }
+
+        // Without a search this turn (or with nothing found) there is nothing to list.
+        $h = $this->fixture();
+        $this->llm([ScriptedLlm::text('Tenemos lotes de 777 m².')]);
+        $this->visitorSays($h, 'loteos en alto comedero');
+        $this->assertSame('WAITING_HUMAN', $this->state($h)->control_state);
+        $this->llm([ScriptedLlm::tool('buscar_propiedades', ['location' => 'Zona Inexistente']), ScriptedLlm::text('Tenemos lotes de 777 m².')]);
+        $i = $this->fixture();
+        $this->visitorSays($i, 'loteos en zona inexistente');
+        $this->assertSame('WAITING_HUMAN', $this->state($i)->control_state);
+    }
+
+    /** EVP-358: "¿y de qué tamaño son?" answered from the conversation, without searching, is read again from the catalogue. */
+    public function test_a_follow_up_answered_without_searching_is_checked_against_the_live_catalogue(): void
+    {
+        $lots = function (array $f, string $name, string $publicId, bool $visible = true): int {
+            $tenantId = (int) DB::table('properties')->where('public_id', $publicId)->value('tenant_id');
+            $id = (int) DB::table('projects')->insertGetId(['tenant_id' => $tenantId, 'public_id' => (string) Str::uuid(), 'name' => $name,
+                'project_type' => 'LAND_DEVELOPMENT', 'status' => 'UNDER_CONSTRUCTION', 'city' => 'San Salvador de Jujuy', 'province' => 'Jujuy']);
+            DB::table('project_landing')->insert(['tenant_id' => $tenantId, 'project_id' => $id, 'slug' => 'evp358-'.$id, 'is_visible' => $visible, 'content' => '{}']);
+            DB::table('properties')->where('public_id', $publicId)->update(['project_id' => $id, 'category' => 'LOT', 'operation' => 'SALE', 'area_m2' => '300.00']);
+
+            return $id;
+        };
+        $bigger = fn (array $f): int => DB::table('properties')->where('public_id', $f['no_price'])->update([
+            'project_id' => DB::table('properties')->where('public_id', $f['priced'])->value('project_id'), 'category' => 'LOT', 'operation' => 'SALE', 'area_m2' => '412.50']);
+        $search = ScriptedLlm::tool('buscar_propiedades', ['project' => 'Valle Sintético']);
+
+        $f = $this->fixture();
+        $lots($f, 'Valle Sintético', $f['priced']);
+        $bigger($f);
+        $llm = $this->llm([$search, ScriptedLlm::text('Valle Sintético cuenta con lotes de 300 a 412,5 m².')]);
+        $this->visitorSays($f, 'contame de Valle Sintético');
+        $this->assertSame('Valle Sintético cuenta con lotes de 300 a 412,5 m².', last($this->visible($f)));
+        $seen = (string) json_encode($llm->calls[1]['messages'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('412,5', $seen);
+        $this->assertStringNotContainsString('300.00', $seen, 'the model copies what it reads');
+
+        // The reply names the project: the same text goes out, with one model call.
+        $llm = $this->llm([ScriptedLlm::text('Los lotes de Valle Sintético van de 300 a 412,5 m².')]);
+        $this->visitorSays($f, 'y de que tamaño son los lotes?');
+        $this->assertSame('Los lotes de Valle Sintético van de 300 a 412,5 m².', last($this->visible($f)), json_encode($this->trace($f), JSON_THROW_ON_ERROR));
+        $this->assertCount(1, $llm->calls);
+        $this->assertSame(['CATALOG_LOOKUP'], $this->trace($f)['adjusted']);
+        $this->assertSame([], $this->trace($f)['guard']);
+
+        // It does not name it, or the figure is wrong: the server says it, about the project of the previous reply.
+        $this->llm([ScriptedLlm::text('Los lotes son de 777 m².')]);
+        $this->visitorSays($f, '¿seguro?');
+        $this->assertSame('En el catálogo figuran lotes en Valle Sintético (de 300 a 412,5 m²). ¿Qué más querés saber?', last($this->visible($f)));
+        $this->assertSame(['CATALOG_LOOKUP', 'CATALOG_OVERVIEW'], $this->trace($f)['adjusted']);
+        $this->assertSame('AI_ACTIVE', $this->state($f)->control_state);
+        // The same answer twice is no answer: a person takes it.
+        $this->llm([ScriptedLlm::text('Los lotes son de 888 m².')]);
+        $this->visitorSays($f, 'no entiendo');
+        $this->assertSame('WAITING_HUMAN', $this->state($f)->control_state);
+
+        // Read live: a surface that changed since the previous reply is not repeated.
+        $g = $this->fixture();
+        $lots($g, 'Valle Sintético', $g['priced']);
+        $bigger($g);
+        $this->llm([$search, ScriptedLlm::text('Valle Sintético cuenta con lotes de 300 a 412,5 m².')]);
+        $this->visitorSays($g, 'contame de Valle Sintético');
+        DB::table('properties')->where('public_id', $g['no_price'])->update(['area_m2' => '350.00']);
+        $this->llm([ScriptedLlm::text('Los lotes de Valle Sintético van de 300 a 412,5 m².')]);
+        $this->visitorSays($g, 'y de que tamaño son los lotes?');
+        $this->assertStringContainsString('(de 300 a 350 m²)', last($this->visible($g)));
+
+        // Never a hidden project nor another tenant's, and any other violation still hands off.
+        foreach ([['Oculto Sintético', 'priced', false], ['Ajeno Sintético', 'foreign', true]] as [$name, $which, $visible]) {
+            $h = $this->fixture();
+            $lots($h, $name, $h[$which], $visible);
+            $this->llm([ScriptedLlm::text("Los lotes de {$name} van desde 300 m².")]);
+            $this->visitorSays($h, "que tamaño tienen los lotes de {$name}?");
+            $this->assertSame('WAITING_HUMAN', $this->state($h)->control_state, $name);
+            $this->assertStringNotContainsString($name, last($this->visible($h)));
+            $this->assertSame(['UNSUPPORTED_FACT'], $this->trace($h)['guard'], $name);
+            $this->assertNotContains('CATALOG_LOOKUP', $this->trace($h)['adjusted'] ?? [], $name);
+        }
+        // Nor the surfaces of a project of the same name: another tenant's, or a hidden one of this tenant.
+        foreach (['foreign' => true, 'sold' => false] as $which => $visible) {
+            $h = $this->fixture();
+            $lots($h, 'Valle Sintético', $h['priced']);
+            $bigger($h);
+            $lots($h, 'Valle Sintético', $h[$which], $visible);
+            DB::table('properties')->where('public_id', $h[$which])->update(['area_m2' => '900.00', 'status' => 'AVAILABLE']);
+            $this->llm([ScriptedLlm::text('Los lotes de Valle Sintético van de 300 a 900 m².')]);
+            $this->visitorSays($h, 'y los lotes de Valle Sintético?');
+            $this->assertSame('En el catálogo figuran lotes en Valle Sintético (de 300 a 412,5 m²). ¿Qué más querés saber?', last($this->visible($h)), $which);
+        }
+        // Nor, on the web, a project that has no landing.
+        $h = $this->fixture();
+        DB::table('project_landing')->where('project_id', $lots($h, 'Valle Sintético', $h['priced']))->delete();
+        $this->llm([ScriptedLlm::text('Los lotes de Valle Sintético van desde 300 m².')]);
+        $this->visitorSays($h, 'y los lotes de Valle Sintético?');
+        $this->assertSame('WAITING_HUMAN', $this->state($h)->control_state);
+        $this->assertNotContains('CATALOG_LOOKUP', $this->trace($h)['adjusted'] ?? []);
+        // "Te paso con un asesor" without the tool: nobody was told, so it keeps handing off; an offer is no promise.
+        foreach (['Los lotes de Valle Sintético son desde 300 m². Te paso con un asesor.', 'Le aviso a un asesor. Los lotes de Valle Sintético van desde 300 m².',
+            'Los lotes de Valle Sintético van desde 300 m². Un asesor te va a llamar.', 'Los lotes de Valle Sintético van desde 300 m² y cuestan USD 25.000.', 'Quedan lotes disponibles en Valle Sintético desde 300 m².'] as $blocked) {
+            $i = $this->fixture();
+            $lots($i, 'Valle Sintético', $i['priced']);
+            $this->llm([ScriptedLlm::text($blocked)]);
+            $this->visitorSays($i, 'y los lotes de Valle Sintético?');
+            $this->assertSame('WAITING_HUMAN', $this->state($i)->control_state, $blocked);
+        }
+        // Two overviews in a row at most, even when each one is about another project.
+        $m = $this->fixture();
+        $lots($m, 'Valle Sintético', $m['priced']);
+        $lots($m, 'Loma Sintética', $m['no_price']);
+        foreach (['Valle Sintético' => 'AI_ACTIVE', 'Loma Sintética' => 'AI_ACTIVE', 'Valle Sintético ' => 'WAITING_HUMAN'] as $name => $state) {
+            $this->llm([ScriptedLlm::text('Los lotes de '.trim($name).' son de 777 m².')]);
+            $this->visitorSays($m, 'y los lotes de '.trim($name).'?');
+            $this->assertSame($state, $this->state($m)->control_state, $name.json_encode($this->trace($m), JSON_THROW_ON_ERROR));
+        }
+        $offer = 'En Valle Sintético hay lotes desde 300 m². ¿Querés que un asesor te contacte?';
+        $j = $this->fixture();
+        $lots($j, 'Valle Sintético', $j['priced']);
+        $this->llm([ScriptedLlm::text($offer)]);
+        $this->visitorSays($j, 'y los lotes de Valle Sintético?');
+        $this->assertSame($offer, last($this->visible($j)), json_encode($this->trace($j), JSON_THROW_ON_ERROR));
     }
 
     public function test_open_catalog_inquiry_shows_all_projects_and_zones_without_unit_codes_and_passes_output_guard(): void
@@ -2637,8 +2856,8 @@ final class AgentTurnTest extends TestCase
                 $this->assertSame(['Huasi Sintético'], array_values(array_unique(array_column($data['items'], 'project'))));
                 $this->assertSame(['Colinas Sintético', 'Huasi Sintético', 'Yala'], array_column($data['projects'], 'project'));
                 $this->assertContains('Alto Padilla', array_column($data['zones'], 'neighborhood'));
-                $this->assertSame('300.00', $data['projects'][0]['area_m2_min']);
-                $this->assertSame('412.00', $data['projects'][0]['area_m2_max']);
+                $this->assertSame('300', $data['projects'][0]['area_m2_min']);
+                $this->assertSame('412', $data['projects'][0]['area_m2_max']);
                 $this->assertStringNotContainsString('73-AP1-', json_encode($data, JSON_THROW_ON_ERROR));
 
                 return ScriptedLlm::text($reply)($request);

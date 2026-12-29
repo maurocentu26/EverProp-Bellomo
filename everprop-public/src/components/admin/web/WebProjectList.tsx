@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Eye, Globe, Image as ImageIcon, Pencil, Search } from "lucide-react";
+import { Clapperboard, Eye, Globe, Image as ImageIcon, Pencil, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/everprop-api";
 import { webStatus, webStatusLabels, type WebStatus } from "@/lib/landing-editor";
@@ -52,9 +52,12 @@ export default function WebProjectList() {
   }, {}), [projects]);
 
   return <div className="mx-auto max-w-7xl space-y-5">
-    <header className="flex flex-col gap-1 border-b border-slate-200 pb-4">
-      <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900"><Globe className="h-6 w-6 text-blue-700" aria-hidden="true" /> Módulo web</h1>
-      <p className="text-sm text-slate-600">Proyectos que se muestran en la web. Los cambios se guardan como borrador hasta publicarlos.</p>
+    <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-4">
+      <div className="flex flex-col gap-1">
+        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900"><Globe className="h-6 w-6 text-blue-700" aria-hidden="true" /> Módulo web</h1>
+        <p className="text-sm text-slate-600">Proyectos que se muestran en la web. Los cambios se guardan como borrador hasta publicarlos.</p>
+      </div>
+      <Link href="/admin/web/promociones" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 hover:bg-slate-100"><Clapperboard className="h-4 w-4" aria-hidden="true" /> Promociones</Link>
     </header>
 
     <div className="flex flex-wrap items-end gap-3" role="search">

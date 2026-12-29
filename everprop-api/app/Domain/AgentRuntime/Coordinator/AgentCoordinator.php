@@ -2,6 +2,7 @@
 
 namespace App\Domain\AgentRuntime\Coordinator;
 
+use App\Domain\AgentRuntime\Knowledge\KnowledgeSafety;
 use App\Domain\AgentRuntime\Knowledge\KnowledgeService;
 use App\Domain\AgentRuntime\Llm\LlmClient;
 use App\Domain\AgentRuntime\Llm\LlmFailure;
@@ -16,6 +17,7 @@ use App\Domain\Conversations\Jobs\DispatchOutboundJob;
 use App\Domain\Conversations\Services\BusinessHours;
 use App\Domain\Conversations\Services\ConversationControl;
 use App\Domain\Conversations\Services\InboundMessageService;
+use App\Domain\Inventory\Models\Project;
 use App\Domain\Usage\QuotaExceeded;
 use App\Domain\Usage\UsageLedger;
 use Carbon\CarbonImmutable;
@@ -116,6 +118,9 @@ final class AgentCoordinator
             }
             [$text, $violations] = $this->screen($text, $context, $trace);
             $clarification = $trace['visit_clarification'] ?? null;
+            if ($confirmed === null && $clarification === null && $this->lookUpAgain($context, $text, $violations, $trace)) {
+                [$text, $violations] = $this->screen($text, $context, $trace);
+            }
             if ($confirmed === null && $clarification === null && $violations === []) {
                 $text = $this->qualified($context, $text, $trace);
                 // EVP-353: rule 5 says a visitor who wants to visit without a day and time is handed off, never asked;
@@ -129,6 +134,9 @@ final class AgentCoordinator
                 $trace['guard'] = $violations === [] ? ['EMPTY_REPLY'] : $violations;
                 if ($clarification !== null) {
                     $text = $this->prompts->visitClarification($clarification);
+                } elseif ($confirmed === null && ($overview = $this->catalogOverview($context, $violations, $trace)) !== null) {
+                    $text = $overview;
+                    $trace['adjusted'][] = 'CATALOG_OVERVIEW';
                 } else {
                     $context->handoff ??= ['reason' => 'NO_EVIDENCE', 'summary' => 'Respuesta descartada por control de salida.'];
                     $text = $this->prompts->guardedNotice($this->back($tenantId));
@@ -452,6 +460,121 @@ final class AgentCoordinator
     }
 
     /**
+     * EVP-358: the search worked but the model's text carried a number or a place that the guard cannot back. The model's
+     * text is still discarded; instead of handing off a visitor who only asked what there is, the server lists the
+     * projects (or zones) this turn's search returned. Only those two codes: a price, availability, a unit code, terms or
+     * an unregistered action keep handing off, and so does an answer that would repeat the previous one word for word
+     * or be the third of these in a row.
+     *
+     * @param  list<string>  $violations
+     * @param  array<string, mixed>  $trace
+     */
+    private function catalogOverview(ToolContext $context, array $violations, array $trace): ?string
+    {
+        if ($violations === [] || array_diff($violations, ['UNSUPPORTED_FACT', 'UNSUPPORTED_LOCATION']) !== [] || $context->handoff !== null
+            || $trace['tools'] === [] || array_any($trace['tools'], fn (array $t): bool => ! $t['ok'] || $t['name'] !== 'buscar_propiedades')
+            || array_all([0, 1], fn (int $back): bool => in_array('CATALOG_OVERVIEW', $this->lastTrace($context, $back)['adjusted'] ?? [], true))) {
+            return null;
+        }
+        $rows = array_values(array_filter($trace['facts'] ?? [], fn (array $f): bool => (bool) ($f['summary_only'] ?? false)));
+        $names = [];
+        $areas = [];
+        foreach ([['project'], ['neighborhood', 'city']] as $fields) {
+            foreach ($names === [] ? $rows : [] as $row) {
+                foreach ($fields as $field) {
+                    // Admin text that goes out as written: only plain names, never markup, a long text or instructions.
+                    if (is_string($row[$field] ?? null) && preg_match('/^[\p{L}\p{N}][\p{L}\p{N} .,°º\'()\-]{0,79}$/u', trim($row[$field])) === 1
+                        && ! KnowledgeSafety::hasInstructions($row[$field])) {
+                        $key = mb_strtolower(trim($row[$field]));
+                        $names[$key] = trim($row[$field]);
+                        if ($field === 'project') {
+                            $areas[$key][] = [$row['category'] ?? null, $row['area_m2_min'] ?? null, $row['area_m2_max'] ?? null];
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if ($names === []) {
+            return null;
+        }
+        $categories = array_values(array_unique(array_column($rows, 'category')));
+        // A project's surfaces only when there is one range to tell (one category, one operation).
+        $surfaces = [];
+        foreach ($areas as $key => $ranges) {
+            $ranges = array_values(array_unique($ranges, SORT_REGULAR));
+            if (count($ranges) === 1 && is_numeric($ranges[0][1]) && is_numeric($ranges[0][2]) && (float) $ranges[0][1] < (float) $ranges[0][2]) {
+                $surfaces[$names[$key]] = [self::readableNumber((string) $ranges[0][1]), self::readableNumber((string) $ranges[0][2])];
+            }
+        }
+        $last = $this->history($context);
+        $last = (string) (array_last(array_filter($last, fn (array $turn): bool => $turn['role'] === 'assistant'))['content'] ?? '');
+        // Server text, but built from the tenant's names: it goes out only if it passes the same checks as any reply.
+        foreach ($surfaces === [] ? [[]] : [$surfaces, []] as $shown) {
+            [$text, $found] = $this->screen($this->prompts->catalogOverview(array_values($names),
+                count($categories) === 1 ? (string) $categories[0] : null, $shown), $context, $trace);
+            if ($found === []) {
+                return str_ends_with($last, $text) ? null : $text;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * EVP-358: the model answered a follow-up from the conversation ("¿y de qué tamaño son?") without searching, so
+     * nothing this turn backs its figures. Instead of handing off, the server reads from the live catalogue the projects
+     * the reply or the visitor names (else those of the previous reply); the caller checks the same text again. No
+     * model call, and nothing becomes evidence but what the search tool would have returned.
+     *
+     * @param  list<string>  $violations
+     * @param  array<string, mixed>  $trace
+     */
+    private function lookUpAgain(ToolContext $context, string $text, array $violations, array &$trace): bool
+    {
+        if ($violations === [] || array_diff($violations, ['UNSUPPORTED_FACT', 'UNSUPPORTED_LOCATION']) !== []
+            || $trace['tools'] !== [] || $context->handoff !== null || $this->promisesAdvisor($text)) {
+            return false;
+        }
+        $inventory = app(PublicInventory::class);
+        $landing = $context->channelType === 'WEB_CHAT';
+        $names = array_values(array_unique($inventory->projects($context->tenantId, $landing)->pluck('name')->map(strval(...))->all()));
+        $history = $this->history($context);
+        $said = fn (string $role): string => (string) (array_last(array_filter($history, fn (array $turn): bool => $turn['role'] === $role))['content'] ?? '');
+        $about = $this->guard->namedProjects($text."\n".$said('user'), $names) ?: $this->guard->namedProjects($said('assistant'), $names);
+        if ($about === []) {
+            return false;
+        }
+        $data = $inventory->catalogueSummary($inventory->query($context->tenantId, $landing)->whereIn('pr.name', $about));
+        if ($data['projects'] === []) {
+            return false;
+        }
+        $trace['tools'][] = ['name' => 'buscar_propiedades', 'ok' => true, 'code' => null, 'replayed' => false, 'server' => true];
+        $trace['adjusted'][] = 'CATALOG_LOOKUP';
+        $this->collectFacts('buscar_propiedades', [], ['ok' => true, 'data' => $data], $trace);
+
+        return true;
+    }
+
+    /**
+     * "Te paso con un asesor", "un asesor te va a llamar": said without the tool, nobody was told, so the turn must keep
+     * handing off. An offer ("¿querés que un asesor se comunique?") or "el precio te lo detalla un asesor" is no promise.
+     */
+    private function promisesAdvisor(string $text): bool
+    {
+        $said = Str::lower(Str::ascii((string) preg_replace('/¿[^?]*+\?/u', ' ', $text)));
+
+        return preg_match('/\b(?:te\s+(?:paso|derivo|comunico|conecto|transfiero)\b|(?:le\s+)?(?:aviso|avise|pido|pedi)\s+a\b'
+            .'|asesor(?:es|a|as)?\s+(?:del\s+equipo\s+)?(?:te|se)\s+(?:van?\s+a\s+)?(?:llam|contact|comunic|escrib|respond))/', $said) !== 0;
+    }
+
+    /** "300.00" reads "300" and "455.15" reads "455,15". */
+    private static function readableNumber(string $number): string
+    {
+        return str_replace('.', ',', str_contains($number, '.') ? rtrim(rtrim($number, '0'), '.') : $number);
+    }
+
+    /**
      * One billable call with its own reservation; one retry across the whole turn.
      *
      * @param  list<array<string, mixed>>  $messages
@@ -540,6 +663,12 @@ final class AgentCoordinator
                 unset($item['title']);
             }
             unset($item['code']);
+            // EVP-358: the model copies surfaces as it reads them; the evidence (collectFacts) keeps the stored value.
+            foreach (['area_m2', 'area_m2_min', 'area_m2_max'] as $area) {
+                if (is_numeric($item[$area] ?? null)) {
+                    $item[$area] = self::readableNumber((string) $item[$area]);
+                }
+            }
 
             return $item;
         };
@@ -547,8 +676,10 @@ final class AgentCoordinator
             return $envelope;
         }
         $envelope['data'] = $strip($envelope['data']);
-        if (is_array($envelope['data']['items'] ?? null)) {
-            $envelope['data']['items'] = array_map(fn (mixed $item): mixed => is_array($item) ? $strip($item) : $item, $envelope['data']['items']);
+        foreach (['items', 'projects'] as $list) {
+            if (is_array($envelope['data'][$list] ?? null)) {
+                $envelope['data'][$list] = array_map(fn (mixed $item): mixed => is_array($item) ? $strip($item) : $item, $envelope['data'][$list]);
+            }
         }
 
         return $envelope;
@@ -621,6 +752,36 @@ final class AgentCoordinator
     }
 
     /**
+     * EVP-358: buscar_propiedades also matches the project's address ("loteos en Alto Comedero"), which no row carries.
+     * The tenant's places written in the address of a project returned this turn, read from the table and never from the
+     * search arguments. The place must be a whole part of the address ("Barrio Sargento Cabral / Alto Comedero"): "Av.
+     * Palpalá 100", "camino a Perico" or "cercanías Barrio X" do not say the project is there. Only projects this channel
+     * may show, and none when two share the name.
+     *
+     * @param  list<array<string, mixed>>  $facts
+     * @param  list<string>  $locations
+     * @return list<string>
+     */
+    private function addressPlaces(ToolContext $context, array $facts, array $locations): array
+    {
+        $projects = array_values(array_unique(array_filter(array_column($facts, 'project'), fn (mixed $p): bool => is_string($p) && $p !== '')));
+        if ($projects === []) {
+            return [];
+        }
+        $fold = fn (string $t): string => mb_strtolower(Str::ascii(trim($t)));
+        $parts = [];
+        $visible = app(PublicInventory::class)->projects($context->tenantId, $context->channelType === 'WEB_CHAT')
+            ->whereIn('name', $projects)->get(['name', 'address'])->groupBy(fn (Project $p): string => $fold((string) $p->name));
+        foreach ($visible->filter(fn ($same): bool => $same->count() === 1)->flatten(1) as $found) {
+            foreach (preg_split('/[,;()\/]|\s[-\x{2013}]\s/u', (string) $found->address) ?: [] as $part) {
+                $parts[] = $fold((string) preg_replace('/^\s*(?:barrio|b\s?[°º]\.?|zona)\s+/iu', '', $part));
+            }
+        }
+
+        return array_values(array_filter($locations, fn (string $place): bool => in_array($fold($place), $parts, true)));
+    }
+
+    /**
      * The only way out for text, to the channel (deliver) or to the advisor (copilot draft). EVP-113: the model cites
      * [fuente: F1] as a sign of support, but ids are internal. The ORIGINAL text is sent (no NFKC copy): without
      * invisible characters and marks, then truncated; the guard checks exactly that text (it normalizes internally).
@@ -653,14 +814,15 @@ final class AgentCoordinator
             fn ($selector): bool => is_string($selector) && in_array($selector, $selectors, true)));
         // Match the resolver's lowercase lookup exactly: an uppercase duplicate must not authorize another tenant.
         $hosts = array_values(array_filter($hosts, fn ($host): bool => is_string($host) && $host === strtolower($host)));
-        $check = function (string $part, array $requested = [], ?string $factsText = null) use ($context, &$trace, $draft, $visitor, $locations, $allowed, $hosts, &$facts): array {
+        $addressPlaces = $this->addressPlaces($context, $facts, $locations);
+        $check = function (string $part, array $requested = [], ?string $factsText = null) use ($context, &$trace, $draft, $visitor, $locations, $addressPlaces, $allowed, $hosts, &$facts): array {
             // EVP-200: no tool price is ever evidence. EVP-261: financing is on only with sources of allowed projects.
             $financing = $draft ? [] : ($trace['financing'] ?? []);
 
             $violations = $this->guard->check($part, [], $trace['knowledge'] ?? [],
                 $trace['visit_requested'] ?? false, $draft, outOfHours: ! $draft && $this->back($context->tenantId) !== null,
                 visitorMessages: $visitor, requested: $requested, facts: $facts, inventoryChecked: $trace['inventory_checked'] ?? false,
-                locations: $locations, notFound: $trace['not_found'] ?? [], serverTexts: $allowed, factsText: $factsText, allowedHosts: $hosts,
+                locations: $locations, addressPlaces: $addressPlaces, notFound: $trace['not_found'] ?? [], serverTexts: $allowed, factsText: $factsText, allowedHosts: $hosts,
                 financingAllowed: $financing !== [], financingKnowledge: $financing, closedProjects: $trace['closed_projects'] ?? [],
                 persistedActions: array_column(array_filter($trace['tools'], fn (array $t): bool => $t['ok'] === true
                     && ($t['persisted'] ?? false) === true && in_array($t['name'], ['registrar_interes', 'registrar_contacto', 'solicitar_visita'], true)), 'name'));
@@ -791,10 +953,16 @@ final class AgentCoordinator
     /** EVP-259: the previous assistant turn of this conversation already asked the visitor to repeat a lookup. */
     private function lastTurnNotExecuted(ToolContext $context): bool
     {
-        $trace = DB::table('chatbot_runs')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
-            ->where('id', '<', $context->runId)->orderByDesc('id')->value('trace_json');
+        return in_array('NOT_EXECUTED', array_column((array) ($this->lastTrace($context)['tools'] ?? []), 'code'), true);
+    }
 
-        return in_array('NOT_EXECUTED', array_column((array) (json_decode((string) $trace, true)['tools'] ?? []), 'code'), true);
+    /** @return array<string, mixed> trace of the previous run of this conversation */
+    private function lastTrace(ToolContext $context, int $back = 0): array
+    {
+        $trace = DB::table('chatbot_runs')->where('tenant_id', $context->tenantId)->where('conversation_id', $context->conversationId)
+            ->where('id', '<', $context->runId)->orderByDesc('id')->offset($back)->limit(1)->value('trace_json');
+
+        return (array) json_decode((string) $trace, true);
     }
 
     /**

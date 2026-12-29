@@ -146,9 +146,11 @@ final class OutputGuard
      *                                                 sentences count, never one about a price (EVP-200)
      * @param  list<string>  $closedProjects  EVP-261: names of the tenant's projects WITHOUT the permission
      * @param  list<string>  $persistedActions  Successful mutations with server-owned meta.persisted in this turn
+     * @param  list<string>  $addressPlaces  EVP-358: places in the address of a project returned this turn; they back a
+     *                                       location and nothing else
      * @return list<string> violation codes (empty = ok)
      */
-    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = [], array $persistedActions = []): array
+    public function check(string $text, array $prices, array $knowledge, bool $visitRequested = false, bool $draft = false, bool $outOfHours = false, array $visitorMessages = [], array $requested = [], array $facts = [], bool $inventoryChecked = false, array $locations = [], array $notFound = [], array $serverTexts = [], ?string $factsText = null, array $allowedHosts = [], bool $financingAllowed = false, ?array $financingKnowledge = null, array $closedProjects = [], array $persistedActions = [], array $addressPlaces = []): array
     {
         $this->diagnostics = [];
         $text = $this->canonical($text, strict: true);
@@ -261,7 +263,7 @@ final class OutputGuard
             $violations[] = 'VISIT_NOT_MARKED_PENDING';
         }
         array_push($violations, ...$this->unsupportedFacts($factsText === null ? $text : $this->canonical($factsText, strict: true), $facts,
-            $inventoryChecked, $notFound, $locations, [...$knowledge, ...$requested], $visitorMessages, [...array_column($prices, 'amount'), ...$serverTexts], $requested !== [], $financingAllowed));
+            $inventoryChecked, $notFound, $locations, [...$knowledge, ...$requested], $visitorMessages, [...array_column($prices, 'amount'), ...$serverTexts], $requested !== [], $financingAllowed, $addressPlaces));
         if ($this->broken) {
             $violations[] = 'GUARD_ERROR';
         }
@@ -966,6 +968,12 @@ final class OutputGuard
         'm2' => '(?:superficie|sup\.)(?:\s++(?:total|cubierta|semicubierta|construida|del\s++(?:lote|terreno)))?+(?:\s*+\(\s*+m2\s*+\))?+|m2|metros\s++cuadrados',
     ];
 
+    /** EVP-358: the property nouns a project's surface range may be said of, always plural (folded). */
+    private const SURFACE_NOUNS = ['LOT' => 'lotes|terrenos|parcelas', 'GARAGE' => 'cocheras', 'LOCAL' => 'locales', 'APARTMENT' => 'departamentos|deptos', 'HOUSE' => 'casas'];
+
+    /** EVP-358: the only other words allowed around a project's surface range (folded); none negates, compares or counts. */
+    private const SURFACE_WORDS = 'en|el|la|los|las|de|del|y|e|hay|tenemos|tiene|tienen|contamos|cuenta|cuentan|ofrece|ofrecen|ofrecemos|con|son|van|que|sus|loteos?|barrios?|proyectos?|zonas?|ciudad|catalogo|nuestros?|estos?|figuran|encontras|vas\s++a\s++encontrar|podes\s++encontrar|superficies?|ahi|alli|tambien|ademas|por\s++ejemplo|claro|dale|hola|si|queda|quedan|ubicad[oa]s?|publicad[oa]s?|trabajamos|venta|alquiler|propiedades|opciones|siguientes?|vari[oa]s|distint[oa]s|diferentes|locales\s++comerciales|disponemos|dispone|disponen|mientras\s++que|se\s++encuentran?|localizad[oa]s?|a\s++la\s++venta';
+
     /** A number after a unit noun that is a count, a surface, a period or a time, never a unit code. */
     private const NOT_A_CODE = '(?!\s*+(?:dorm|ba[ñn]|amb|m2\b|metros|mts|habit|hab\b|pieza|cuarto|hect|ha\b|%|cuot|ctas|mes|años?\b|semana|d[ií]as?\b|plantas?\b|x\s*+\d|hs\b|horas?\b|usd|us\$|pesos|d[oó]lares|mil\b|k\b))';
 
@@ -1046,9 +1054,10 @@ final class OutputGuard
      * @param  list<string>  $evidence  canonical approved knowledge and requested text
      * @param  list<string>  $visitorMessages
      * @param  list<string>  $allowed  numbers the server put in front of the model (prices, business hours)
+     * @param  list<string>  $addressPlaces
      * @return list<string>
      */
-    private function unsupportedFacts(string $text, array $facts, bool $inventoryChecked, array $notFound, array $locations, array $evidence, array $visitorMessages, array $allowed, bool $requestedAmounts = false, bool $financingAllowed = false): array
+    private function unsupportedFacts(string $text, array $facts, bool $inventoryChecked, array $notFound, array $locations, array $evidence, array $visitorMessages, array $allowed, bool $requestedAmounts = false, bool $financingAllowed = false, array $addressPlaces = []): array
     {
         $records = [];
         $projectNames = [];
@@ -1058,9 +1067,9 @@ final class OutputGuard
             if ($project !== '') {
                 $projectNames[$project] = true;
             }
-            if (($f['summary_only'] ?? false) && $project !== '' && ($f['category'] ?? null) === 'LOT'
+            if (($f['summary_only'] ?? false) && $project !== '' && is_string($f['category'] ?? null)
                 && is_numeric($f['area_m2_min'] ?? null) && is_numeric($f['area_m2_max'] ?? null)) {
-                $projectAreas[$project][] = [
+                $projectAreas[$project][$f['category']][] = [
                     $this->numberValue((string) $f['area_m2_min']),
                     $this->numberValue((string) $f['area_m2_max']),
                 ];
@@ -1138,7 +1147,11 @@ final class OutputGuard
                 $read = $this->factsReading($raw);
                 $delivery = implode("\n", array_filter($this->ok(preg_split('/(?<=[.!?;])\s++|\n++/u', $raw)) ?: [],
                     fn (string $s): bool => $this->ok(preg_match(self::DELIVERY, $s)) === 1));
+                // EVP-200: the number of a project's name ("La Arbolada 1") never backs how many units there are ("hay 1 lote").
+                $named = array_filter(array_unique(array_column($mine, 'project')));
+                $counts = $named === [] ? $read : ($this->ok(preg_replace('/(?<![\p{L}\p{N}])(?:'.implode('|', array_map(fn (string $p): string => preg_quote($p, '/'), $named)).')(?![\p{L}\p{N}])/u', ' ', $this->fold($read))) ?? '');
                 $cache[$key] = [
+                    'counts' => $this->numberTokens($counts),
                     'records' => $mine, 'raw' => $raw, 'fold' => $this->fold($raw), 'numbers' => $this->numberTokens($read),
                     'digitRuns' => $digitRuns($raw),
                     'knowledgeTyped' => $this->typedPairs($this->factsReading($knowledge)),
@@ -1151,6 +1164,23 @@ final class OutputGuard
             return $cache[$key];
         };
 
+        $aliases = $this->projectAliases(array_map(strval(...), array_keys($projectNames)), $places);
+        // "En Palpalá los lotes…" may be about Loteo Palpalá: there the city is not a neutral word.
+        $neutral = fn (string $p): bool => mb_strlen($p) >= 4 && ! array_any(array_keys($projectNames), fn (string|int $n): bool => $this->hasWord((string) $n, $p));
+        $surfacePlaces = array_values(array_filter($places, $neutral));
+        // The catalogue abbreviates and joins places ("SGTO CABRAL - ALTO COMEDERO") and people say each one in full: only
+        // for the project that is there, because the location check below does not know these forms.
+        $spokenPlaces = [];
+        foreach ($facts as $f) {
+            foreach (explode(' - ', $this->fold((string) ($f['neighborhood'] ?? ''))) as $part) {
+                $part = trim((string) preg_replace('/\bsgto\b\.?/u', 'sargento', $part));
+                if ($neutral($part)) {
+                    $spokenPlaces[trim($this->fold((string) ($f['project'] ?? '')))][$part] = $part;
+                }
+            }
+        }
+        $addressPlaces = array_map(fn (string $p): string => trim($this->fold($p)), $addressPlaces);
+        $areaProject = null; // EVP-358: the only project the previous segment named ("Valle Verde es un loteo. Los lotes van de…")
         $found = [];
         $current = [];
         $financing = false; // the previous segment was about financing ("12 cuotas. Después, 60 meses más")
@@ -1267,12 +1297,30 @@ final class OutputGuard
             $segTypedClaims = [];
             $claimedForUnit = [];
             $lotBounds = $this->lotSurfaceBounds($segment);
-            $matchingProjects = $lotBounds === [] ? [] : array_keys(array_filter(
-                $projectNames, fn (string $project): bool => $this->hasWord($fold, $project), ARRAY_FILTER_USE_KEY,
-            ));
-            $ranges = count($matchingProjects) === 1 ? array_unique($projectAreas[$matchingProjects[0]] ?? [], SORT_REGULAR) : [];
-            $projectArea = count($ranges) === 1 ? reset($ranges) : null;
+            $projectMentions = $this->projectMentions($segment, $aliases);
+            $namedProjects = array_values(array_unique(array_column($projectMentions, 0)));
+            $projectSurfaces = $mentions === [] ? $this->projectSurfaces($segment, $projectMentions, $areaProject, $projectAreas,
+                array_merge($surfacePlaces, ...array_values(array_map(array_values(...), array_intersect_key($spokenPlaces, array_flip($namedProjects)))))) : [];
+            $areaProject = count($namedProjects) === 1 ? $namedProjects[0] : null;
             foreach ($segClaims as [$value, $kind, $offset, $when]) {
+                // The number of a returned project's own name ("Galería Norte 1") says nothing about the property.
+                if ($kind !== 'digits' && array_any($projectMentions, fn (array $m): bool => $offset >= $m[1] && $offset < $m[1] + $m[2]
+                    && $this->ok(preg_match('/^'.self::FILLER.'\s*+(?:'.implode('|', self::KINDS).')/iu', substr($segment, $m[1] + $m[2]))) !== 1)) {
+                    continue;
+                }
+                // "Tenemos tres proyectos: A, B y C": this sentence names them all, and only them.
+                if ($kind === null && $mentions === [] && count($namedProjects) > 1 && $value === (string) count($namedProjects)
+                    && count($namedProjects) === count($projectNames) && $offset < $projectMentions[0][1]
+                    && $this->onlyLists($segment, $projectMentions)
+                    && $this->ok(preg_match('/^\d++\s++(?:proyectos|loteos|barrios|emprendimientos)\b/iu', substr($segment, $offset))) === 1
+                    && $this->ok(preg_match('/\b(?:cada|por|m[aá]s|menos|solo|s[oó]lo|solamente|[uú]nic[oa]s?|[uú]nicamente|apenas|total|tod[oa]s|no)\b/iu', $segment)) === 0) {
+                    continue;
+                }
+                if (isset($projectSurfaces[$offset])) {
+                    $segTypedClaims[] = [$value, 'm2'];
+
+                    continue;
+                }
                 $before = array_values(array_filter($mentions, fn (array $m): bool => $m[1] < $offset));
                 $claimEvery = $every;
                 if (count($before) >= 2 && $pluralVerb) {
@@ -1318,17 +1366,18 @@ final class OutputGuard
                     && array_diff($named, $available) === []
                     && $this->ok(preg_match('/\b(?:tenemos|hay|encontramos|encontr[eé])\s++(?:disponibles\s++)?+$/iu', substr($segment, 0, $offset))) === 1
                     && $this->ok(preg_match('/^\d++\s++(?:lotes|unidades|opciones)\b/iu', substr($segment, $offset))) === 1;
+                $unitCount = $kind === null && $this->ok(preg_match('/^\d++\s++(?:lotes?|terrenos?|parcelas?|unidad(?:es)?|local(?:es)?|cocheras?|departamentos?|deptos?|casas?|propiedad(?:es)?)\b/iu', substr($segment, $offset))) === 1;
                 $ok = match ($kind) {
                     // A phone or an account number: the same digits inside a single run of the visitor, a source or the server.
                     'digits' => array_any([...$baseDigitRuns, ...$unitProof['digitRuns']], fn (string $r): bool => str_contains($r, $value)),
-                    null => $catalogueCount || in_array($value, [...(($units === null || $when) ? $base : []), ...$unitProof['numbers'], ...$this->recordValues($unitProof['records'])], true),
+                    null => $catalogueCount || in_array($value, [...(($units === null || $when) ? $base : []), ...$unitProof[$unitCount ? 'counts' : 'numbers'], ...$this->recordValues($unitProof['records'])], true),
                     default => ($echoAt($offset) && in_array($value.'|'.$kind, $visitorTyped, true)) || $this->typedBacked($value, $kind, $unitProof, $claimEvery),
                 };
                 if ($kind === 'm2' && isset($lotBounds[$offset])) {
                     if ($mentions !== []) {
                         $found['UNIT_CODE'] = true;
                     }
-                    $ok = $mentions === [] && $projectArea !== null && $value === $projectArea[$lotBounds[$offset]];
+                    $ok = false; // projectSurfaces() did not back it
                 }
                 if (! $ok) {
                     $found['UNSUPPORTED_FACT'] = true;
@@ -1362,7 +1411,7 @@ final class OutputGuard
             foreach ($places as $place) {
                 if ($this->hasWord($fold, $place)) {
                     $segPlaces[] = $place;
-                    if (array_any($unitProofs, fn (array $p): bool => ! $this->hasWord($p['fold'], $place))
+                    if (! in_array($place, $addressPlaces, true) && array_any($unitProofs, fn (array $p): bool => ! $this->hasWord($p['fold'], $place))
                         && ($this->hasWord($nonEchoFold, $place) || ! $this->hasWord($visitorFold, $place))) {
                         $found['UNSUPPORTED_LOCATION'] = true;
                     }
@@ -1569,6 +1618,245 @@ final class OutputGuard
         }
 
         return array_map(fn (array $c): array => [$c[0], $c[1], $c[2], $c[4]], $claims);
+    }
+
+    /**
+     * EVP-358: names of the projects returned this turn, folded, longest first. "Loteo San Pablo" is also said "San
+     * Pablo", unless that is a place of the tenant ("Loteo Palpalá") or another project.
+     *
+     * @param  list<string>  $projects
+     * @param  list<string>  $places
+     * @return array<string, string> spoken name => project
+     */
+    private function projectAliases(array $projects, array $places): array
+    {
+        $projects = array_values(array_filter($projects, fn (string $p): bool => $this->ok(preg_match('/\p{L}{3}/u', $p)) === 1));
+        $aliases = array_combine($projects, $projects);
+        foreach ($projects as $project) {
+            $short = (string) preg_replace('/^(?:loteo|barrio)\s++/u', '', $project);
+            if (mb_strlen($short) >= 4 && ! in_array($short, $places, true) && ! isset($aliases[$short])) {
+                $aliases[$short] = $project;
+            }
+        }
+        uksort($aliases, fn (string|int $a, string|int $b): int => strlen((string) $b) <=> strlen((string) $a));
+
+        return $aliases;
+    }
+
+    /**
+     * From the first project named to the end, nothing but the names, commas and "y".
+     *
+     * @param  non-empty-list<array{0: string, 1: int, 2: int}>  $mentions
+     */
+    private function onlyLists(string $segment, array $mentions): bool
+    {
+        foreach ($mentions as $i => [, $at, $length]) {
+            $between = substr($segment, $at + $length, ($mentions[$i + 1][1] ?? strlen($segment)) - $at - $length);
+            if ($this->ok(preg_match(isset($mentions[$i + 1]) ? '/^\s*+(?:,|;|y|e|[,;]\s*+y)\s*+(?:el\s++)?+$/iu' : '/^[\s.!;:]*+$/u', $between)) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * EVP-358: which of these projects a text names, by name or by its spoken short form.
+     *
+     * @param  list<string>  $projects
+     * @return list<string>
+     */
+    public function namedProjects(string $text, array $projects): array
+    {
+        $byFold = [];
+        foreach ($projects as $project) {
+            $byFold[trim($this->fold($project))] = $project;
+        }
+        $text = $this->factsReading($this->canonical($text));
+
+        return array_values(array_unique(array_map(fn (array $m): string => $byFold[$m[0]],
+            $this->projectMentions($text, $this->projectAliases(array_map(strval(...), array_keys($byFold)), [])))));
+    }
+
+    /**
+     * EVP-358: the returned projects a segment names, in order, as [project, byte offset, byte length] of $segment.
+     *
+     * @param  array<string, string>  $aliases
+     * @return list<array{0: string, 1: int, 2: int}>
+     */
+    private function projectMentions(string $segment, array $aliases): array
+    {
+        $found = [];
+        foreach ($aliases as $alias => $project) {
+            // Accents may differ ("Galeria"/"Galería"): each letter also matches its accented forms.
+            $pattern = (string) preg_replace_callback('/[aeioun]|\s++/u', fn (array $m): string => match ($m[0]) {
+                'a' => '[aá]', 'e' => '[eé]', 'i' => '[ií]', 'o' => '[oó]', 'u' => '[uúü]', 'n' => '[nñ]', default => '\s++',
+            }, preg_quote((string) $alias, '/'));
+            foreach ($this->matches('/(?<![\p{L}\p{N}])'.$pattern.'(?![\p{L}\p{N}]|[.,]\d)/iu', $segment) as $m) {
+                [$at, $length] = [(int) $m[0][1], strlen((string) $m[0][0])];
+                if (! array_any($found, fn (array $f): bool => $at < $f[1] + $f[2] && $f[1] < $at + $length)) {
+                    $found[] = [$project, $at, $length];
+                }
+            }
+        }
+        usort($found, fn (array $a, array $b): int => $a[1] <=> $b[1]);
+
+        return $found;
+    }
+
+    /**
+     * EVP-358: the surfaces of a segment that are the bounds this turn's search returned for the project they are said
+     * of. A closed grammar, not a word search: everything between the project and its figure, and everything before the
+     * project, must be words of SURFACE_WORDS (or places of the tenant), so a negation, a comparison, a superlative,
+     * another noun or a name nobody returned leaves the figure without backing. A range is minimum and maximum, "desde"
+     * the minimum, "hasta" the maximum; a bare "lotes de 300 m²" only when both are the same. With several projects each
+     * one needs its own figure ("Valle Verde (…) y Loteo San Pablo (…)"); projects joined by "y" need the same bounds.
+     * What is not listed here goes through the ordinary fact check: being strict costs little, the server then answers
+     * with its own overview (AgentCoordinator::catalogOverview()).
+     *
+     * @param  list<array{0: string, 1: int, 2: int}>  $projects
+     * @param  array<string, array<string, list<array{0: string, 1: string}>>>  $areas
+     * @param  list<string>  $places
+     * @return array<int, true> byte offset of each backed number
+     */
+    private function projectSurfaces(string $segment, array $projects, ?string $previous, array $areas, array $places): array
+    {
+        $figures = $this->surfaceFigures($segment);
+        if ($figures === []) {
+            return [];
+        }
+        // Projects joined by "," or "y" share their figure: [names, start, end].
+        $groups = [];
+        foreach ($projects as [$name, $at, $length]) {
+            $last = count($groups) - 1;
+            if ($last >= 0 && $this->ok(preg_match('/^\s*+(?:,|y|e|,\s*+y)\s*+(?:en\s++)?+$/iu', substr($segment, $groups[$last][2], $at - $groups[$last][2]))) === 1) {
+                $groups[$last][0][] = $name;
+                $groups[$last][2] = $at + $length;
+            } else {
+                $groups[] = [[$name], $at, $at + $length];
+            }
+        }
+        $end = end($figures)['end'];
+        if ($groups === []) {
+            $places = []; // "Valle Verde es lindo. En Yala los lotes…": a place here may be another project's
+            if ($previous === null || ! $this->plainEnding(substr($segment, $end), $places)) {
+                return [];
+            }
+            $groups = [[[$previous], 0, 0]];
+        } elseif (count($groups) === 1 && $figures[0]['at'] < $groups[0][1]) {
+            // "Hay lotes de 300 a 412,5 m² en Valle Verde": one figure, right before its only project.
+            if (count($figures) !== 1 || $this->ok(preg_match('/^\s*+,?+\s*+en\s++(?:el\s++)?+(?:(?:loteo|barrio|proyecto)\s++)?+$/iu', substr($segment, $end, $groups[0][1] - $end))) !== 1
+                || ! $this->plainEnding(substr($segment, $groups[0][2]), $places)) {
+                return [];
+            }
+            $groups[0] = [$groups[0][0], 0, 0];
+            $segment = substr($segment, 0, $end);
+        }
+
+        $backed = [];
+        foreach ($groups as $i => [$names, $start, $from]) {
+            $until = $groups[$i + 1][1] ?? strlen($segment);
+            $own = array_values(array_filter($figures, fn (array $f): bool => $f['at'] >= $from && $f['end'] <= $until));
+            if ($own === [] || ($i === 0 && ! $this->plainSurfaceText(substr($segment, 0, $start), $places))) {
+                return [];
+            }
+            $tail = substr($segment, end($own)['end'], $until - end($own)['end']);
+            if (isset($groups[$i + 1]) ? ! $this->plainSurfaceText($tail, $places) : ! $this->plainEnding($tail, $places)) {
+                return [];
+            }
+            $lead = $i === 0 ? substr($segment, 0, $start) : '';
+            foreach ($own as $n => $figure) {
+                $gap = substr($segment, $from, $figure['at'] - $from);
+                $from = $figure['end'];
+                $category = $this->surfaceCategory($gap) ?? $this->surfaceCategory($lead);
+                $lead = '';
+                // After its first figure a place starts talking about somewhere else ("…, y en Yala van de…").
+                if (! $this->plainSurfaceText($gap, $n === 0 ? $places : [])) {
+                    continue;
+                }
+                $ok = true;
+                foreach ($names as $name) {
+                    $byCategory = $areas[$name] ?? [];
+                    $ranges = array_values(array_unique($category !== null ? ($byCategory[$category] ?? []) : (count($byCategory) === 1 ? reset($byCategory) : []), SORT_REGULAR));
+                    $ok = $ok && count($ranges) === 1 && array_all($figure['values'], fn (array $v): bool => $v[1] === null
+                        ? $category !== null && $ranges[0] === [$v[0], $v[0]] : $v[0] === $ranges[0][$v[1]]);
+                }
+                if ($ok) {
+                    $backed += array_fill_keys(array_keys($figure['values']), true);
+                }
+            }
+        }
+
+        return $backed;
+    }
+
+    /**
+     * Surfaces in square metres (never hectares nor "300 mts del centro") with the words that say which bound they are.
+     *
+     * @return list<array{at: int, end: int, values: array<int, array{0: string, 1: 0|1|null}>}> by byte offset of each number
+     */
+    private function surfaceFigures(string $segment): array
+    {
+        $number = '(\d++(?:[.,]\d++)*+)';
+        $unit = '\s*+(?:m2|metros\s++cuadrados)(?![\p{L}\p{N}])';
+        $min = '(?:desde|a\s++partir\s++de|(?:arrancan|parten|empiezan|comienzan)\s++(?:en|de|desde)|m[ií]nim[oa]s?+\s++de)';
+        $figures = [];
+        foreach ($this->matches('/(?<![\p{L}\p{N}.,])(?:(?:(?:de\s++)?+entre|desde|de)\s++(?:los\s++)?+)?+'.$number.'(?:'.$unit.')?+\s*+(?:a|y|hasta|-|\x{2013})\s*+(?:los\s++)?+'.$number.$unit
+            .'|(?<![\p{L}\p{N}])(?:('.$min.')|(hasta|m[aá]xim[oa]s?+\s++de)|de)\s++(?:los\s++)?+'.$number.$unit.'/iu', $segment) as $m) {
+            $figures[] = ['at' => (int) $m[0][1], 'end' => (int) $m[0][1] + strlen((string) $m[0][0]),
+                'values' => ($m[5][1] ?? -1) >= 0
+                    ? [(int) $m[5][1] => [$this->numberValue((string) $m[5][0]), ($m[3][1] ?? -1) >= 0 ? 0 : (($m[4][1] ?? -1) >= 0 ? 1 : null)]]
+                    : [(int) $m[1][1] => [$this->numberValue((string) $m[1][0]), 0], (int) $m[2][1] => [$this->numberValue((string) $m[2][0]), 1]]];
+        }
+
+        return $figures;
+    }
+
+    /**
+     * Only SURFACE_WORDS, plural property nouns, the tenant's places and punctuation: nothing that changes what a figure
+     * is said of.
+     *
+     * @param  list<string>  $places
+     */
+    private function plainSurfaceText(string $text, array $places): bool
+    {
+        $fold = $this->fold($text);
+        foreach ($places as $place) {
+            $fold = $this->ok(preg_replace('/(?<![\p{L}\p{N}])'.preg_quote($place, '/').'(?![\p{L}\p{N}])/u', ' ', $fold)) ?? $fold;
+        }
+
+        return $this->ok(preg_match('/^(?:[\s,;:()\-\x{2013}\x{2014}\x{2022}\x{00A1}!.]|(?<![\p{L}\p{N}])(?:'.self::SURFACE_WORDS.'|'.implode('|', self::SURFACE_NOUNS).')(?![\p{L}\p{N}]))*+$/u', $fold)) === 1;
+    }
+
+    /**
+     * What follows the last figure names nobody else and neither compares nor limits it ("…m², igual que Colinas").
+     * ponytail: a word list, not a grammar: "…, con casas de la misma superficie" passes, as before EVP-358; if real
+     * replies do that, read the ending with SURFACE_WORDS too.
+     *
+     * @param  list<string>  $places
+     */
+    private function plainEnding(string $text, array $places): bool
+    {
+        foreach ($this->matches('/\p{Lu}[\p{L}\p{N}]*+/u', $text) as $m) {
+            $word = $this->fold((string) $m[0][0]);
+            if (! array_any($places, fn (string $p): bool => $this->hasWord($p, $word))) {
+                return false;
+            }
+        }
+
+        return $this->ok(preg_match('/^\s*+(?:[).!;:]|,(?!\s*+\d)|$|y\b|en\b|cada\s++uno\s*+[.!]?+$)/iu', $text)) === 1
+            && $this->ok(preg_match('/\b(?:igual|como|tambien|tampoco|no|salvo|excepto|menos|mas|solo|cada\s++(?!uno))\b/u', $this->fold($text))) !== 1;
+    }
+
+    /** The last plural property noun of the text; null when there is none. */
+    private function surfaceCategory(string $text): ?string
+    {
+        $last = null;
+        foreach ($this->matches('/\b(?:'.implode('|', self::SURFACE_NOUNS).')\b/u', $this->fold($text)) as $m) {
+            $last = array_find_key(self::SURFACE_NOUNS, fn (string $forms): bool => in_array($m[0][0], explode('|', $forms), true));
+        }
+
+        return $last;
     }
 
     /** @return array<int, 0|1> Byte offset of an asserted project bound; 0 = minimum, 1 = maximum. */
@@ -1837,7 +2125,7 @@ final class OutputGuard
     /** "120", "120,5", "120.50" and "1.200" (thousands) as a plain decimal string. */
     private function numberValue(string $number): string
     {
-        if (preg_match('/^\d{1,3}(?:\.\d{3})++$/', $number) === 1) {
+        if (preg_match('/^\d{1,3}(?:\.\d{3})++(?:,\d++)?+$/', $number) === 1) {
             $number = str_replace('.', '', $number);
         }
 
