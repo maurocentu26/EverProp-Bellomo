@@ -110,6 +110,7 @@ En `everprop-public/`, sobre la rama con los cambios sin commitear, Windows 11 y
 - Se ajustaron los textos de botones: «Reconectar», «Conectar otra Página», «Conectar otro número».
 - Los tests de las páginas de vuelta ahora comprueban que el código se envía **una sola vez y solo** al POST de `/connect` o `/pages`, y que el GET de solo lectura no lo lleva.
 - El test de EVP-321 busca los logos en `ChannelUi` y verifica la entrada `webchat` y los `id` de las tarjetas.
+- E2E de navegador (`everprop-api/tests/e2e/ui-vertical.mjs`, paso U13): el enlace de vuelta de Instagram pasó de «Volver a Ajustes» a «Volver a Configuración», igual que Messenger y que el título de la página. En el primer CI del PR #334 («API quality», run 52569082531) el E2E falló con 12/13 porque buscaba el texto viejo. Se actualizó el selector. Ese E2E solo corre en CI, con el stack aislado.
 
 **Capturas:** `docs/tickets/evidence/EVP-361/`. El antes está en `antes-01…07` y el después en `despues-01…19`.
 
