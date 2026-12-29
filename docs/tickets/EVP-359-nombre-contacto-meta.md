@@ -1,6 +1,6 @@
 # EVP-359 — Nombre del contacto desde Meta en conversaciones de Instagram y Messenger
 
-Rama `ticket/EVP-359-nombre-contacto-meta`, desde `develop` `0253b006` · commits: pendiente (sin commitear hasta autorización) · fecha 2026-12-29 · autor: Claude Code con Mauro Centurión
+Rama `ticket/EVP-359-nombre-contacto-meta`, desde `develop` `0253b006` · commits `6f540b3a`… · fecha 2026-12-29 · autor: Claude Code con Mauro Centurión
 
 ## 1. Qué pedía el ticket
 
