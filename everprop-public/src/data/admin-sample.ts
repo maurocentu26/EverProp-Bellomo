@@ -170,6 +170,8 @@ export type Lead = {
   companyId: string;
   name: string;
   origin: string;
+  /** EVP-314: set by the channel the lead came through (chat, Messenger, Instagram); editors show it, never change it. */
+  originLocked?: boolean;
   budget?: number;
   currency?: string;
   priority?: string;

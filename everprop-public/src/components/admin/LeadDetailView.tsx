@@ -289,6 +289,7 @@ export default function LeadDetailView({ leadId, openFollowUp = false }: { leadI
           name: nextLead.name,
           email: nextLead.email,
           phone: nextLead.phone,
+          ...(nextLead.origin !== lead?.origin ? { origin: nextLead.origin } : {}),
           ...(nextLead.stage !== lead?.stage ? { stage: stageApiMap[nextLead.stage] || "NEW" } : {}),
           notes: nextLead.notes,
           version: nextLead.version,

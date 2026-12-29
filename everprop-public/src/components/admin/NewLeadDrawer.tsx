@@ -361,7 +361,6 @@ export function NewLeadDrawer({
             name: updatedLead.name,
             email: updatedLead.email,
             phone: updatedLead.phone,
-            origin: updatedLead.origin,
             stage: updatedLead.stage !== initialLead.stage ? stageApiMap[updatedLead.stage] : undefined,
             agentId: currentUser?.role !== "ADVISOR" && updatedLead.agentId !== initialLead.agentId ? updatedLead.agentId || null : undefined,
             notes: updatedLead.notes,
@@ -635,7 +634,7 @@ export function NewLeadDrawer({
                           aria-invalid={fieldState.invalid}
                           className="h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-900"
                         >
-                          {ORIGINS.map((origin) => <option key={origin} value={origin}>{origin}</option>)}
+                          {[...new Set([...(initialLead?.origin ? [initialLead.origin] : []), ...ORIGINS])].map((origin) => <option key={origin} value={origin}>{origin}</option>)}
                         </select>
                         {fieldState.invalid && <FieldError errors={[fieldState.error]} className="text-xs font-medium text-rose-400" />}
                       </Field>
