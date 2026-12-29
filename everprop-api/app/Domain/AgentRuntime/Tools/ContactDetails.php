@@ -389,7 +389,11 @@ final class ContactDetails
         if (isset($arguments['contact_email']) && $contact->email === null) {
             $changes['email'] = mb_strtolower(trim($arguments['contact_email']));
         }
-        if (isset($arguments['contact_name']) && self::isPlaceholderName($contact->display_name)) {
+        // EVP-359: a name read from the Meta profile (an alias, an @username) gives way to the one the visitor says;
+        // any other name (advisor, CRM, an earlier declaration) does not, since it no longer equals the Meta one.
+        $metaName = $profile['meta_profile']['name'] ?? null;
+        if (isset($arguments['contact_name']) && (self::isPlaceholderName($contact->display_name)
+            || (is_string($metaName) && $metaName !== '' && $contact->display_name === $metaName))) {
             $changes['display_name'] = trim($arguments['contact_name']);
         }
         if ($changes === []) {
